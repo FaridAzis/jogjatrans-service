@@ -38,3 +38,12 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
 );
 CREATE INDEX IF NOT EXISTS idx_rental_inventory
 ON rental_bookings(vehicle_id, status, start_date, end_date);
+
+-- Sesi staff; tidak menyimpan kata sandi maupun token mentah.
+CREATE TABLE IF NOT EXISTS staff_sessions (
+    session_hash TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    expires_at_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_staff_expiry ON staff_sessions(expires_at_ms);

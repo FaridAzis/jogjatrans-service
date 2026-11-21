@@ -6,8 +6,9 @@
     "dev": "wrangler dev",
     "build": "worker-build --release",
     "deploy": "wrangler deploy",
-    "test:frontend": "node --check web/app.js && node --check web/rentals.js",
-    "test:contract": "node --test tests/*.test.mjs"
+    "test:frontend": "node --check web/app.js && node --check web/rentals.js && node --check web/v2.js",
+    "test:contract": "node --test tests/*.test.mjs",
+    "catalog:sync": "node tools/sync-catalog.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.50.0"

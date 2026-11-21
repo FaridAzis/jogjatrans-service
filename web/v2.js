@@ -1,0 +1,254 @@
+/* JogjaTrans V2 — frontend tanpa framework. Backend tetap Rust + D1. */
+'use strict';
+(() => {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const main = $('#main');
+  const money = value => 'Rp' + Number(value || 0).toLocaleString('id-ID');
+  const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const localDate = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+  const dayOffset = n => {const d = new Date();d.setDate(d.getDate()+n);return localDate(d)};
+  const validDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+  const query = new URLSearchParams(location.search);
+  const startInit = validDate(query.get('startDate')) ? query.get('startDate') : dayOffset(1);
+  const endInit = validDate(query.get('endDate')) ? query.get('endDate') : dayOffset(2);
+  const CAT = {matic:'Matic Harian',maxi:'Maxi Scooter',retro:'Retro & Premium','city-car':'City Car',hatchback:'Hatchback',sedan:'Sedan',mpv:'MPV Keluarga',suv:'SUV',premium:'Premium',van:'Van & Rombongan'};
+  const CATEGORY = {
+    motor:[['matic','Matic harian'],['maxi','Maxi scooter'],['retro','Retro & premium']],
+    mobil:[['city-car','City car'],['hatchback','Hatchback'],['sedan','Sedan'],['mpv','MPV keluarga'],['suv','SUV'],['premium','Premium'],['van','Van & rombongan']]
+  };
+  let toastTimer;
+  const notice = message => {const t=$('#toast');t.textContent=message;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),3500)};
+  async function api(path,options={}) {
+    const res=await fetch(path,{...options,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok){const error = new Error(data.message || 'Layanan tidak dapat dihubungi.');error.status=res.status;throw error;}
+    return data;
+  }
+  const routePath=location.pathname.replace(/\/$/,'')||'/';
+  $('#menuToggle').addEventListener('click',()=>{const nav=$('#mainNav');const isOpen=nav.classList.toggle('open');$('#menuToggle').setAttribute('aria-expanded',String(isOpen))});
+  for (const link of $$('#mainNav [data-nav]')) {
+    if((routePath==='/'&&link.dataset.nav==='home') || routePath===`/${link.dataset.nav}` || (routePath==='/staff'&&link.dataset.nav==='login')) link.classList.add('active');
+  }
+  const pageIntro=(title,desc,kind='JELAJAH JOGJA')=>`<section class="page-intro"><div class="container"><div class="breadcrumb"><a href="/">Beranda</a> <span aria-hidden="true"> / </span> ${safe(title)}</div><span class="eyebrow">${safe(kind)}</span><h1>${safe(title)}</h1><p>${safe(desc)}</p></div></section>`;
+  const spec = (name,value)=>`<div><small>${safe(name)}</small><strong>${safe(value)}</strong></div>`;
+  const buttonLink=(text,href='/',style='btn')=>`<a class="${style}" href="${safe(href)}">${safe(text)} <span aria-hidden="true">↗</span></a>`;
+
+  // Foto kendaraan nyata dari Wikimedia Commons (gratis dipakai sesuai lisensinya).
+  // Tidak pernah mengganti model dengan foto kendaraan lain jika pencarian gagal.
+  const imageCache=new Map();let photoWorkers=0;const photoQueue=[];
+  // Nama file, pembuat, dan lisensi telah dicek pada halaman Commons aslinya.
+  const VERIFIED={
+    AVANZA:{file:'Toyota Avanza 1.5 G 2022.jpg',author:'Ethan Llamas',license:'CC BY-SA 4.0'},
+    NMAX:{file:'Yamaha Nmax 155 front.jpg',author:'Corvettec6r',license:'CC BY-SA 4.0'},
+    SCOOPY:{file:'2022 Honda Scoopy 110.jpg',author:'MoCars',license:'CC0 1.0'},
+    BRIO:{file:'2019 Honda Brio Satya 1.2 E (front), Bandungan, Semarang.jpg',author:'Alex Neman',license:'CC BY-SA 4.0'},
+    HIACE:{file:'2019 Toyota HiAce.jpg',author:'User 3204',license:'CC BY-SA 4.0'}
+  };
+  function getImage(item) {
+    const id=String(item.id||'');
+    if(imageCache.has(id)) return imageCache.get(id);
+    const task=new Promise(resolve=>{photoQueue.push({item,resolve});runPhotoQueue()});imageCache.set(id,task);return task;
+  }
+  function runPhotoQueue(){
+    while(photoWorkers<3&&photoQueue.length){const task=photoQueue.shift();photoWorkers++;
+      imageFromCommons(task.item).then(task.resolve,()=>task.resolve(null)).finally(()=>{photoWorkers--;runPhotoQueue()});}
+  }
+  async function imageFromCommons(item){
+    const name=item.name||'';
+    const verified=VERIFIED[item.id];
+    // Untuk file yang sudah diverifikasi, URL aslinya lebih stabil daripada pencarian umum.
+    if(verified){
+      const f=encodeURIComponent(verified.file.replaceAll(' ','_'));
+      return {src:`https://commons.wikimedia.org/wiki/Special:FilePath/${f}?width=850`,
+        source:`https://commons.wikimedia.org/wiki/File:${f}`,
+        author:verified.author,license:verified.license};
+    }
+    const term=`"${name}"`;
+    const params=new URLSearchParams({action:'query',generator:'search',gsrsearch:term,gsrnamespace:'6',gsrlimit:'8',prop:'imageinfo',iiprop:'url|extmetadata',iiurlwidth:'850',format:'json',formatversion:'2',origin:'*'});
+    const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);
+    try {
+      const resp=await fetch('https://commons.wikimedia.org/w/api.php?'+params,{signal:controller.signal});
+      if(!resp.ok) return null;
+      const json=await resp.json();
+      const tokens=name.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean);
+      const candidates=(json.query?.pages||[]).filter(p=>p.imageinfo?.[0]);
+      const match=candidates.find(p=>{
+        const title=p.title.toLowerCase().replace(/[^a-z0-9 ]/g,' ');
+        return tokens.slice(0,2).every(t=>title.includes(t));
+      });
+      if(!match) return null;
+      const info=match.imageinfo[0],meta=info.extmetadata||{};
+      const license=(meta.LicenseShortName?.value||'').replace(/<[^>]+>/g,'');
+      if(!/(CC|public domain|PD-|GFDL)/i.test(license))return null;
+      const author=(meta.Artist?.value||'Wikimedia Commons').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,100);
+      return {src:info.thumburl||info.url,source:info.descriptionurl||`https://commons.wikimedia.org/wiki/${encodeURIComponent(match.title.replaceAll(' ','_'))}`,author,license};
+    }catch{return null}finally{clearTimeout(timer)}
+  }
+  function addPhoto(el,model){
+    const frame=document.createElement('div');frame.className='vehicle-media';
+    const label=document.createElement('span');label.className='photo-label';label.textContent=CAT[model.category]||'JogjaTrans';
+    const fallback=document.createElement('span');fallback.className='photo-fallback';fallback.textContent=model.name;
+    frame.append(fallback,label);el.append(frame);
+    getImage(model).then(photo=>{
+      if(!photo||!frame.isConnected)return;
+      const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.alt=`Foto ${model.name}, sumber Wikimedia Commons`;
+      img.onload=()=>{fallback.remove();frame.prepend(img);const credit=document.createElement('span');credit.className='photo-credit';const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.title=`${photo.author} — ${photo.license}`;link.textContent=`Foto: ${photo.author.slice(0,24)} · ${photo.license}`;credit.append(link);frame.append(credit)};
+      img.onerror=()=>{};img.src=photo.src;
+    });
+    return frame;
+  }
+  const datesQuery=(type='all',category='all',startDate=startInit,endDate=endInit,withDriver=false)=>new URLSearchParams({type,category,startDate,endDate,withDriver:String(withDriver)}).toString();
+  async function vehiclesFor(type,category='all',startDate=startInit,endDate=endInit,withDriver=false){return (await api('/api/v1/rentals/vehicles?'+datesQuery(type,category,startDate,endDate,withDriver))).vehicles||[]}
+  const itemHref=(v,s=startInit,e=endInit,driver=false)=>'/kendaraan?'+new URLSearchParams({id:v.id,startDate:s,endDate:e,withDriver:String(driver)});
+  function vehicleCard(v,start=startInit,end=endInit,withDriver=false){
+    const article=document.createElement('article');article.className='vehicle-card';addPhoto(article,v);
+    const body=document.createElement('div');body.className='vehicle-info';
+    body.innerHTML=`<span class="eyebrow">${safe(v.name.split(' ')[0])}</span><h3>${safe(v.name)}</h3><p class="vehicle-desc">${safe(v.description)}</p><div class="vehicle-tags"><span>${safe(CAT[v.category]||v.category)}</span><span>${safe(v.seats)} kursi</span><span>${safe(v.transmission)}</span></div><div class="vehicle-price"><strong>${money(v.dailyPrice)}</strong> <small>/ hari</small></div><div class="vehicle-stock${v.available?'':' no-stock'}">${v.available?`${safe(v.unitsAvailable)} unit pada periode ini`:'Belum tersedia pada tanggal tersebut'}</div><a class="btn btn-block" href="${safe(itemHref(v,start,end,withDriver))}">Lihat Detail <span aria-hidden="true">↗</span></a>`;
+    article.append(body);return article;
+  }
+
+  async function home(){
+    document.title='JogjaTrans — Jelajah Jogja, Sesukamu';
+    main.innerHTML=`<section class="home-hero"><div class="container hero-grid"><div class="hero-copy"><span class="eyebrow light">DARI JOGJA, UNTUK SETIAP PERJALANAN</span><h1>Jelajah Jogja,<br><em>sesukamu.</em></h1><p>Sudut kota, jalanan heritage, hingga bentang alam istimewa. Temukan kendaraan yang tepat untuk setiap rencana perjalananmu.</p><div class="hero-actions">${buttonLink('Jelajahi Rental Mobil','/mobil','btn btn-ivory')}${buttonLink('Cari Rental Motor','/motor','btn btn-outline btn-ivory')}</div></div><div class="hero-visual"><div class="hero-arch"></div><div class="hero-photo" id="heroPhoto"><span class="photo-fallback">JogjaTrans</span></div><div class="hero-stamp"><small>YOGYAKARTA, INDONESIA</small><strong>Temukan ceritamu.</strong></div><span class="hero-kicker">A DIFFERENT WAY TO EXPLORE</span></div></div></section>
+    <div class="container search-overlap"><div class="search-panel"><div class="search-panel-head"><strong>Cari kendaraan untuk perjalananmu</strong><small>Atur tanggal dan langsung jelajahi pilihan.</small></div><form class="search-bar" id="quickSearch"><label class="field">Kendaraan<select name="type"><option value="mobil">Rental Mobil</option><option value="motor">Rental Motor</option></select></label><label class="field">Kategori<select name="category" id="quickCategory"><option value="all">Semua kategori</option></select></label><label class="field">Mulai sewa<input name="startDate" type="date" required value="${safe(startInit)}" min="${dayOffset(0)}"></label><label class="field">Selesai sewa<input name="endDate" type="date" required value="${safe(endInit)}" min="${dayOffset(0)}"></label><button class="btn" type="submit">Cari Kendaraan ↗</button></form></div></div>
+    <section class="section"><div class="container"><div class="section-heading"><div><span class="eyebrow">SESUAI RENCANA PERJALANAN</span><h2 class="section-title">Satu kota, banyak cara menjelajah.</h2></div><p>Pilih mulai dari motor praktis untuk berkeliling kota sampai mobil keluarga untuk berangkat bersama.</p></div><div class="category-grid"><a class="category-card" href="/motor?category=matic"><span class="category-icon">◇</span><span class="arrow">↗</span><div><h3>Motor Matic</h3><p>10 model · untuk keliling kota</p></div></a><a class="category-card" href="/motor?category=maxi"><span class="category-icon">◉</span><span class="arrow">↗</span><div><h3>Motor Maxi</h3><p>10 model · lebih leluasa</p></div></a><a class="category-card" href="/mobil?category=mpv"><span class="category-icon">▣</span><span class="arrow">↗</span><div><h3>Mobil Keluarga</h3><p>10 model · pergi bersama</p></div></a><a class="category-card" href="/mobil?category=premium"><span class="category-icon">✧</span><span class="arrow">↗</span><div><h3>Mobil Premium</h3><p>10 model · perjalanan istimewa</p></div></a></div></div></section>
+    <section class="section paper-section"><div class="container"><div class="section-heading"><div><span class="eyebrow">PILIHAN ARMADA</span><h2 class="section-title">Temukan kendaraan favoritmu.</h2></div>${buttonLink('Lihat Semua Mobil','/mobil','btn btn-outline btn-sm')}</div><div class="vehicle-grid" id="featuredVehicles"><div class="empty-state"><p>Memuat armada pilihan…</p></div></div></div></section>
+    <section class="section"><div class="container editorial"><div class="editorial-visual"><span class="watermark">JT</span><span class="caption-box">Dari Malioboro,<br>sampai ke mana pun.</span></div><div class="editorial-copy"><span class="eyebrow">DIBUAT UNTUK JOGJA</span><h2 class="section-title">Perjalanan yang terasa lebih personal.</h2><p>Jogja punya banyak cara untuk dikenang. Katalog kami membantu memilih kendaraan berdasarkan kebutuhan, periode sewa, dan gaya perjalanan, dengan proses reservasi yang mudah dipahami.</p><div class="feature-list"><div class="feature-line"><span class="feature-number">01</span><div><strong>Pilihan sesuai kebutuhan</strong><small>Motor harian, mobil keluarga, SUV, hingga rombongan.</small></div></div><div class="feature-line"><span class="feature-number">02</span><div><strong>Harga dan durasi jelas</strong><small>Perhitungan berdasarkan hari sewa dan opsi sopir untuk mobil.</small></div></div><div class="feature-line"><span class="feature-number">03</span><div><strong>Pemesanan mudah dicek</strong><small>Simpan kode reservasi dan akses privat untuk melihat status.</small></div></div></div>${buttonLink('Mulai Jelajah','/mobil')}</div></div></section>
+    <section class="section paper-section"><div class="container"><div class="section-heading"><div><span class="eyebrow">TIGA LANGKAH MUDAH</span><h2 class="section-title">Dari rencana ke perjalanan.</h2></div></div><div class="steps-grid"><div class="step-card"><span class="step-num">01</span><h3>Pilih kendaraan</h3><p>Jelajahi kategori mobil atau motor dan tentukan kendaraan yang paling cocok.</p></div><div class="step-card"><span class="step-num">02</span><h3>Tentukan periode</h3><p>Isi tanggal sewa, periksa harga, dan pilih lepas kunci atau sopir untuk mobil.</p></div><div class="step-card"><span class="step-num">03</span><h3>Simpan reservasi</h3><p>Dapatkan kode booking dan kode akses untuk memeriksa data pemesanan.</p></div></div></div></section>
+    <section class="section-tight"><div class="container"><div class="cta-banner"><div><span class="eyebrow light">JELAJAH LEBIH DARI SATU LAYANAN</span><h2>Sudah punya hotel dan destinasi wisata?</h2><p>Hubungkan perjalanan dengan layanan JogjaStay dan Wisata Jogja.</p></div>${buttonLink('Lihat Layanan Terhubung','/layanan','btn btn-ivory')}</div></div></section>`;
+    const quick=$('#quickSearch');
+    function updateQuick(){const select=$('#quickCategory');select.replaceChildren(new Option('Semua kategori','all'),...CATEGORY[quick.elements.type.value].map(([v,label])=>new Option(label,v)))}
+    quick.elements.type.addEventListener('change',updateQuick);updateQuick();
+    quick.addEventListener('submit',event=>{event.preventDefault();const f=new FormData(quick),values=Object.fromEntries(f.entries());if(values.endDate<values.startDate){notice('Tanggal selesai tidak boleh lebih awal.');return}const type=values.type;delete values.type;location.href=`/${type}?${new URLSearchParams(values)}`});
+    const hero=$('#heroPhoto');const anchor=document.createElement('div');getImage({id:'AVANZA',name:'Toyota Avanza'}).then(photo=>{if(!photo||!hero?.isConnected)return;const img=document.createElement('img');img.alt='Foto asli Toyota Avanza';img.src=photo.src;img.onload=()=>{hero.replaceChildren(img);const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.style.cssText='position:absolute;bottom:8px;right:10px;background:#281513ac;color:white;padding:3px 8px;font-size:9px;border-radius:5px';link.textContent=`Foto: ${photo.license}`;hero.append(link)}});
+    try{const v=await vehiclesFor('mobil','mpv');const list=$('#featuredVehicles');if(list)list.replaceChildren(...v.slice(0,3).map(x=>vehicleCard(x)))}catch{const el=$('#featuredVehicles');if(el)el.innerHTML='<div class="empty-state">Katalog belum dapat dimuat. Silakan buka halaman Rental Mobil.</div>'}
+  }
+
+  async function catalog(kind){
+    const isMotor=kind==='motor',label=isMotor?'Rental Motor':'Rental Mobil';document.title=`${label} | JogjaTrans Yogyakarta`;
+    main.innerHTML=pageIntro(label,isMotor?'Matic harian, maxi scooter, dan pilihan retro untuk berkeliling Jogja. Tanpa motor sport.':'Mulai city car sampai premium dan van. Pilih sesuai kebutuhan, bukan sekadar ukuran kendaraan.',`${isMotor?'30 PILIHAN MODEL MOTOR':'70 PILIHAN MODEL MOBIL'}`)+`<section class="page-body"><div class="container catalog-layout"><aside class="filter-panel"><div class="filter-heading"><h2>Filter Armada</h2><button id="resetFilters" type="button" class="text-link" style="background:none;border:0">Reset</button></div><form id="filterForm"><label class="field">Kategori<select name="category"><option value="all">Semua kategori</option>${CATEGORY[kind].map(([v,label])=>`<option value="${v}">${safe(label)}</option>`).join('')}</select></label><label class="field">Merek<select name="brand"><option value="all">Semua merek</option></select></label><label class="field">Tanggal mulai<input type="date" name="startDate" required min="${dayOffset(0)}" value="${safe(startInit)}"></label><label class="field">Tanggal selesai<input type="date" name="endDate" required min="${dayOffset(0)}" value="${safe(endInit)}"></label>${isMotor?'':`<label class="field">Layanan<select name="withDriver"><option value="false">Lepas kunci</option><option value="true">Dengan sopir</option></select></label>`}<label class="field">Harga per hari<select name="budget"><option value="all">Semua harga</option><option value="400000">Di bawah Rp400.000</option><option value="750000">Di bawah Rp750.000</option><option value="1500000">Di bawah Rp1.500.000</option></select></label></form><div class="filter-note">Ketersediaan mengikuti rentang tanggal. Foto diambil dari sumber Wikimedia Commons apabila tersedia untuk model yang sesuai.</div></aside><div><div class="catalog-top"><div><strong id="resultsCount">Menyiapkan armada…</strong><small id="resultsNote" style="display:block">Harga dihitung per hari.</small></div><label class="field">Urutkan<select id="sortMode"><option value="popular">Rekomendasi</option><option value="price-low">Harga terendah</option><option value="price-high">Harga tertinggi</option><option value="name">Nama A–Z</option></select></label></div><div class="vehicle-grid" id="catalogGrid"><div class="empty-state">Memuat katalog kendaraan…</div></div><div class="pagination" id="pagination"></div></div></div></section>`;
+    const form=$('#filterForm');form.elements.category.value=CATEGORY[kind].some(([v])=>v===query.get('category'))?query.get('category'):'all';
+    if(!isMotor)form.elements.withDriver.value=query.get('withDriver')==='true'?'true':'false';
+    let baseVehicles=[],filtered=[],page=1,sequence=0;
+    function render(){
+      const budget=form.elements.budget.value,brand=form.elements.brand.value,mode=$('#sortMode').value;
+      filtered=baseVehicles.filter(v=>(brand==='all'||v.name.split(' ')[0]===brand)&&(budget==='all'||v.dailyPrice<=Number(budget)));
+      if(mode==='price-low')filtered.sort((a,b)=>a.dailyPrice-b.dailyPrice);
+      if(mode==='price-high')filtered.sort((a,b)=>b.dailyPrice-a.dailyPrice);
+      if(mode==='name')filtered.sort((a,b)=>a.name.localeCompare(b.name,'id'));
+      const total=Math.max(1,Math.ceil(filtered.length/12));page=Math.min(page,total);
+      const grid=$('#catalogGrid');grid.replaceChildren();
+      const selected=filtered.slice((page-1)*12,page*12);
+      if(!selected.length)grid.innerHTML='<div class="empty-state"><h3>Belum ada pilihan yang sesuai</h3><p>Coba ubah kategori, harga, atau periode sewa.</p></div>';
+      else grid.append(...selected.map(v=>vehicleCard(v,form.elements.startDate.value,form.elements.endDate.value,!isMotor&&form.elements.withDriver.value==='true')));
+      $('#resultsCount').textContent=`${filtered.length} model ditemukan`;
+      $('#resultsNote').textContent=`${form.elements.startDate.value} – ${form.elements.endDate.value} · ${filtered.filter(v=>v.available).length} model tersedia`;
+      const pagination=$('#pagination');pagination.replaceChildren();
+      if(total>1){
+        const prev=document.createElement('button');prev.className='btn btn-outline btn-sm';prev.textContent='← Sebelumnya';prev.disabled=page===1;prev.onclick=()=>{page--;render();scrollToGrid()};
+        const next=document.createElement('button');next.className='btn btn-outline btn-sm';next.textContent='Berikutnya →';next.disabled=page===total;next.onclick=()=>{page++;render();scrollToGrid()};
+        const text=document.createElement('span');text.textContent=`${page} / ${total}`;pagination.append(prev,text,next);
+      }
+    }
+    const scrollToGrid=()=>$('#catalogGrid').scrollIntoView({behavior:'smooth',block:'start'});
+    async function refresh(){
+      const seq=++sequence;const value=Object.fromEntries(new FormData(form).entries());
+      if(value.endDate<value.startDate){$('#catalogGrid').innerHTML='<div class="empty-state">Tanggal selesai harus sesudah atau sama dengan tanggal mulai.</div>';return}
+      $('#resultsCount').textContent='Mencari kendaraan…';
+      try{
+        baseVehicles=await vehiclesFor(kind,value.category,value.startDate,value.endDate,!isMotor&&value.withDriver==='true');
+        if(seq!==sequence)return;
+        const brands=[...new Set(baseVehicles.map(v=>v.name.split(' ')[0]))].sort();
+        const select=form.elements.brand,old=select.value;select.replaceChildren(new Option('Semua merek','all'),...brands.map(n=>new Option(n,n)));select.value=brands.includes(old)?old:'all';page=1;render();
+      }catch(err){if(seq===sequence){$('#resultsCount').textContent='Katalog gagal dimuat';$('#catalogGrid').innerHTML=`<div class="empty-state"><h3>Belum dapat terhubung</h3><p>${safe(err.message)}</p><button class="btn btn-sm" id="retryLoad">Coba lagi</button></div>`;$('#retryLoad').onclick=refresh;}}
+    }
+    for(const name of ['category','startDate','endDate','withDriver'])if(form.elements[name])form.elements[name].addEventListener('change',refresh);
+    for(const name of ['brand','budget'])form.elements[name].addEventListener('change',()=>{page=1;render()});
+    $('#sortMode').addEventListener('change',()=>{page=1;render()});
+    $('#resetFilters').addEventListener('click',()=>{form.reset();form.elements.startDate.value=dayOffset(1);form.elements.endDate.value=dayOffset(2);refresh()});
+    refresh();
+  }
+
+  async function details(){
+    const id=query.get('id');if(!id){location.replace('/mobil');return}
+    main.innerHTML=pageIntro('Detail Kendaraan','Lihat detail model, pilihan layanan, dan lanjutkan reservasi.')+'<section class="page-body"><div class="container" id="detailRoot">Memuat detail kendaraan…</div></section>';
+    try{
+      const v=await api('/api/v1/rentals/vehicles/'+encodeURIComponent(id));document.title=`${v.name} | JogjaTrans`;
+      const target=$('#detailRoot');target.innerHTML=`<div class="details-layout"><div id="detailPhoto" class="detail-visual"></div><div class="detail-content"><span class="eyebrow">${safe(CAT[v.category]||v.category)} · ${safe(v.name.split(' ')[0])}</span><h1>${safe(v.name)}</h1><p>${safe(v.description)}</p><div class="detail-specs">${spec('Kategori',CAT[v.category]||v.category)}${spec('Kapasitas',v.seats+' kursi')}${spec('Transmisi',v.transmission)}${spec('Layanan',v.type==='motor'?'Lepas kunci':'Lepas kunci / sopir')}</div><span class="eyebrow">MULAI DARI</span><div class="detail-price">${money(v.dailyPrice)} <small>/ hari</small></div><p class="form-hint">Harga total dan stok dihitung setelah memilih periode sewa.</p><form id="detailForm" class="form-grid" style="margin-top:22px"><label class="field">Mulai sewa<input type="date" name="startDate" required value="${safe(startInit)}" min="${dayOffset(0)}"></label><label class="field">Selesai sewa<input type="date" name="endDate" required value="${safe(endInit)}" min="${dayOffset(0)}"></label>${v.type==='mobil'?`<label class="field span-2">Layanan<select name="withDriver"><option value="false">Lepas kunci</option><option value="true">Dengan sopir (+${money(v.driverDailyPrice)}/hari)</option></select></label>`:''}<div class="span-2"><button class="btn btn-block" type="submit">Lanjut Reservasi ↗</button></div></form></div></div>`;
+      if(v.type==='mobil')$('#detailForm').elements.withDriver.value=query.get('withDriver')==='true'?'true':'false';
+      addPhoto($('#detailPhoto'),v);
+      $('#detailForm').addEventListener('submit',event=>{event.preventDefault();const f=new FormData(event.currentTarget),data=Object.fromEntries(f.entries());if(data.endDate<data.startDate){notice('Tanggal sewa tidak valid.');return}location.href='/reservasi?'+new URLSearchParams({vehicle:v.id,startDate:data.startDate,endDate:data.endDate,withDriver:data.withDriver||'false'})});
+    }catch(err){$('#detailRoot').innerHTML=`<div class="empty-state"><h3>Kendaraan tidak ditemukan</h3><p>${safe(err.message)}</p>${buttonLink('Kembali ke katalog','/mobil')}</div>`}
+  }
+
+  async function booking(){
+    const id=query.get('vehicle');document.title='Reservasi Kendaraan | JogjaTrans';
+    main.innerHTML=pageIntro('Reservasi Kendaraan','Atur periode dan periksa ringkasan sebelum mengonfirmasi reservasi.','LANGKAH SELANJUTNYA')+`<section class="page-body"><div class="container" id="bookingRoot">${!id?`<div class="empty-state"><h3>Pilih kendaraan terlebih dahulu.</h3><p>Temukan kendaraan yang sesuai sebelum membuat reservasi.</p>${buttonLink('Pilih Mobil','/mobil')} ${buttonLink('Pilih Motor','/motor','btn btn-outline')}</div>`:'Memuat detail reservasi…'}</div></section>`;
+    if(!id)return;
+    try{
+      const vehicle=await api('/api/v1/rentals/vehicles/'+encodeURIComponent(id));
+      const root=$('#bookingRoot');root.innerHTML=`<div class="booking-layout"><div class="panel"><span class="eyebrow">KONFIRMASI PEMESANAN</span><h2>Lengkapi data reservasi</h2><form id="bookingForm" class="form-grid"><label class="field">Mulai sewa<input name="startDate" type="date" required min="${dayOffset(0)}" value="${safe(startInit)}"></label><label class="field">Selesai sewa<input name="endDate" type="date" required min="${dayOffset(0)}" value="${safe(endInit)}"></label>${vehicle.type==='mobil'?`<label class="field span-2">Pilihan layanan<select name="withDriver"><option value="false">Lepas kunci</option><option value="true">Dengan sopir</option></select></label>`:''}<label class="field">Nama pemesan<input name="customerName" required minlength="2" maxlength="100" autocomplete="name" placeholder="Nama lengkap"></label><label class="field">Nomor kontak<input name="customerPhone" type="tel" required minlength="9" maxlength="20" autocomplete="tel" placeholder="08xxxxxxxxxx"></label><div class="span-2"><div class="notice">Reservasi dicatat dalam sistem. Tidak ada pembayaran online atau konfirmasi operator otomatis pada tahap ini. Simpan kode reservasi dan kode akses secara pribadi.</div><button type="submit" class="btn btn-block" id="submitBooking">Konfirmasi Reservasi ↗</button><p class="form-status" id="bookingMessage" role="status"></p></div></form></div><aside class="panel summary-panel"><span class="eyebrow">RINGKASAN RESERVASI</span><h2>${safe(vehicle.name)}</h2><div id="bookingSummary">Menghitung harga…</div></aside></div>`;
+      const form=$('#bookingForm');if(vehicle.type==='mobil')form.elements.withDriver.value=query.get('withDriver')==='true'?'true':'false';
+      let current=null,requestId=0;
+      async function price(){const seq=++requestId,from=form.elements.startDate.value,to=form.elements.endDate.value,driver=vehicle.type==='mobil'&&form.elements.withDriver.value==='true';
+        if(!validDate(from)||!validDate(to)||to<from){$('#bookingSummary').textContent='Periksa rentang tanggal.';current=null;return}
+        try{
+          const list=await vehiclesFor(vehicle.type,'all',from,to,driver);if(seq!==requestId)return;
+          current=list.find(x=>x.id===vehicle.id)||null;
+          $('#bookingSummary').innerHTML=current?`<div class="summary-row"><span>Model</span><strong>${safe(vehicle.name)}</strong></div><div class="summary-row"><span>Mulai</span><strong>${safe(from)}</strong></div><div class="summary-row"><span>Selesai</span><strong>${safe(to)}</strong></div><div class="summary-row"><span>Durasi</span><strong>${safe(current.days)} hari</strong></div><div class="summary-row"><span>Layanan</span><strong>${driver?'Dengan sopir':'Lepas kunci'}</strong></div><div class="summary-row"><span>Tarif per hari</span><strong>${money(current.dailyPrice+(driver?current.driverDailyPrice:0))}</strong></div><div class="summary-total"><span>Total</span><strong>${money(current.totalPrice)}</strong></div><p class="form-hint">${current.available?`${current.unitsAvailable} unit tersedia pada tanggal ini`:'Unit tidak tersedia pada tanggal ini'}</p>`:'Pilihan belum tersedia.';
+          $('#submitBooking').disabled=!current?.available;
+        }catch(e){if(seq===requestId){current=null;$('#submitBooking').disabled=true;$('#bookingSummary').textContent=e.message}}
+      }
+      for(const fld of ['startDate','endDate','withDriver'])if(form.elements[fld])form.elements[fld].addEventListener('change',price);
+      let bookingKey=crypto.randomUUID();
+      form.addEventListener('submit',async event=>{
+        event.preventDefault();if(!current?.available){notice('Periksa kembali stok kendaraan.');return}
+        const values=Object.fromEntries(new FormData(form).entries());const btn=$('#submitBooking');btn.disabled=true;$('#bookingMessage').textContent='Mencatat reservasi…';
+        try{
+          const result=await api('/api/v1/rentals/bookings',{method:'POST',headers:{'Idempotency-Key':bookingKey},body:JSON.stringify({vehicleId:vehicle.id,startDate:values.startDate,endDate:values.endDate,withDriver:values.withDriver==='true',customerName:values.customerName.trim(),customerPhone:values.customerPhone.trim()})});
+          root.innerHTML=`<div class="success-pane"><span class="success-mark">✓</span><span class="eyebrow">RESERVASI TERCATAT</span><h1>Terima kasih, reservasi diterima.</h1><p>Simpan kedua kode ini untuk memeriksa reservasi kapan saja.</p><div class="codes"><div class="code-card"><small>Kode booking</small><code id="resultBookingId">${safe(result.bookingId)}</code><button type="button" data-copy="resultBookingId">Salin kode</button></div><div class="code-card"><small>Kode akses privat</small><code id="resultToken">${safe(result.accessToken)}</code><button type="button" data-copy="resultToken">Salin kode</button></div></div><p><strong>${safe(result.vehicleName)}</strong> · ${safe(result.days)} hari · ${money(result.totalPrice)}</p><div class="notice">Kode akses hanya diberikan pada saat pemesanan berhasil. Jangan bagikan kepada orang lain.</div>${buttonLink('Cek Reservasi','/cek-booking')} ${buttonLink('Kembali ke beranda','/','btn btn-outline')}</div>`;
+          $$('[data-copy]',root).forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#'+b.dataset.copy).textContent);notice('Kode tersalin')}catch{notice('Pilih dan salin kode secara manual')}}));
+        }catch(e){btn.disabled=false;$('#bookingMessage').textContent=e.message}
+      });
+      price();
+    }catch(e){$('#bookingRoot').innerHTML=`<div class="empty-state"><h3>Belum bisa membuka reservasi</h3><p>${safe(e.message)}</p>${buttonLink('Pilih Kendaraan','/mobil')}</div>`}
+  }
+
+  function lookup(){
+    document.title='Cek Booking | JogjaTrans';
+    main.innerHTML=pageIntro('Cek Reservasi','Temukan kembali detail reservasi rental ataupun perjalanan dengan kode booking dan kode akses privat.')+`<section class="page-body"><div class="container"><div class="panel lookup-panel"><span class="eyebrow">STATUS RESERVASI</span><h2>Masukkan kode reservasi</h2><form id="lookupForm" class="form-grid"><label class="field span-2">Kode booking<input name="bookingId" required placeholder="RT-XXXXXXXXXX atau TR-XXXXXXXXXX" autocomplete="off"></label><label class="field span-2">Kode akses privat<input name="accessToken" type="password" required placeholder="Kode yang diterima setelah pemesanan" autocomplete="off"></label><div class="span-2"><button class="btn btn-block" type="submit">Periksa Booking ↗</button><p id="lookupMessage" class="form-status" role="status"></p></div></form><div class="lookup-result" id="lookupResult"></div></div></div></section>`;
+    $('#lookupForm').addEventListener('submit',async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.currentTarget).entries());const code=data.bookingId.toUpperCase().trim(),token=data.accessToken.trim();if(!/^((RT)|(TR))-[A-Z0-9]{10}$/.test(code)||token.length<10){$('#lookupMessage').textContent='Periksa format kode booking dan kode akses.';return}
+      $('#lookupMessage').textContent='Memeriksa reservasi…';$('#lookupResult').replaceChildren();
+      try{const uri=code.startsWith('RT-')?'/api/v1/rentals/bookings/':'/api/v1/transport/bookings/';const result=await api(uri+encodeURIComponent(code),{headers:{'X-Booking-Token':token}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',result.status]];$('#lookupResult').innerHTML=`<span class="status-tag">${safe(result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
+      }catch(e){$('#lookupMessage').textContent=e.status===404?'Booking tidak ditemukan atau kode akses tidak cocok.':e.message}
+    });
+  }
+
+  async function services(){
+    document.title='Jelajah Jogja | JogjaTrans';
+    main.innerHTML=pageIntro('Jelajah Yogyakarta','Jelajahi hotel dan tempat wisata dari dua layanan yang terhubung langsung dengan JogjaTrans.','INTEROPERABILITAS ANTARLAYANAN')+`<section class="page-body"><div class="container"><div class="section-heading"><div><span class="eyebrow">HOTEL × WISATA × TRANSPORT</span><h2 class="section-title">Satu perjalanan, layanan terhubung.</h2></div><p>Daftar hotel dan destinasi berasal dari API layanan partner, tanpa data statis yang digandakan.</p></div><div class="integration-grid"><section class="integration-card"><span class="eyebrow">01 / JOGJASTAY</span><h2>Temukan penginapan</h2><label class="field">Wilayah<select id="hotelRegion"></select></label><div id="hotelList" class="results-list" aria-live="polite"></div></section><section class="integration-card"><span class="eyebrow">02 / WISATA JOGJA</span><h2>Tempat yang ingin dituju</h2><label class="field">Wilayah<select id="wisataRegion"></select></label><div id="wisataList" class="results-list" aria-live="polite"></div></section></div><div class="notice" style="margin-top:23px">Daftar ini membantu menyusun rencana perjalanan. Memilih hotel atau destinasi di sini tidak otomatis memesan layanan mitra. Untuk fitur transport antarwilayah versi sebelumnya, <a href="/versi-lama" class="text-link">buka halaman transport lama ↗</a>.</div></div></section>`;
+    const regions=['Kota Yogyakarta','Sleman','Bantul','Gunungkidul','Kulon Progo'];
+    for(const id of ['hotelRegion','wisataRegion']){const el=$('#'+id);el.replaceChildren(...regions.map(city=>new Option(city,city)));el.value='Sleman'}
+    let hotelSeq=0,wisataSeq=0;
+    async function hotels(){const seq=++hotelSeq,city=$('#hotelRegion').value,out=$('#hotelList');out.textContent='Memuat hotel…';try{const v=await api('/api/v1/integrations/hotels?city='+encodeURIComponent(city));if(seq!==hotelSeq)return;out.replaceChildren();if(!v.hotels?.length){out.textContent='Belum ada hotel pada pilihan ini.';return}for(const h of v.hotels.slice(0,35)){const d=document.createElement('div');const title=document.createElement('strong');title.textContent=h.name;const meta=document.createElement('small');meta.textContent=[h.area,h.city].filter(Boolean).join(' · ');d.append(title,meta);out.append(d)}}catch(e){if(seq===hotelSeq)out.textContent='Hotel belum dapat dimuat: '+e.message}}
+    async function wisata(){const seq=++wisataSeq,city=$('#wisataRegion').value,out=$('#wisataList');out.textContent='Memuat destinasi…';try{const v=await api('/api/v1/integrations/wisata?region='+encodeURIComponent(city));if(seq!==wisataSeq)return;out.replaceChildren();if(!v.destinations?.length){out.textContent='Belum ada destinasi pada pilihan ini.';return}for(const h of v.destinations.slice(0,35)){const d=document.createElement('div');const title=document.createElement('strong');title.textContent=h.name;const meta=document.createElement('small');meta.textContent=h.city;d.append(title,meta);out.append(d)}}catch(e){if(seq===wisataSeq)out.textContent='Destinasi belum dapat dimuat: '+e.message}}
+    $('#hotelRegion').addEventListener('change',hotels);$('#wisataRegion').addEventListener('change',wisata);hotels();wisata();
+  }
+
+  function login(){
+    document.title='Masuk Staf | JogjaTrans';
+    main.innerHTML=`<section class="page-body"><div class="container"><div class="login-layout"><div class="login-art"><span class="eyebrow light">AREA PENGELOLA</span><h2>Satu tempat untuk mengelola perjalanan yang lebih tertata.</h2><p>Halaman internal JogjaTrans. Akses hanya untuk staf yang memiliki kredensial sah.</p></div><div class="login-form"><span class="eyebrow">JOGJATRANS STAFF</span><h1>Masuk ke akun staf</h1><p class="form-hint">Akses dashboard memerlukan kata sandi staf yang telah diatur secara aman pada Cloudflare.</p><form id="loginForm"><label class="field">Nama pengguna<input required name="username" autocomplete="username" placeholder="Nama pengguna"></label><label class="field">Kata sandi<input required type="password" name="password" minlength="12" autocomplete="current-password" placeholder="Kata sandi staf"></label><button class="btn btn-block" type="submit">Masuk Dashboard ↗</button><p id="loginMessage" role="status" class="form-status"></p></form><p class="form-hint" style="margin-top:20px">Belum memiliki akses? Hubungi pengelola aplikasi. Tidak ada akun demo dengan kata sandi bawaan.</p></div></div></div></section>`;
+    $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget).entries()),btn=$('#loginForm button');btn.disabled=true;$('#loginMessage').textContent='Memeriksa akun…';try{await api('/api/v1/staff/login',{method:'POST',body:JSON.stringify(f)});location.href='/staff'}catch(err){btn.disabled=false;$('#loginMessage').textContent=err.message}});
+  }
+  async function dashboard(){
+    document.title='Dashboard Staf | JogjaTrans';
+    main.innerHTML=pageIntro('Dashboard Staf','Ringkasan reservasi internal JogjaTrans, hanya untuk pengguna berwenang.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
+    try{const data=await api('/api/v1/staff/summary');const root=$('#dashboardRoot');root.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:23px"><div><span class="eyebrow">AKUN STAF</span><h2 style="margin:5px 0">Halo, ${safe(data.username)}</h2></div><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div><div class="dashboard-stats"><div class="stat-card"><small>Reservasi rental</small><strong>${safe(data.rentalBookings)}</strong></div><div class="stat-card"><small>Reservasi transport lama</small><strong>${safe(data.transportBookings)}</strong></div><div class="stat-card"><small>Total jenis model</small><strong>${safe(data.vehicleModels)}</strong></div></div><div class="panel"><h2>Reservasi terbaru</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS</th><th>TOTAL</th></tr></thead><tbody>${(data.recent||[]).map(b=>`<tr><td>${safe(b.bookingId)}</td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td>${safe(b.status)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div></div>`;
+      $('#logoutButton').addEventListener('click',async()=>{try{await api('/api/v1/staff/logout',{method:'POST',body:'{}'});location.href='/login'}catch(e){notice(e.message)}});
+    }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>Akses staf diperlukan.</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}
+  }
+
+  const routes={'/':home,'/mobil':()=>catalog('mobil'),'/motor':()=>catalog('motor'),'/kendaraan':details,'/reservasi':booking,'/cek-booking':lookup,'/layanan':services,'/login':login,'/staff':dashboard};
+  (routes[routePath]||(()=>{main.innerHTML=pageIntro('Halaman tidak ditemukan','Alamat yang kamu cari tidak tersedia.')+`<section class="page-body"><div class="container">${buttonLink('Kembali ke Beranda','/')}</div></section>`}))();
+})();

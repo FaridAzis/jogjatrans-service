@@ -275,12 +275,107 @@ struct RentalVehicle {
     stock: i64,
     description: &'static str,
 }
-const RENTAL_VEHICLES: [RentalVehicle; 5] = [
-    RentalVehicle { id:"SCOOPY", name:"Honda Scoopy", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:85000, driver_daily:0, stock:7, description:"Motor matic praktis untuk mobilitas di kota." },
-    RentalVehicle { id:"NMAX", name:"Yamaha NMAX", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:135000, driver_daily:0, stock:5, description:"Motor maxi nyaman untuk perjalanan lebih panjang." },
-    RentalVehicle { id:"BRIO", name:"Honda Brio", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:4, daily_price:300000, driver_daily:175000, stock:4, description:"City car ringkas dan efisien di perkotaan." },
-    RentalVehicle { id:"AVANZA", name:"Toyota Avanza", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:425000, driver_daily:200000, stock:5, description:"MPV serbaguna untuk keluarga dan rombongan kecil." },
-    RentalVehicle { id:"HIACE", name:"Toyota Hiace", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:950000, driver_daily:275000, stock:2, description:"Van lapang untuk perjalanan bersama rombongan." },
+const RENTAL_VEHICLES: [RentalVehicle; 100] = [
+    RentalVehicle { id:"HONDA_BEAT", name:"Honda BeAT", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:70000, driver_daily:0, stock:6, description:"Honda BeAT untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"SCOOPY", name:"Honda Scoopy", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:85000, driver_daily:0, stock:7, description:"Honda Scoopy untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"HONDA_GENIO", name:"Honda Genio", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:70000, driver_daily:0, stock:6, description:"Honda Genio untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"HONDA_VARIO_125", name:"Honda Vario 125", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:75000, driver_daily:0, stock:6, description:"Honda Vario 125 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"HONDA_VARIO_160", name:"Honda Vario 160", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:75000, driver_daily:0, stock:6, description:"Honda Vario 160 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_MIO_M3", name:"Yamaha Mio M3", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:80000, driver_daily:0, stock:6, description:"Yamaha Mio M3 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_GEAR_125", name:"Yamaha Gear 125", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:80000, driver_daily:0, stock:6, description:"Yamaha Gear 125 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_FAZZIO", name:"Yamaha Fazzio", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:85000, driver_daily:0, stock:6, description:"Yamaha Fazzio untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_GRAND_FILANO", name:"Yamaha Grand Filano", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:85000, driver_daily:0, stock:6, description:"Yamaha Grand Filano untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"SUZUKI_ADDRESS_FI", name:"Suzuki Address FI", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:90000, driver_daily:0, stock:6, description:"Suzuki Address FI untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"NMAX", name:"Yamaha NMAX", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:135000, driver_daily:0, stock:5, description:"Yamaha NMAX untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_AEROX_155", name:"Yamaha Aerox 155", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:125000, driver_daily:0, stock:4, description:"Yamaha Aerox 155 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_LEXI_LX_155", name:"Yamaha Lexi LX 155", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:130000, driver_daily:0, stock:4, description:"Yamaha Lexi LX 155 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"HONDA_PCX_160", name:"Honda PCX 160", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:135000, driver_daily:0, stock:4, description:"Honda PCX 160 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"HONDA_ADV_160", name:"Honda ADV 160", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:140000, driver_daily:0, stock:4, description:"Honda ADV 160 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_XMAX_250", name:"Yamaha XMAX 250", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:145000, driver_daily:0, stock:4, description:"Yamaha XMAX 250 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"HONDA_FORZA_250", name:"Honda Forza 250", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:150000, driver_daily:0, stock:4, description:"Honda Forza 250 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_NMAX_TURBO", name:"Yamaha NMAX Turbo", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:155000, driver_daily:0, stock:4, description:"Yamaha NMAX Turbo untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"HONDA_PCX_150", name:"Honda PCX 150", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:160000, driver_daily:0, stock:4, description:"Honda PCX 150 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"YAMAHA_AEROX_ALPHA", name:"Yamaha Aerox Alpha", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:160000, driver_daily:0, stock:4, description:"Yamaha Aerox Alpha untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_LX_125", name:"Vespa LX 125", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:180000, driver_daily:0, stock:2, description:"Vespa LX 125 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_S_125", name:"Vespa S 125", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:185000, driver_daily:0, stock:2, description:"Vespa S 125 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_PRIMAVERA_150", name:"Vespa Primavera 150", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:190000, driver_daily:0, stock:2, description:"Vespa Primavera 150 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_SPRINT_150", name:"Vespa Sprint 150", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:195000, driver_daily:0, stock:2, description:"Vespa Sprint 150 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_GTS_150", name:"Vespa GTS 150", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:205000, driver_daily:0, stock:2, description:"Vespa GTS 150 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_GTS_300", name:"Vespa GTS 300", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:210000, driver_daily:0, stock:2, description:"Vespa GTS 300 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_PRIMAVERA_S", name:"Vespa Primavera S", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:215000, driver_daily:0, stock:2, description:"Vespa Primavera S untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_SPRINT_S", name:"Vespa Sprint S", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:220000, driver_daily:0, stock:2, description:"Vespa Sprint S untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_GTV_300", name:"Vespa GTV 300", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:230000, driver_daily:0, stock:2, description:"Vespa GTV 300 untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"VESPA_SEI_GIORNI", name:"Vespa Sei Giorni", kind:"motor", category:"retro", transmission:"Otomatis", seats:2, daily_price:235000, driver_daily:0, stock:2, description:"Vespa Sei Giorni untuk mobilitas praktis di Yogyakarta." },
+    RentalVehicle { id:"BRIO", name:"Honda Brio", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:4, daily_price:300000, driver_daily:175000, stock:4, description:"Honda Brio untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_AGYA", name:"Toyota Agya", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:300000, driver_daily:180000, stock:4, description:"Toyota Agya untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"DAIHATSU_AYLA", name:"Daihatsu Ayla", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:310000, driver_daily:180000, stock:4, description:"Daihatsu Ayla untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"SUZUKI_IGNIS", name:"Suzuki Ignis", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:320000, driver_daily:180000, stock:4, description:"Suzuki Ignis untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"KIA_PICANTO", name:"Kia Picanto", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:330000, driver_daily:180000, stock:4, description:"Kia Picanto untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HYUNDAI_GRAND_I10", name:"Hyundai Grand i10", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:340000, driver_daily:180000, stock:4, description:"Hyundai Grand i10 untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"RENAULT_KWID", name:"Renault Kwid", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:350000, driver_daily:180000, stock:4, description:"Renault Kwid untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"DATSUN_GO", name:"Datsun GO", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:360000, driver_daily:180000, stock:4, description:"Datsun GO untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"SUZUKI_KARIMUN_WAGON_R", name:"Suzuki Karimun Wagon R", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:5, daily_price:370000, driver_daily:180000, stock:4, description:"Suzuki Karimun Wagon R untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"WULING_AIR_EV", name:"Wuling Air EV", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:4, daily_price:380000, driver_daily:180000, stock:4, description:"Wuling Air EV untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_YARIS", name:"Toyota Yaris", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:395000, driver_daily:200000, stock:3, description:"Toyota Yaris untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HONDA_JAZZ", name:"Honda Jazz", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:405000, driver_daily:200000, stock:3, description:"Honda Jazz untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HONDA_CITY_HATCHBACK", name:"Honda City Hatchback", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:420000, driver_daily:200000, stock:3, description:"Honda City Hatchback untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"SUZUKI_BALENO", name:"Suzuki Baleno", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:435000, driver_daily:200000, stock:3, description:"Suzuki Baleno untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MAZDA_2_HATCHBACK", name:"Mazda 2 Hatchback", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:450000, driver_daily:200000, stock:3, description:"Mazda 2 Hatchback untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"VOLKSWAGEN_POLO", name:"Volkswagen Polo", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:460000, driver_daily:200000, stock:3, description:"Volkswagen Polo untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_STARLET", name:"Toyota Starlet", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:475000, driver_daily:200000, stock:3, description:"Toyota Starlet untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HYUNDAI_I20", name:"Hyundai i20", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:490000, driver_daily:200000, stock:3, description:"Hyundai i20 untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"KIA_RIO_HATCHBACK", name:"Kia Rio Hatchback", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:505000, driver_daily:200000, stock:3, description:"Kia Rio Hatchback untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MINI_COOPER_3_DOOR", name:"Mini Cooper 3 Door", kind:"mobil", category:"hatchback", transmission:"Otomatis", seats:5, daily_price:515000, driver_daily:200000, stock:3, description:"Mini Cooper 3 Door untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_VIOS", name:"Toyota Vios", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:480000, driver_daily:225000, stock:2, description:"Toyota Vios untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HONDA_CITY_SEDAN", name:"Honda City Sedan", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:495000, driver_daily:225000, stock:2, description:"Honda City Sedan untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_COROLLA_ALTIS", name:"Toyota Corolla Altis", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:510000, driver_daily:225000, stock:2, description:"Toyota Corolla Altis untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HONDA_CIVIC", name:"Honda Civic", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:530000, driver_daily:225000, stock:2, description:"Honda Civic untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MAZDA_3_SEDAN", name:"Mazda 3 Sedan", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:545000, driver_daily:225000, stock:2, description:"Mazda 3 Sedan untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HYUNDAI_ELANTRA", name:"Hyundai Elantra", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:560000, driver_daily:225000, stock:2, description:"Hyundai Elantra untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_CAMRY", name:"Toyota Camry", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:580000, driver_daily:225000, stock:2, description:"Toyota Camry untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HONDA_ACCORD", name:"Honda Accord", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:595000, driver_daily:225000, stock:2, description:"Honda Accord untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"BMW_320I", name:"BMW 320i", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:610000, driver_daily:225000, stock:2, description:"BMW 320i untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MERCEDES_BENZ_C_CLASS", name:"Mercedes-Benz C-Class", kind:"mobil", category:"sedan", transmission:"Otomatis", seats:5, daily_price:630000, driver_daily:225000, stock:2, description:"Mercedes-Benz C-Class untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"AVANZA", name:"Toyota Avanza", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:425000, driver_daily:200000, stock:5, description:"Toyota Avanza untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"DAIHATSU_XENIA", name:"Daihatsu Xenia", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:435000, driver_daily:225000, stock:5, description:"Daihatsu Xenia untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MITSUBISHI_XPANDER", name:"Mitsubishi Xpander", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:450000, driver_daily:225000, stock:5, description:"Mitsubishi Xpander untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"SUZUKI_ERTIGA", name:"Suzuki Ertiga", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:465000, driver_daily:225000, stock:5, description:"Suzuki Ertiga untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_VELOZ", name:"Toyota Veloz", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:480000, driver_daily:225000, stock:5, description:"Toyota Veloz untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HYUNDAI_STARGAZER", name:"Hyundai Stargazer", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:495000, driver_daily:225000, stock:5, description:"Hyundai Stargazer untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"NISSAN_LIVINA", name:"Nissan Livina", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:510000, driver_daily:225000, stock:5, description:"Nissan Livina untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HONDA_MOBILIO", name:"Honda Mobilio", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:525000, driver_daily:225000, stock:5, description:"Honda Mobilio untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_INNOVA_REBORN", name:"Toyota Innova Reborn", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:540000, driver_daily:225000, stock:5, description:"Toyota Innova Reborn untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_INNOVA_ZENIX", name:"Toyota Innova Zenix", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:555000, driver_daily:225000, stock:5, description:"Toyota Innova Zenix untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_RUSH", name:"Toyota Rush", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:590000, driver_daily:250000, stock:3, description:"Toyota Rush untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"DAIHATSU_TERIOS", name:"Daihatsu Terios", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:610000, driver_daily:250000, stock:3, description:"Daihatsu Terios untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HONDA_HR_V", name:"Honda HR-V", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:630000, driver_daily:250000, stock:3, description:"Honda HR-V untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HYUNDAI_CRETA", name:"Hyundai Creta", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:650000, driver_daily:250000, stock:3, description:"Hyundai Creta untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MITSUBISHI_XFORCE", name:"Mitsubishi Xforce", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:670000, driver_daily:250000, stock:3, description:"Mitsubishi Xforce untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"SUZUKI_XL7", name:"Suzuki XL7", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:690000, driver_daily:250000, stock:3, description:"Suzuki XL7 untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_RAIZE", name:"Toyota Raize", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:710000, driver_daily:250000, stock:3, description:"Toyota Raize untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"KIA_SONET", name:"Kia Sonet", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:730000, driver_daily:250000, stock:3, description:"Kia Sonet untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_FORTUNER", name:"Toyota Fortuner", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:755000, driver_daily:250000, stock:3, description:"Toyota Fortuner untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MITSUBISHI_PAJERO_SPORT", name:"Mitsubishi Pajero Sport", kind:"mobil", category:"suv", transmission:"Otomatis", seats:7, daily_price:775000, driver_daily:250000, stock:3, description:"Mitsubishi Pajero Sport untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_ALPHARD", name:"Toyota Alphard", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1200000, driver_daily:325000, stock:1, description:"Toyota Alphard untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_VELLFIRE", name:"Toyota Vellfire", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1240000, driver_daily:325000, stock:1, description:"Toyota Vellfire untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"LEXUS_LM_350H", name:"Lexus LM 350h", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1280000, driver_daily:325000, stock:1, description:"Lexus LM 350h untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MERCEDES_BENZ_E_CLASS", name:"Mercedes-Benz E-Class", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1325000, driver_daily:325000, stock:1, description:"Mercedes-Benz E-Class untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"BMW_520I", name:"BMW 520i", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1365000, driver_daily:325000, stock:1, description:"BMW 520i untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_CAMRY_HYBRID", name:"Toyota Camry Hybrid", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1410000, driver_daily:325000, stock:1, description:"Toyota Camry Hybrid untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HYUNDAI_IONIQ_5", name:"Hyundai Ioniq 5", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1450000, driver_daily:325000, stock:1, description:"Hyundai Ioniq 5 untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"BYD_SEAL", name:"BYD Seal", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1490000, driver_daily:325000, stock:1, description:"BYD Seal untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MAZDA_CX_8", name:"Mazda CX-8", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1535000, driver_daily:325000, stock:1, description:"Mazda CX-8 untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"KIA_CARNIVAL", name:"Kia Carnival", kind:"mobil", category:"premium", transmission:"Otomatis", seats:7, daily_price:1575000, driver_daily:325000, stock:1, description:"Kia Carnival untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HIACE", name:"Toyota Hiace", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:950000, driver_daily:275000, stock:2, description:"Toyota Hiace Commuter untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_HIACE_PREMIO", name:"Toyota Hiace Premio", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:930000, driver_daily:275000, stock:2, description:"Toyota Hiace Premio untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"ISUZU_ELF_SHORT", name:"Isuzu Elf Short", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:960000, driver_daily:275000, stock:2, description:"Isuzu Elf Short untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"ISUZU_ELF_LONG", name:"Isuzu Elf Long", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:990000, driver_daily:275000, stock:2, description:"Isuzu Elf Long untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"MERCEDES_BENZ_SPRINTER", name:"Mercedes-Benz Sprinter", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:1025000, driver_daily:275000, stock:2, description:"Mercedes-Benz Sprinter untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"HYUNDAI_H_1", name:"Hyundai H-1", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:1055000, driver_daily:275000, stock:2, description:"Hyundai H-1 untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"NISSAN_NV350", name:"Nissan NV350", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:1085000, driver_daily:275000, stock:2, description:"Nissan NV350 untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"KIA_TRAVELLO", name:"Kia Travello", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:1120000, driver_daily:275000, stock:2, description:"Kia Travello untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"DFSK_GELORA", name:"DFSK Gelora", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:1150000, driver_daily:275000, stock:2, description:"DFSK Gelora untuk perjalanan nyaman di Yogyakarta." },
+    RentalVehicle { id:"TOYOTA_HIACE_LUXURY", name:"Toyota Hiace Luxury", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:1180000, driver_daily:275000, stock:2, description:"Toyota Hiace Luxury untuk perjalanan nyaman di Yogyakarta." },
 ];
 fn rental_vehicle(id:&str)->Option<RentalVehicle>{
     RENTAL_VEHICLES.iter().copied().find(|v|v.id==id)
@@ -296,6 +391,8 @@ fn rental_price(v:RentalVehicle,days:i64,with_driver:bool)->i64{
 }
 #[derive(Deserialize)]
 struct RentalUsed { used:i64 }
+#[derive(Deserialize)]
+struct RentalUsedRow { vehicle_id:String, used:i64 }
 async fn rental_remaining(db:&D1Database, v:RentalVehicle, start:&str,end:&str)->Result<i64>{
     let args=[d1val(v.id),d1val(end),d1val(start)];
     let used=db.prepare("SELECT COUNT(*) AS used FROM rental_bookings WHERE vehicle_id=?1 AND status='recorded' AND start_date<=?2 AND end_date>=?3")
@@ -313,29 +410,27 @@ fn rental_vehicle_json(v:RentalVehicle, start:&str,end:&str,days:i64,with_driver
 async fn rental_catalog(req:Request,env:Env)->Result<Response>{
     let start=q(&req,"startDate").unwrap_or_default();
     let end=q(&req,"endDate").unwrap_or_default();
-    let Some(days)=rental_dates(&start,&end) else {
-        return error(400,"INVALID_DATES","Pilih tanggal sewa yang valid (maksimal 30 hari, hingga 180 hari ke depan).");
-    };
+    let Some(days)=rental_dates(&start,&end) else { return error(400,"INVALID_DATES","Pilih tanggal sewa yang valid (maksimal 30 hari, hingga 180 hari ke depan)."); };
     let kind=q(&req,"type").unwrap_or_else(||"all".to_string());
     let category=q(&req,"category").unwrap_or_else(||"all".to_string());
     let driver=q(&req,"withDriver").unwrap_or_else(||"false".to_string());
     if !["all","motor","mobil"].contains(&kind.as_str()) ||
-       !["all","matic","maxi","city-car","mpv","van"].contains(&category.as_str()) ||
-       !["true","false"].contains(&driver.as_str()) {
-        return error(400,"INVALID_FILTER","Filter kendaraan tidak dikenal.");
-    }
+       !["all","matic","maxi","retro","city-car","hatchback","sedan","mpv","suv","premium","van"].contains(&category.as_str()) ||
+       !["true","false"].contains(&driver.as_str()) { return error(400,"INVALID_FILTER","Filter kendaraan tidak dikenal."); }
     let with_driver=driver=="true";
-    if with_driver && kind=="motor" {
-        return error(400,"DRIVER_NOT_AVAILABLE","Motor hanya tersedia untuk sewa lepas kunci.");
-    }
+    if with_driver && kind=="motor" { return error(400,"DRIVER_NOT_AVAILABLE","Motor hanya tersedia lepas kunci."); }
     let db=env.d1("DB")?;
+    // Satu query agregat, bukan satu query D1 per model (100 kendaraan).
+    let args=[d1val(&end),d1val(&start)];
+    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_bookings WHERE status='recorded' AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
+        .bind(&args)?.all().await?.results::<RentalUsedRow>()?;
     let mut vehicles=Vec::with_capacity(RENTAL_VEHICLES.len());
     for v in RENTAL_VEHICLES {
-        if kind!="all" && v.kind!=kind {continue;}
-        if category!="all" && v.category!=category {continue;}
-        if with_driver && v.kind!="mobil" {continue;}
-        let available=rental_remaining(&db,v,&start,&end).await?;
-        vehicles.push(rental_vehicle_json(v,&start,&end,days,with_driver,available));
+        if kind!="all" && v.kind!=kind { continue; }
+        if category!="all" && v.category!=category { continue; }
+        if with_driver && v.kind!="mobil" { continue; }
+        let taken=used.iter().find(|r|r.vehicle_id==v.id).map(|r|r.used).unwrap_or(0);
+        vehicles.push(rental_vehicle_json(v,&start,&end,days,with_driver,(v.stock-taken).max(0)));
     }
     Response::from_json(&json!({"vehicles":vehicles,"startDate":start,"endDate":end,"days":days,"currency":"IDR"}))
 }
@@ -445,6 +540,76 @@ async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
         None=>error(404,"NOT_FOUND","Reservasi tidak ditemukan atau kode akses salah.")}
 }
 
+// Staff session: rahasia kata sandi berada di Cloudflare Secrets, bukan dalam source.
+fn staff_digest(value:&str)->String { use sha2::{Digest,Sha256}; format!("{:x}",Sha256::digest(value.as_bytes())) }
+fn staff_constant_equal(a:&str,b:&str)->bool {
+    let left=a.as_bytes(); let right=b.as_bytes(); let mut different=left.len()^right.len();
+    for index in 0..left.len().max(right.len()) {
+        different |= (left.get(index).copied().unwrap_or(0) ^ right.get(index).copied().unwrap_or(0)) as usize;
+    }
+    different==0
+}
+#[derive(Deserialize)]
+struct StaffLoginInput {username:String,password:String}
+#[derive(Deserialize)]
+struct StaffSessionRow {username:String}
+#[derive(Deserialize)]
+struct StaffCount {total:i64}
+#[derive(Deserialize)]
+struct StaffRecent {booking_id:String,vehicle_id:String,start_date:String,end_date:String,status:String,total_price:i64}
+fn staff_token(req:&Request)->Result<Option<String>> {
+    let cookies=req.headers().get("Cookie")?.unwrap_or_default();
+    Ok(cookies.split(';').filter_map(|part|part.trim().strip_prefix("jt_staff=")).find(|v|v.len()==64 && v.bytes().all(|b|b.is_ascii_hexdigit())).map(str::to_string))
+}
+async fn staff_authorized(db:&D1Database,token:&str)->Result<Option<String>> {
+    let args=[d1val(&staff_digest(token)),d1num(js_sys::Date::now() as i64)];
+    Ok(db.prepare("SELECT username FROM staff_sessions WHERE session_hash=?1 AND expires_at_ms>?2 LIMIT 1")
+       .bind(&args)?.first::<StaffSessionRow>(None).await?.map(|r|r.username))
+}
+async fn staff_login(mut req:Request,env:Env)->Result<Response>{
+    let secret=match env.secret("JOGJATRANS_STAFF_PASSWORD") {Ok(value)=>value.to_string(),Err(_)=>return error(503,"STAFF_NOT_CONFIGURED","Login staf belum diaktifkan. Atur JOGJATRANS_STAFF_PASSWORD di Cloudflare Secrets.")};
+    if secret.len()<12 {return error(503,"STAFF_NOT_CONFIGURED","Kata sandi staf di Cloudflare harus minimal 12 karakter.");}
+    let body=req.bytes().await?;
+    if body.len()>4096 {return error(413,"TOO_LARGE","Permintaan terlalu besar.");}
+    let Ok(input)=serde_json::from_slice::<StaffLoginInput>(&body) else {return error(400,"INVALID_LOGIN","Format login tidak valid.");};
+    if input.password.len()>256 || input.username!="admin" || !staff_constant_equal(&input.password,&secret) {
+        return error(401,"UNAUTHORIZED","Nama pengguna atau kata sandi salah.");
+    }
+    let token=format!("{}{}",Uuid::new_v4().simple(),Uuid::new_v4().simple());
+    let expire=js_sys::Date::now() as i64 + 28_800_000;
+    let db=env.d1("DB")?;
+    let args=[d1val(&staff_digest(&token)),d1val("admin"),d1num(expire),d1val(&now_iso())];
+    db.prepare("INSERT INTO staff_sessions(session_hash,username,expires_at_ms,created_at) VALUES (?1,?2,?3,?4)")
+        .bind(&args)?.run().await?;
+    let mut response=Response::from_json(&json!({"authenticated":true,"username":"admin"}))?;
+    response.headers_mut().set("Set-Cookie",&format!("jt_staff={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800"))?;
+    response.headers_mut().set("Cache-Control","no-store")?;
+    Ok(response)
+}
+async fn staff_summary(req:Request,env:Env)->Result<Response>{
+    let Some(token)=staff_token(&req)? else {return error(401,"UNAUTHORIZED","Masuk sebagai staf terlebih dahulu.");};
+    let db=env.d1("DB")?;
+    let Some(username)=staff_authorized(&db,&token).await? else {return error(401,"UNAUTHORIZED","Sesi staf tidak berlaku. Masuk kembali.");};
+    let rental=db.prepare("SELECT COUNT(*) AS total FROM rental_bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
+    let transport=db.prepare("SELECT COUNT(*) AS total FROM bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
+    let recent=db.prepare("SELECT booking_id,vehicle_id,start_date,end_date,status,total_price FROM rental_bookings ORDER BY created_at DESC LIMIT 20")
+        .all().await?.results::<StaffRecent>()?;
+    let recent:Vec<Value>=recent.iter().map(|r|json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,
+        "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price})).collect();
+    Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
+        "vehicleModels":RENTAL_VEHICLES.len(),"recent":recent}))
+}
+async fn staff_logout(req:Request,env:Env)->Result<Response>{
+    if let Some(token)=staff_token(&req)? {
+        let db=env.d1("DB")?;
+        db.prepare("DELETE FROM staff_sessions WHERE session_hash=?1").bind(&[d1val(&staff_digest(&token))])?.run().await?;
+    }
+    let mut response=Response::from_json(&json!({"authenticated":false}))?;
+    response.headers_mut().set("Set-Cookie","jt_staff=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0")?;
+    response.headers_mut().set("Cache-Control","no-store")?;
+    Ok(response)
+}
+
 fn text_response(text:&str,content_type:&str)->Result<Response>{
     let mut r=Response::ok(text)?;
     r.headers_mut().set("Content-Type",content_type)?;
@@ -465,11 +630,22 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         return Ok(r);
     }
     let mut response=Router::new()
-        .get("/",|_,_|Response::from_html(include_str!("../web/index.html")))
+        .get("/",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/mobil",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/motor",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/kendaraan",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/reservasi",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/cek-booking",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/layanan",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/login",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/staff",|_,_|Response::from_html(include_str!("../web/v2.html")))
+        .get("/versi-lama",|_,_|Response::from_html(include_str!("../web/index.html")))
         .get("/static/app.js",|_,_|text_response(include_str!("../web/app.js"),"application/javascript; charset=utf-8"))
         .get("/static/style.css",|_,_|text_response(include_str!("../web/style.css"),"text/css; charset=utf-8"))
         .get("/static/rentals.css",|_,_|text_response(include_str!("../web/rentals.css"),"text/css; charset=utf-8"))
         .get("/static/rentals.js",|_,_|text_response(include_str!("../web/rentals.js"),"application/javascript; charset=utf-8"))
+        .get("/static/v2.css",|_,_|text_response(include_str!("../web/v2.css"),"text/css; charset=utf-8"))
+        .get("/static/v2.js",|_,_|text_response(include_str!("../web/v2.js"),"application/javascript; charset=utf-8"))
         .get("/api/openapi.json",|_,_|text_response(include_str!("../web/openapi.json"),"application/json; charset=utf-8"))
         .get("/health",|_,_|Response::from_json(&json!({"status":"ok","service":"JogjaTrans","backend":"Rust","simulation":true})))
         .get("/api/v1/regions",|_,_|Response::from_json(&json!({"regions":REGIONS})))
@@ -484,6 +660,9 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         })
         .get_async("/api/v1/integrations/hotels",|req,ctx|async move{live_hotels(req,ctx.env).await})
         .get_async("/api/v1/integrations/wisata",|req,ctx|async move{live_wisata(req,ctx.env).await})
+        .post_async("/api/v1/staff/login",|req,ctx|async move{staff_login(req,ctx.env).await})
+        .get_async("/api/v1/staff/summary",|req,ctx|async move{staff_summary(req,ctx.env).await})
+        .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
         .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
             let id=ctx.param("id").map(String::as_str).unwrap_or_default();
