@@ -1,0 +1,16 @@
+name = "jogjatrans-service"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[build]
+command = "worker-build --release"
+
+[vars]
+HOTEL_API_BASE_URL = "https://jogjastay-hotel-service.jogjawisata.workers.dev"
+WISATA_API_BASE_URL = "https://wisata-jogja-ten.vercel.app"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "jogjatrans-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JogjaTrans — Rencana Transportasi DIY</title><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header><div class="wrap"><div class="brand">Jogja<span>Trans</span></div><small>Transport Service — Interoperabilitas Lanjut</small></div></header>
+<main class="wrap">
+<section class="hero"><div class="pill">Layanan transportasi versi demonstrasi</div><h1>Jelajahi Yogyakarta dengan rencana perjalanan lebih mudah.</h1><p>Cari transportasi berdasarkan wilayah di DIY, hubungkan pilihan dengan hotel serta wisata, dan catat rencana perjalanan.</p></section>
+<section class="panel partner-panel" id="partners">
+  <div class="partner-intro"><div><span class="eyebrow">Integrasi langsung antarlayanan</span><h2>Rencanakan transportasi dari hotel ke tempat wisata</h2><p>Pilih penginapan dari <strong>JogjaStay</strong> dan destinasi dari <strong>Wisata Jogja</strong>. Kedua daftar diambil langsung melalui REST API milik masing-masing layanan.</p></div><span class="tag-live">Hotel + Wisata</span></div>
+  <div class="fields partner-fields">
+    <label>Wilayah hotel<select id="hotelRegion"></select></label>
+    <label>Penginapan JogjaStay<select id="partnerHotel" disabled><option>Memuat hotel…</option></select></label>
+    <label>Wilayah wisata<select id="wisataRegion"></select></label>
+    <label>Destinasi Wisata Jogja<select id="partnerWisata" disabled><option>Memuat wisata…</option></select></label>
+  </div>
+  <div class="partner-bottom"><p id="partnerInfo" role="status" aria-live="polite">Memuat data layanan partner…</p><button type="button" id="usePartnerRoute" disabled>Gunakan untuk pencarian transport</button></div>
+  <p class="partner-note">Catatan: rute menggunakan wilayah administratif, bukan jarak titik hotel ke destinasi. Data tarif dan kendaraan transportasi adalah simulasi akademik. Memilih hotel/wisata di sini tidak melakukan reservasi pada dua layanan tersebut.</p>
+</section>
+<section class="panel" id="searchPanel"><h2>Cari transportasi</h2><form id="search"><div class="fields"><label>Asal<select name="origin" id="origin" required></select></label><label>Tujuan<select name="destination" id="destination" required></select></label><label>Tanggal perjalanan<input type="date" name="date" id="date" required></label><label>Penumpang<input type="number" name="passengers" id="passengers" min="1" max="8" value="2" required></label></div><button type="submit">Cari kendaraan</button></form><p id="searchInfo" role="status"></p></section>
+<section id="results" aria-live="polite"></section>
+<section class="panel" id="bookingPanel" hidden><h2>Catat rencana transportasi</h2><div id="selection"></div><form id="booking"><label>Nama pemesan<input name="customerName" id="customerName" required maxlength="100" placeholder="Nama untuk booking simulasi"></label><button type="submit">Catat transportasi</button></form><p id="bookingInfo" role="status"></p></section>
+<section class="panel" id="success" hidden></section>
+<section class="panel" id="lookupPanel"><h2>Cek reservasi transport</h2><p>Sama seperti JogjaStay, simpan kode booking dan kode akses privat agar bisa melihat kembali rencana transportasi.</p><form id="bookingLookup"><div class="fields lookup-fields"><label>Kode booking<input id="lookupBookingId" placeholder="TR-XXXXXXXXXX" required></label><label>Kode akses privat<input id="lookupToken" placeholder="Kode dari hasil reservasi" required></label></div><button type="submit">Cek status booking</button></form><div id="lookupResult" role="status" aria-live="polite"></div></section>
+<footer><p>Seluruh jadwal/kendaraan dan tarif pada demo ini adalah <b>data simulasi untuk tugas kuliah</b>, bukan layanan operator transportasi resmi. Tidak ada pembayaran nyata.</p><p>Backend: Rust · REST API · Hotel/Wisata: data live dari layanan partner · Booking transport: demo.</p></footer>
+</main><script src="/static/app.js"></script></body></html>
