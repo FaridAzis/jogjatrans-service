@@ -23,5 +23,5 @@ test('tampilan mempertahankan interop dan status demo',()=>{
   assert.ok(page.includes('Backend: Rust'));
   assert.ok(js.includes('/api/v1/integrations/hotels'));
   assert.ok(js.includes('/api/v1/integrations/wisata'));
-  assert.ok(js.includes('simulasi'));
+  assert.ok(js.includes('/api/v1/transport/bookings'));
 });

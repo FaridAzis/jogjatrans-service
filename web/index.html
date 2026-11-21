@@ -1,9 +1,44 @@
 <!doctype html>
-<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JogjaTrans — Rencana Transportasi DIY</title><link rel="stylesheet" href="/static/style.css"></head>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JogjaTrans — Rental Motor &amp; Mobil Yogyakarta</title><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/rentals.css"></head>
 <body>
-<header><div class="wrap"><div class="brand">Jogja<span>Trans</span></div><small>Transport Service — Interoperabilitas Lanjut</small></div></header>
+<header><div class="wrap"><div class="brand">Jogja<span>Trans</span></div><small>Rental motor &amp; mobil · Yogyakarta</small></div></header>
 <main class="wrap">
-<section class="hero"><div class="pill">Layanan transportasi versi demonstrasi</div><h1>Jelajahi Yogyakarta dengan rencana perjalanan lebih mudah.</h1><p>Cari transportasi berdasarkan wilayah di DIY, hubungkan pilihan dengan hotel serta wisata, dan catat rencana perjalanan.</p></section>
+<section class="hero"><div class="pill">JogjaTrans · Yogyakarta</div><h1>Perjalanan lebih leluasa, mulai dari kendaraan yang tepat.</h1><p>Temukan motor dan mobil untuk kebutuhan harian. Pilih periode sewa, tentukan lepas kunci atau dengan sopir, dan cek ketersediaannya dengan mudah.</p><div class="hero-notes"><span>Rental motor &amp; mobil</span><span>Harga harian transparan</span><span>Reservasi praktis</span></div></section>
+
+<section class="rental-shell" id="rental">
+  <div class="rental-heading"><div><span class="eyebrow">Pilih kendaraan</span><h2>Cari sewa yang sesuai perjalananmu</h2></div><p>Harga per hari, pilihan kendaraan jelas, dan reservasi dalam satu tempat.</p></div>
+  <form id="rentalSearch" class="rental-form">
+    <label>Jenis kendaraan<select id="rentalType" name="type"><option value="all">Semua kendaraan</option><option value="motor">Motor</option><option value="mobil">Mobil</option></select></label>
+    <label>Kategori<select id="rentalCategory" name="category"><option value="all">Semua kategori</option><option value="matic">Motor matic</option><option value="maxi">Motor maxi</option><option value="city-car">City car</option><option value="mpv">MPV</option><option value="van">Van</option></select></label>
+    <label>Mulai sewa<input id="rentalStart" type="date" required></label>
+    <label>Selesai sewa<input id="rentalEnd" type="date" required></label>
+    <label class="driver-choice"><input id="rentalDriver" type="checkbox"><span>Dengan sopir <small>Hanya untuk mobil</small></span></label>
+    <button type="submit" class="rental-submit">Lihat kendaraan</button>
+  </form>
+  <div class="rental-result-top"><div><h3>Armada pilihan</h3><p id="rentalStatus" role="status" aria-live="polite">Pilih periode untuk melihat ketersediaan.</p></div><span class="rental-count" id="rentalCount" hidden></span></div>
+  <div class="rental-grid" id="rentalResults" aria-live="polite"></div>
+</section>
+<section class="rental-booking panel" id="rentalBooking" hidden>
+  <div class="rental-heading"><div><span class="eyebrow">Reservasi</span><h2>Lengkapi pemesanan</h2></div></div>
+  <div id="rentalSelection" class="rental-selection"></div>
+  <form id="rentalBookingForm" class="rental-reservation-form">
+    <label>Nama pemesan<input id="rentalCustomerName" required minlength="2" maxlength="100" autocomplete="name" placeholder="Nama lengkap"></label>
+    <label>Nomor kontak<input id="rentalCustomerPhone" type="tel" required minlength="9" maxlength="20" autocomplete="tel" placeholder="08xxxxxxxxxx"></label>
+    <button type="submit">Konfirmasi reservasi</button>
+  </form>
+  <p id="rentalBookingStatus" role="status" aria-live="polite"></p>
+</section>
+<section class="rental-booking panel" id="rentalSuccess" hidden aria-live="polite"></section>
+<details class="rental-lookup panel" id="rentalLookupSection"><summary>Cek reservasi rental</summary>
+  <p>Masukkan kode reservasi beserta kode akses yang diterima setelah pemesanan.</p>
+  <form id="rentalLookupForm" class="rental-lookup-form">
+    <label>Kode reservasi<input id="rentalLookupId" required placeholder="RT-XXXXXXXXXX"></label>
+    <label>Kode akses<input id="rentalLookupToken" required placeholder="Kode akses privat"></label>
+    <button type="submit">Cek reservasi</button>
+  </form>
+  <p id="rentalLookupResult" role="status" aria-live="polite"></p>
+</details>
+
 <section class="panel partner-panel" id="partners">
   <div class="partner-intro"><div><span class="eyebrow">Integrasi langsung antarlayanan</span><h2>Rencanakan transportasi dari hotel ke tempat wisata</h2><p>Pilih penginapan dari <strong>JogjaStay</strong> dan destinasi dari <strong>Wisata Jogja</strong>. Kedua daftar diambil langsung melalui REST API milik masing-masing layanan.</p></div><span class="tag-live">Hotel + Wisata</span></div>
   <div class="fields partner-fields">
@@ -13,12 +48,13 @@
     <label>Destinasi Wisata Jogja<select id="partnerWisata" disabled><option>Memuat wisata…</option></select></label>
   </div>
   <div class="partner-bottom"><p id="partnerInfo" role="status" aria-live="polite">Memuat data layanan partner…</p><button type="button" id="usePartnerRoute" disabled>Gunakan untuk pencarian transport</button></div>
-  <p class="partner-note">Catatan: rute menggunakan wilayah administratif, bukan jarak titik hotel ke destinasi. Data tarif dan kendaraan transportasi adalah simulasi akademik. Memilih hotel/wisata di sini tidak melakukan reservasi pada dua layanan tersebut.</p>
+  <p class="partner-note">Data penginapan dan destinasi diperoleh dari API mitra. Memilih hotel atau wisata di halaman ini tidak otomatis membuat reservasi di layanan mitra.</p>
 </section>
-<section class="panel" id="searchPanel"><h2>Cari transportasi</h2><form id="search"><div class="fields"><label>Asal<select name="origin" id="origin" required></select></label><label>Tujuan<select name="destination" id="destination" required></select></label><label>Tanggal perjalanan<input type="date" name="date" id="date" required></label><label>Penumpang<input type="number" name="passengers" id="passengers" min="1" max="8" value="2" required></label></div><button type="submit">Cari kendaraan</button></form><p id="searchInfo" role="status"></p></section>
+<details class="secondary-tools"><summary>Transport antarwilayah &amp; reservasi perjalanan</summary><p>Fitur perjalanan antarkabupaten dan pengecekan kode transport sebelumnya tetap tersedia.</p><section class="panel" id="searchPanel"><h2>Cari transportasi</h2><form id="search"><div class="fields"><label>Asal<select name="origin" id="origin" required></select></label><label>Tujuan<select name="destination" id="destination" required></select></label><label>Tanggal perjalanan<input type="date" name="date" id="date" required></label><label>Penumpang<input type="number" name="passengers" id="passengers" min="1" max="8" value="2" required></label></div><button type="submit">Cari kendaraan</button></form><p id="searchInfo" role="status"></p></section>
 <section id="results" aria-live="polite"></section>
-<section class="panel" id="bookingPanel" hidden><h2>Catat rencana transportasi</h2><div id="selection"></div><form id="booking"><label>Nama pemesan<input name="customerName" id="customerName" required maxlength="100" placeholder="Nama untuk booking simulasi"></label><button type="submit">Catat transportasi</button></form><p id="bookingInfo" role="status"></p></section>
+<section class="panel" id="bookingPanel" hidden><h2>Catat rencana transportasi</h2><div id="selection"></div><form id="booking"><label>Nama pemesan<input name="customerName" id="customerName" required maxlength="100" placeholder="Nama pemesan"></label><button type="submit">Catat transportasi</button></form><p id="bookingInfo" role="status"></p></section>
 <section class="panel" id="success" hidden></section>
 <section class="panel" id="lookupPanel"><h2>Cek reservasi transport</h2><p>Sama seperti JogjaStay, simpan kode booking dan kode akses privat agar bisa melihat kembali rencana transportasi.</p><form id="bookingLookup"><div class="fields lookup-fields"><label>Kode booking<input id="lookupBookingId" placeholder="TR-XXXXXXXXXX" required></label><label>Kode akses privat<input id="lookupToken" placeholder="Kode dari hasil reservasi" required></label></div><button type="submit">Cek status booking</button></form><div id="lookupResult" role="status" aria-live="polite"></div></section>
-<footer><p>Seluruh jadwal/kendaraan dan tarif pada demo ini adalah <b>data simulasi untuk tugas kuliah</b>, bukan layanan operator transportasi resmi. Tidak ada pembayaran nyata.</p><p>Backend: Rust · REST API · Hotel/Wisata: data live dari layanan partner · Booking transport: demo.</p></footer>
-</main><script src="/static/app.js"></script></body></html>
+</details>
+<footer><p>JogjaTrans · Yogyakarta. Total harga ditampilkan berdasarkan kendaraan, periode, dan pilihan layanan. Pembayaran tidak diproses melalui website ini.</p><p>Backend: Rust · REST API · Cloudflare Workers · Integrasi Hotel &amp; Wisata.</p></footer>
+</main><script src="/static/app.js"></script><script src="/static/rentals.js"></script></body></html>

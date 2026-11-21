@@ -1,0 +1,22 @@
+// Set BASE_URL to local Worker; creates one rental booking. Do not run against production without approval.
+import assert from 'node:assert/strict';
+const base=(process.env.BASE_URL||'http://127.0.0.1:8787').replace(/\/$/,'');
+const call=async(path,options={})=>{const response=await fetch(base+path,options);return {response,body:await response.json()}};
+const dateOffset=(n)=>{const d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
+const startDate=dateOffset(7),endDate=dateOffset(8);
+let r=await call('/api/v1/rentals/vehicles?'+new URLSearchParams({startDate,endDate,type:'motor',withDriver:'false'}));
+assert.equal(r.response.status,200);assert.equal(r.body.vehicles.length,2);
+assert.ok(r.body.vehicles.every(v=>!v.driverAvailable));
+r=await call('/api/v1/rentals/vehicles?'+new URLSearchParams({startDate,endDate,type:'mobil',withDriver:'true'}));
+assert.equal(r.response.status,200);assert.equal(r.body.vehicles.length,3);
+assert.ok(r.body.vehicles.every(v=>v.driverAvailable && v.withDriver));
+const first=r.body.vehicles.find(v=>v.available);assert.ok(first,'Need an available vehicle');
+const body={vehicleId:first.id,startDate,endDate,withDriver:true,customerName:'Penguji Internal',customerPhone:'081234567891'};
+const options={method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':'rental-smoke-'+crypto.randomUUID()},body:JSON.stringify(body)};
+r=await call('/api/v1/rentals/bookings',options);assert.equal(r.response.status,201,JSON.stringify(r.body));
+const booking=r.body;assert.ok(booking.bookingId.startsWith('RT-'));assert.ok(booking.accessToken);
+r=await call('/api/v1/rentals/bookings',options);assert.equal(r.response.status,200);
+assert.equal(r.body.bookingId,booking.bookingId);
+r=await call('/api/v1/rentals/bookings/'+booking.bookingId,{headers:{'X-Booking-Token':booking.accessToken}});assert.equal(r.response.status,200);
+r=await call('/api/v1/rentals/bookings/'+booking.bookingId,{headers:{'X-Booking-Token':'wrong-code'}});assert.equal(r.response.status,401);
+console.log('PASS rental: two motor, three car, driver, booking, retry, private lookup');

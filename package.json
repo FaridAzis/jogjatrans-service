@@ -1,12 +1,12 @@
 {
   "name": "jogjatrans-rust-cloudflare",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
     "build": "worker-build --release",
     "deploy": "wrangler deploy",
-    "test:frontend": "node --check web/app.js",
+    "test:frontend": "node --check web/app.js && node --check web/rentals.js",
     "test:contract": "node --test tests/*.test.mjs"
   },
   "devDependencies": {

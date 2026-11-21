@@ -1,14 +1,438 @@
 {
-  "openapi":"3.0.3","info":{"title":"JogjaTrans Transport Service","version":"1.0.0","description":"Transport demo interoperabilitas; bukan layanan pembayaran atau operator resmi."},
-  "servers":[{"url":"/"}],
-  "paths":{
-    "/health":{"get":{"summary":"Health check","responses":{"200":{"description":"Service healthy"}}}},
-    "/api/v1/regions":{"get":{"summary":"Five DIY regions","responses":{"200":{"description":"Region catalog"}}}},
-    "/api/v1/transport/options":{"get":{"summary":"Search transport simulation options","parameters":[{"in":"query","name":"origin","required":true,"schema":{"type":"string"}},{"in":"query","name":"destination","required":true,"schema":{"type":"string"}},{"in":"query","name":"date","required":true,"schema":{"type":"string","format":"date"}},{"in":"query","name":"passengers","required":true,"schema":{"type":"integer","minimum":1,"maximum":8}}],"responses":{"200":{"description":"Vehicle types, fare estimates and remaining demo quota"},"400":{"description":"Invalid request"}}}},
-    "/api/v1/transport/options/{id}":{"get":{"summary":"Vehicle category detail","parameters":[{"in":"path","name":"id","required":true,"schema":{"type":"string","enum":["SHUTTLE","CAR","VAN"]}}],"responses":{"200":{"description":"Vehicle data"},"404":{"description":"Not found"}}}},
-    "/api/v1/transport/bookings":{"post":{"summary":"Record demo transport booking","parameters":[{"in":"header","name":"Idempotency-Key","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["optionId","origin","destination","travelDate","passengers","customerName"],"properties":{"optionId":{"type":"string"},"origin":{"type":"string"},"destination":{"type":"string"},"travelDate":{"type":"string","format":"date"},"passengers":{"type":"integer"},"customerName":{"type":"string"}}}}}},"responses":{"201":{"description":"Recorded booking with private access token"},"200":{"description":"Idempotent replay"},"409":{"description":"Duplicate key conflict or no remaining demo quota"}}}},
-    "/api/v1/transport/bookings/{id}":{"get":{"summary":"Lookup private booking","parameters":[{"in":"path","name":"id","required":true,"schema":{"type":"string"}},{"in":"header","name":"X-Booking-Token","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Booking record"},"401":{"description":"Missing token"},"404":{"description":"Not found or invalid token"}}}},
-    "/api/v1/integrations/hotels":{"get":{"summary":"Live Hotel Service catalogue","parameters":[{"in":"query","name":"city","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"List of hotels from JogjaStay"},"502":{"description":"Partner failure"}}}},
-    "/api/v1/integrations/wisata":{"get":{"summary":"Live Wisata Jogja catalogue","parameters":[{"in":"query","name":"region","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"List of destinations from Wisata Jogja"},"502":{"description":"Partner failure"}}}}
+  "openapi": "3.0.3",
+  "info": {
+    "title": "JogjaTrans Transport Service",
+    "version": "1.1.0",
+    "description": "JogjaTrans rental motor/mobil serta transport antarwilayah, terintegrasi dengan layanan Hotel dan Wisata."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health check",
+        "responses": {
+          "200": {
+            "description": "Service healthy"
+          }
+        }
+      }
+    },
+    "/api/v1/regions": {
+      "get": {
+        "summary": "Five DIY regions",
+        "responses": {
+          "200": {
+            "description": "Region catalog"
+          }
+        }
+      }
+    },
+    "/api/v1/transport/options": {
+      "get": {
+        "summary": "Search transport simulation options",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "origin",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "destination",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "passengers",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Vehicle types, fare estimates and remaining demo quota"
+          },
+          "400": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/api/v1/transport/options/{id}": {
+      "get": {
+        "summary": "Vehicle category detail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SHUTTLE",
+                "CAR",
+                "VAN"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Vehicle data"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/v1/transport/bookings": {
+      "post": {
+        "summary": "Record demo transport booking",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "optionId",
+                  "origin",
+                  "destination",
+                  "travelDate",
+                  "passengers",
+                  "customerName"
+                ],
+                "properties": {
+                  "optionId": {
+                    "type": "string"
+                  },
+                  "origin": {
+                    "type": "string"
+                  },
+                  "destination": {
+                    "type": "string"
+                  },
+                  "travelDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "passengers": {
+                    "type": "integer"
+                  },
+                  "customerName": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded booking with private access token"
+          },
+          "200": {
+            "description": "Idempotent replay"
+          },
+          "409": {
+            "description": "Duplicate key conflict or no remaining demo quota"
+          }
+        }
+      }
+    },
+    "/api/v1/transport/bookings/{id}": {
+      "get": {
+        "summary": "Lookup private booking",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Booking-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Booking record"
+          },
+          "401": {
+            "description": "Missing token"
+          },
+          "404": {
+            "description": "Not found or invalid token"
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/hotels": {
+      "get": {
+        "summary": "Live Hotel Service catalogue",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "city",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of hotels from JogjaStay"
+          },
+          "502": {
+            "description": "Partner failure"
+          }
+        }
+      }
+    },
+    "/api/v1/integrations/wisata": {
+      "get": {
+        "summary": "Live Wisata Jogja catalogue",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of destinations from Wisata Jogja"
+          },
+          "502": {
+            "description": "Partner failure"
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/vehicles": {
+      "get": {
+        "summary": "Search daily vehicle rentals and availability",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "startDate",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "endDate",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "withDriver",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rental catalogue with daily and total prices, inventory, and options"
+          },
+          "400": {
+            "description": "Invalid rental filters or dates"
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/vehicles/{id}": {
+      "get": {
+        "summary": "Rental vehicle details",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Vehicle details"
+          },
+          "404": {
+            "description": "Unknown vehicle"
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/bookings": {
+      "post": {
+        "summary": "Reserve a vehicle for inclusive rental dates",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "vehicleId",
+                  "startDate",
+                  "endDate",
+                  "withDriver",
+                  "customerName",
+                  "customerPhone"
+                ],
+                "properties": {
+                  "vehicleId": {
+                    "type": "string"
+                  },
+                  "startDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "endDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "withDriver": {
+                    "type": "boolean"
+                  },
+                  "customerName": {
+                    "type": "string"
+                  },
+                  "customerPhone": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Booking created with private token"
+          },
+          "200": {
+            "description": "Idempotent retry"
+          },
+          "409": {
+            "description": "Conflict or inventory unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/bookings/{id}": {
+      "get": {
+        "summary": "Lookup private rental booking",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Booking-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rental booking"
+          },
+          "401": {
+            "description": "Access token missing"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    }
   }
 }

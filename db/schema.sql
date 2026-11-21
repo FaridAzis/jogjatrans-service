@@ -17,3 +17,24 @@ CREATE TABLE IF NOT EXISTS bookings (
 );
 CREATE INDEX IF NOT EXISTS idx_transport_inventory
 ON bookings(option_id, origin, destination, travel_date, status);
+
+-- Rental bookings menggunakan tabel tersendiri agar data itinerary lama tetap utuh.
+CREATE TABLE IF NOT EXISTS rental_bookings (
+    booking_id TEXT PRIMARY KEY,
+    access_token TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    request_fingerprint TEXT NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    with_driver INTEGER NOT NULL CHECK(with_driver IN (0,1)),
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    rental_days INTEGER NOT NULL CHECK(rental_days BETWEEN 1 AND 30),
+    total_price INTEGER NOT NULL CHECK(total_price>=0),
+    status TEXT NOT NULL DEFAULT 'recorded',
+    created_at TEXT NOT NULL,
+    CHECK(end_date>=start_date)
+);
+CREATE INDEX IF NOT EXISTS idx_rental_inventory
+ON rental_bookings(vehicle_id, status, start_date, end_date);

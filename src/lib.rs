@@ -260,6 +260,191 @@ async fn search_options(req:Request,env:Env)->Result<Response>{
     Response::from_json(&json!({"options":options,"simulation":true}))
 }
 
+
+// Rental harian: terpisah dari API perjalanan yang sudah digunakan Itinerary.
+#[derive(Clone, Copy)]
+struct RentalVehicle {
+    id: &'static str,
+    name: &'static str,
+    kind: &'static str,
+    category: &'static str,
+    transmission: &'static str,
+    seats: i64,
+    daily_price: i64,
+    driver_daily: i64,
+    stock: i64,
+    description: &'static str,
+}
+const RENTAL_VEHICLES: [RentalVehicle; 5] = [
+    RentalVehicle { id:"SCOOPY", name:"Honda Scoopy", kind:"motor", category:"matic", transmission:"Otomatis", seats:2, daily_price:85000, driver_daily:0, stock:7, description:"Motor matic praktis untuk mobilitas di kota." },
+    RentalVehicle { id:"NMAX", name:"Yamaha NMAX", kind:"motor", category:"maxi", transmission:"Otomatis", seats:2, daily_price:135000, driver_daily:0, stock:5, description:"Motor maxi nyaman untuk perjalanan lebih panjang." },
+    RentalVehicle { id:"BRIO", name:"Honda Brio", kind:"mobil", category:"city-car", transmission:"Otomatis", seats:4, daily_price:300000, driver_daily:175000, stock:4, description:"City car ringkas dan efisien di perkotaan." },
+    RentalVehicle { id:"AVANZA", name:"Toyota Avanza", kind:"mobil", category:"mpv", transmission:"Otomatis", seats:7, daily_price:425000, driver_daily:200000, stock:5, description:"MPV serbaguna untuk keluarga dan rombongan kecil." },
+    RentalVehicle { id:"HIACE", name:"Toyota Hiace", kind:"mobil", category:"van", transmission:"Manual", seats:12, daily_price:950000, driver_daily:275000, stock:2, description:"Van lapang untuk perjalanan bersama rombongan." },
+];
+fn rental_vehicle(id:&str)->Option<RentalVehicle>{
+    RENTAL_VEHICLES.iter().copied().find(|v|v.id==id)
+}
+fn rental_dates(start:&str,end:&str)->Option<i64>{
+    if !valid_date(start)||!valid_date(end){return None;}
+    let days=parsed_day(end)?-parsed_day(start)?+1;
+    if !(1..=30).contains(&days){return None;}
+    Some(days)
+}
+fn rental_price(v:RentalVehicle,days:i64,with_driver:bool)->i64{
+    days*(v.daily_price + if with_driver {v.driver_daily} else {0})
+}
+#[derive(Deserialize)]
+struct RentalUsed { used:i64 }
+async fn rental_remaining(db:&D1Database, v:RentalVehicle, start:&str,end:&str)->Result<i64>{
+    let args=[d1val(v.id),d1val(end),d1val(start)];
+    let used=db.prepare("SELECT COUNT(*) AS used FROM rental_bookings WHERE vehicle_id=?1 AND status='recorded' AND start_date<=?2 AND end_date>=?3")
+        .bind(&args)?.first::<RentalUsed>(None).await?.map(|r|r.used).unwrap_or(0);
+    Ok((v.stock-used).max(0))
+}
+fn rental_vehicle_json(v:RentalVehicle, start:&str,end:&str,days:i64,with_driver:bool,remaining:i64)->Value{
+    json!({"id":v.id,"name":v.name,"type":v.kind,"category":v.category,
+        "transmission":v.transmission,"seats":v.seats,"dailyPrice":v.daily_price,
+        "driverDailyPrice":v.driver_daily,"withDriver":with_driver,
+        "driverAvailable":v.kind=="mobil","days":days,"totalPrice":rental_price(v,days,with_driver),
+        "startDate":start,"endDate":end,"unitsAvailable":remaining,
+        "available":remaining>0,"description":v.description,"currency":"IDR"})
+}
+async fn rental_catalog(req:Request,env:Env)->Result<Response>{
+    let start=q(&req,"startDate").unwrap_or_default();
+    let end=q(&req,"endDate").unwrap_or_default();
+    let Some(days)=rental_dates(&start,&end) else {
+        return error(400,"INVALID_DATES","Pilih tanggal sewa yang valid (maksimal 30 hari, hingga 180 hari ke depan).");
+    };
+    let kind=q(&req,"type").unwrap_or_else(||"all".to_string());
+    let category=q(&req,"category").unwrap_or_else(||"all".to_string());
+    let driver=q(&req,"withDriver").unwrap_or_else(||"false".to_string());
+    if !["all","motor","mobil"].contains(&kind.as_str()) ||
+       !["all","matic","maxi","city-car","mpv","van"].contains(&category.as_str()) ||
+       !["true","false"].contains(&driver.as_str()) {
+        return error(400,"INVALID_FILTER","Filter kendaraan tidak dikenal.");
+    }
+    let with_driver=driver=="true";
+    if with_driver && kind=="motor" {
+        return error(400,"DRIVER_NOT_AVAILABLE","Motor hanya tersedia untuk sewa lepas kunci.");
+    }
+    let db=env.d1("DB")?;
+    let mut vehicles=Vec::with_capacity(RENTAL_VEHICLES.len());
+    for v in RENTAL_VEHICLES {
+        if kind!="all" && v.kind!=kind {continue;}
+        if category!="all" && v.category!=category {continue;}
+        if with_driver && v.kind!="mobil" {continue;}
+        let available=rental_remaining(&db,v,&start,&end).await?;
+        vehicles.push(rental_vehicle_json(v,&start,&end,days,with_driver,available));
+    }
+    Response::from_json(&json!({"vehicles":vehicles,"startDate":start,"endDate":end,"days":days,"currency":"IDR"}))
+}
+#[derive(Deserialize,Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct RentalBookingInput {
+    vehicle_id:String,
+    start_date:String,
+    end_date:String,
+    with_driver:bool,
+    customer_name:String,
+    customer_phone:String,
+}
+#[derive(Deserialize)]
+struct RentalBookingRow {
+    booking_id:String,
+    access_token:String,
+    request_fingerprint:String,
+    vehicle_id:String,
+    start_date:String,
+    end_date:String,
+    with_driver:i64,
+    customer_name:String,
+    customer_phone:String,
+    rental_days:i64,
+    total_price:i64,
+    status:String,
+    created_at:String,
+}
+fn rental_booking_value(r:&RentalBookingRow, include_token:bool)->Value{
+    let name=rental_vehicle(&r.vehicle_id).map(|v|v.name).unwrap_or("Kendaraan");
+    let mut data=json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,"vehicleName":name,
+        "startDate":r.start_date,"endDate":r.end_date,"days":r.rental_days,
+        "withDriver":r.with_driver==1,"customerName":r.customer_name,
+        "totalPrice":r.total_price,"currency":"IDR","status":r.status,"createdAt":r.created_at});
+    if include_token {data["accessToken"]=json!(r.access_token);}
+    data
+}
+async fn rental_by_key(db:&D1Database,key:&str)->Result<Option<RentalBookingRow>>{
+    db.prepare("SELECT * FROM rental_bookings WHERE idempotency_key=?1 LIMIT 1")
+        .bind(&[d1val(key)])?.first::<RentalBookingRow>(None).await
+}
+async fn rental_create(mut req:Request,env:Env)->Result<Response>{
+    let key=req.headers().get("Idempotency-Key")?.unwrap_or_default();
+    if key.len()<16||key.len()>100||!key.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'||c==b'_') {
+        return error(400,"IDEMPOTENCY_REQUIRED","Idempotency-Key unik 16–100 karakter diperlukan.");
+    }
+    if req.headers().get("Content-Type")?.map(|v|!v.to_ascii_lowercase().starts_with("application/json")).unwrap_or(true){
+        return error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan Content-Type application/json.");
+    }
+    let body=req.bytes().await?;
+    if body.len()>MAX_BODY{return error(413,"TOO_LARGE","Data pemesanan terlalu besar.");}
+    let Ok(mut input)=serde_json::from_slice::<RentalBookingInput>(&body) else {
+        return error(400,"BAD_JSON","Format pemesanan tidak valid.");
+    };
+    let Some(v)=rental_vehicle(&input.vehicle_id) else {return error(400,"INVALID_VEHICLE","Kendaraan tidak dikenal.");};
+    let Some(days)=rental_dates(&input.start_date,&input.end_date) else {return error(400,"INVALID_DATES","Tanggal sewa tidak valid.");};
+    if input.with_driver && v.kind!="mobil" {return error(400,"DRIVER_NOT_AVAILABLE","Motor hanya tersedia lepas kunci.");}
+    input.customer_name=input.customer_name.trim().to_string();
+    input.customer_phone=input.customer_phone.trim().to_string();
+    if input.customer_name.chars().count()<2 || input.customer_name.chars().count()>100 ||
+       input.customer_phone.chars().count()<9 || input.customer_phone.chars().count()>20 ||
+       !input.customer_phone.chars().all(|c|c.is_ascii_digit()||c=='+'||c==' '||c=='-') {
+        return error(400,"INVALID_CUSTOMER","Periksa nama dan nomor kontak pemesan.");
+    }
+    let fingerprint=serde_json::to_string(&input).unwrap_or_default();
+    let db=env.d1("DB")?;
+    if let Some(old)=rental_by_key(&db,&key).await?{
+        if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
+        return json_status(&rental_booking_value(&old,true),200);
+    }
+    let booking_id=format!("RT-{}",Uuid::new_v4().simple().to_string()[..10].to_uppercase());
+    let access_token=gen_token();
+    let created_at=now_iso();
+    let total=rental_price(v,days,input.with_driver);
+    // INSERT bersyarat mengecek bentrok tanggal di dalam satu statement SQLite.
+    // UNIQUE idempotency_key menjaga retry tidak membuat pemesanan ganda.
+    let args=[d1val(&booking_id),d1val(&access_token),d1val(&key),d1val(&fingerprint),
+        d1val(v.id),d1val(&input.start_date),d1val(&input.end_date),
+        d1num(if input.with_driver {1} else {0}),d1val(&input.customer_name),d1val(&input.customer_phone),
+        d1num(days),d1num(total),d1val(&created_at),d1num(v.stock)];
+    let sql="INSERT INTO rental_bookings
+        (booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,status,created_at)
+        SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'recorded',?13
+        WHERE (SELECT COUNT(*) FROM rental_bookings
+               WHERE vehicle_id=?5 AND status='recorded' AND start_date<=?7 AND end_date>=?6) < ?14
+        ON CONFLICT(idempotency_key) DO NOTHING";
+    db.prepare(sql).bind(&args)?.run().await?;
+    if let Some(row)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
+        .bind(&[d1val(&booking_id)])?.first::<RentalBookingRow>(None).await? {
+        return json_status(&rental_booking_value(&row,true),201);
+    }
+    if let Some(old)=rental_by_key(&db,&key).await?{
+        if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
+        return json_status(&rental_booking_value(&old,true),200);
+    }
+    error(409,"FULL","Unit kendaraan tidak tersedia pada rentang tanggal tersebut.")
+}
+async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
+    if !id.starts_with("RT-")||id.len()<6||id.len()>30 {return error(404,"NOT_FOUND","Reservasi tidak ditemukan.");}
+    let token=req.headers().get("X-Booking-Token")?.unwrap_or_default();
+    if token.len()<10 {return error(401,"TOKEN_REQUIRED","Kode akses diperlukan.");}
+    let db=env.d1("DB")?;
+    let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2 LIMIT 1")
+        .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
+    match row {Some(r)=>Response::from_json(&rental_booking_value(&r,false)),
+        None=>error(404,"NOT_FOUND","Reservasi tidak ditemukan atau kode akses salah.")}
+}
+
 fn text_response(text:&str,content_type:&str)->Result<Response>{
     let mut r=Response::ok(text)?;
     r.headers_mut().set("Content-Type",content_type)?;
@@ -283,6 +468,8 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get("/",|_,_|Response::from_html(include_str!("../web/index.html")))
         .get("/static/app.js",|_,_|text_response(include_str!("../web/app.js"),"application/javascript; charset=utf-8"))
         .get("/static/style.css",|_,_|text_response(include_str!("../web/style.css"),"text/css; charset=utf-8"))
+        .get("/static/rentals.css",|_,_|text_response(include_str!("../web/rentals.css"),"text/css; charset=utf-8"))
+        .get("/static/rentals.js",|_,_|text_response(include_str!("../web/rentals.js"),"application/javascript; charset=utf-8"))
         .get("/api/openapi.json",|_,_|text_response(include_str!("../web/openapi.json"),"application/json; charset=utf-8"))
         .get("/health",|_,_|Response::from_json(&json!({"status":"ok","service":"JogjaTrans","backend":"Rust","simulation":true})))
         .get("/api/v1/regions",|_,_|Response::from_json(&json!({"regions":REGIONS})))
@@ -297,6 +484,21 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         })
         .get_async("/api/v1/integrations/hotels",|req,ctx|async move{live_hotels(req,ctx.env).await})
         .get_async("/api/v1/integrations/wisata",|req,ctx|async move{live_wisata(req,ctx.env).await})
+        .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
+        .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
+            let id=ctx.param("id").map(String::as_str).unwrap_or_default();
+            match rental_vehicle(id){
+                Some(v)=>Response::from_json(&json!({"id":v.id,"name":v.name,"type":v.kind,"category":v.category,
+                    "transmission":v.transmission,"seats":v.seats,"dailyPrice":v.daily_price,
+                    "driverDailyPrice":v.driver_daily,"driverAvailable":v.kind=="mobil",
+                    "description":v.description,"currency":"IDR"})),
+                None=>error(404,"NOT_FOUND","Kendaraan tidak ditemukan.")
+            }
+        })
+        .post_async("/api/v1/rentals/bookings",|req,ctx|async move{rental_create(req,ctx.env).await})
+        .get_async("/api/v1/rentals/bookings/:id",|req,ctx|async move{
+            let id=ctx.param("id").cloned().unwrap_or_default();rental_lookup(req,ctx.env,&id).await
+        })
         .run(req,env).await?;
     if path.starts_with("/api/"){
         response.headers_mut().set("Access-Control-Allow-Origin","*")?;
