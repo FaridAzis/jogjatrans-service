@@ -28,19 +28,6 @@ jobs:
           npm install
           npm run test:frontend
           npm run test:contract
-      - name: Cloudflare account & D1 binding
-        env:
-          DB_ID: ${{ secrets.JOGJATRANS_D1_DATABASE_ID }}
-        run: |
-          test -n "$DB_ID" || { echo 'Configure JOGJATRANS_D1_DATABASE_ID secret'; exit 1; }
-          python3 - <<'PY'
-          from pathlib import Path
-          import os,re
-          dbid=os.environ['DB_ID']
-          assert re.fullmatch(r'[a-zA-Z0-9-]{10,100}',dbid)
-          path=Path('wrangler.toml')
-          path.write_text(path.read_text().replace('REPLACE_WITH_D1_DATABASE_ID',dbid))
-          PY
       - name: Compile Rust to WebAssembly
         run: cargo check --target wasm32-unknown-unknown && worker-build --release
       - name: Apply schema to transport D1 (no reset)
