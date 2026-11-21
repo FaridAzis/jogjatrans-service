@@ -13,4 +13,4 @@ WISATA_API_BASE_URL = "https://wisata-jogja-ten.vercel.app"
 [[d1_databases]]
 binding = "DB"
 database_name = "jogjatrans-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "0f30817f-8752-4c67-8864-77565c5335c0"
