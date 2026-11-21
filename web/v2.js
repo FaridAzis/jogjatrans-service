@@ -64,8 +64,8 @@
         source:`https://commons.wikimedia.org/wiki/File:${f}`,
         author:verified.author,license:verified.license};
     }
-    const term=`"${name}"`;
-    const params=new URLSearchParams({action:'query',generator:'search',gsrsearch:term,gsrnamespace:'6',gsrlimit:'8',prop:'imageinfo',iiprop:'url|extmetadata',iiurlwidth:'850',format:'json',formatversion:'2',origin:'*'});
+    const term=name;
+    const params=new URLSearchParams({action:'query',generator:'search',gsrsearch:term,gsrnamespace:'6',gsrlimit:'15',prop:'imageinfo',iiprop:'url|extmetadata',iiurlwidth:'850',format:'json',formatversion:'2',origin:'*'});
     const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);
     try {
       const resp=await fetch('https://commons.wikimedia.org/w/api.php?'+params,{signal:controller.signal});
@@ -93,8 +93,8 @@
     getImage(model).then(photo=>{
       if(!photo||!frame.isConnected)return;
       const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.alt=`Foto ${model.name}, sumber Wikimedia Commons`;
-      img.onload=()=>{fallback.remove();frame.prepend(img);const credit=document.createElement('span');credit.className='photo-credit';const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.title=`${photo.author} — ${photo.license}`;link.textContent=`Foto: ${photo.author.slice(0,24)} · ${photo.license}`;credit.append(link);frame.append(credit)};
-      img.onerror=()=>{};img.src=photo.src;
+      img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .25s ease';frame.prepend(img);img.onload=()=>{if(!frame.isConnected)return;fallback.remove();img.style.opacity='1';const credit=document.createElement('span');credit.className='photo-credit';const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.title=`${photo.author} — ${photo.license}`;link.textContent=`Foto: ${photo.author.slice(0,24)} · ${photo.license}`;credit.append(link);frame.append(credit)};
+      img.onerror=()=>{img.remove()};img.src=photo.src;
     });
     return frame;
   }
@@ -121,7 +121,7 @@
     function updateQuick(){const select=$('#quickCategory');select.replaceChildren(new Option('Semua kategori','all'),...CATEGORY[quick.elements.type.value].map(([v,label])=>new Option(label,v)))}
     quick.elements.type.addEventListener('change',updateQuick);updateQuick();
     quick.addEventListener('submit',event=>{event.preventDefault();const f=new FormData(quick),values=Object.fromEntries(f.entries());if(values.endDate<values.startDate){notice('Tanggal selesai tidak boleh lebih awal.');return}const type=values.type;delete values.type;location.href=`/${type}?${new URLSearchParams(values)}`});
-    const hero=$('#heroPhoto');const anchor=document.createElement('div');getImage({id:'AVANZA',name:'Toyota Avanza'}).then(photo=>{if(!photo||!hero?.isConnected)return;const img=document.createElement('img');img.alt='Foto asli Toyota Avanza';img.src=photo.src;img.onload=()=>{hero.replaceChildren(img);const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.style.cssText='position:absolute;bottom:8px;right:10px;background:#281513ac;color:white;padding:3px 8px;font-size:9px;border-radius:5px';link.textContent=`Foto: ${photo.license}`;hero.append(link)}});
+    const hero=$('#heroPhoto');const anchor=document.createElement('div');getImage({id:'AVANZA',name:'Toyota Avanza'}).then(photo=>{if(!photo||!hero?.isConnected)return;const img=document.createElement('img');img.alt='Foto asli Toyota Avanza';img.onload=()=>{hero.replaceChildren(img);const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.style.cssText='position:absolute;bottom:8px;right:10px;background:#281513ac;color:white;padding:3px 8px;font-size:9px;border-radius:5px';link.textContent=`Foto: ${photo.license}`;hero.append(link)};img.src=photo.src});
     try{const v=await vehiclesFor('mobil','mpv');const list=$('#featuredVehicles');if(list)list.replaceChildren(...v.slice(0,3).map(x=>vehicleCard(x)))}catch{const el=$('#featuredVehicles');if(el)el.innerHTML='<div class="empty-state">Katalog belum dapat dimuat. Silakan buka halaman Rental Mobil.</div>'}
   }
 
