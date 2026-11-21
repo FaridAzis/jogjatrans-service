@@ -57,11 +57,10 @@ Pekerjaan awal satu kali, dengan akses akun milik pengguna:
 1. Buat repository kosong GitHub `jogjatrans-service` **terpisah dari JogjaStay** dan masukkan isi direktori ini. Bisa dibantu ChatGPT lewat konektor GitHub jika repository sudah dibuat/diotorisasi.
 2. Buka Cloudflare → Workers & Pages → D1 → Create database, nama **`jogjatrans-db`** (jangan memakai database Hotel). Catat database ID yang diperlihatkan di dashboard.
 3. Buat Cloudflare API Token dengan izin minimum yang dibutuhkan untuk deploy Workers dan menjalankan D1. **Jangan masukkan token ini di chat atau source code.** Simpan hanya pada GitHub repository secrets.
-4. Di GitHub → repository → Settings → Secrets and variables → Actions → New repository secret, isi:
-   - `CLOUDFLARE_API_TOKEN` (Cloudflare API Token)
+4. ID database JogjaTrans sudah ditetapkan di `wrangler.toml`. Di GitHub → repository → Settings → Secrets and variables → Actions → New repository secret, isi:
+   - `CLOUDFLARE_API_TOKEN` (Cloudflare API Token, jangan dibagikan di chat)
    - `CLOUDFLARE_ACCOUNT_ID` (Cloudflare Account ID)
-   - `JOGJATRANS_D1_DATABASE_ID` (ID database `jogjatrans-db`)
-5. Setelah ketiga secret tersimpan, push perubahan ke `main`. Workflow `.github/workflows/deploy.yml` akan kompilasi Rust pada GitHub, menguji frontend/kontrak, mengeksekusi `db/schema.sql` secara **idempotent tanpa menghapus data**, lalu `wrangler deploy`.
+5. Setelah kedua secret tersimpan, push perubahan ke `main`. Workflow `.github/workflows/deploy.yml` akan kompilasi Rust pada GitHub, menguji frontend/kontrak, mengeksekusi `db/schema.sql` secara **idempotent tanpa menghapus data**, lalu `wrangler deploy`.
 6. Cloudflare menampilkan URL Worker publik setelah deployment berhasil. **URL belum bisa diketahui sebelum akun benar-benar deploy**. Salin URL asli itu kepada tim Itinerary.
 
 **Jangan menjalankan GitHub Actions sebelum secret dan D1 ID siap** — build dapat berjalan tetapi tahap deploy akan gagal.
