@@ -455,56 +455,56 @@
     "photoQuery": "Kia Picanto"
   },
   {
-    "id": "HYUNDAI_GRAND_I10",
-    "name": "Hyundai Grand i10",
+    "id": "VINFAST_VF_3",
+    "name": "VinFast VF 3",
     "type": "mobil",
     "category": "city-car",
     "transmission": "Otomatis",
-    "seats": 5,
-    "dailyPrice": 340000,
+    "seats": 4,
+    "dailyPrice": 275000,
     "driverDailyPrice": 180000,
     "stock": 4,
-    "description": "Hyundai Grand i10 untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Hyundai Grand i10"
+    "description": "VinFast VF 3 pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "VinFast VF 3"
   },
   {
-    "id": "RENAULT_KWID",
-    "name": "Renault Kwid",
+    "id": "BYD_ATTO_1",
+    "name": "BYD Atto 1",
     "type": "mobil",
     "category": "city-car",
     "transmission": "Otomatis",
     "seats": 5,
-    "dailyPrice": 350000,
+    "dailyPrice": 315000,
     "driverDailyPrice": 180000,
     "stock": 4,
-    "description": "Renault Kwid untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Renault Kwid"
+    "description": "BYD Atto 1 pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "BYD Atto 1"
   },
   {
-    "id": "DATSUN_GO",
-    "name": "Datsun GO",
+    "id": "WULING_AIRA_EV",
+    "name": "Wuling Aira ev",
     "type": "mobil",
     "category": "city-car",
     "transmission": "Otomatis",
-    "seats": 5,
-    "dailyPrice": 360000,
+    "seats": 4,
+    "dailyPrice": 270000,
     "driverDailyPrice": 180000,
     "stock": 4,
-    "description": "Datsun GO untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Datsun GO"
+    "description": "Wuling Aira ev pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "Wuling Aira ev"
   },
   {
-    "id": "SUZUKI_KARIMUN_WAGON_R",
-    "name": "Suzuki Karimun Wagon R",
+    "id": "SUZUKI_S_PRESSO",
+    "name": "Suzuki S-Presso",
     "type": "mobil",
     "category": "city-car",
     "transmission": "Otomatis",
-    "seats": 5,
-    "dailyPrice": 370000,
+    "seats": 4,
+    "dailyPrice": 220000,
     "driverDailyPrice": 180000,
     "stock": 4,
-    "description": "Suzuki Karimun Wagon R untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Suzuki Karimun Wagon R"
+    "description": "Suzuki S-Presso pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "Suzuki S-Presso"
   },
   {
     "id": "WULING_AIR_EV",
@@ -533,17 +533,17 @@
     "photoQuery": "Toyota Yaris"
   },
   {
-    "id": "HONDA_JAZZ",
-    "name": "Honda Jazz",
+    "id": "BYD_DOLPHIN",
+    "name": "BYD Dolphin",
     "type": "mobil",
     "category": "hatchback",
     "transmission": "Otomatis",
     "seats": 5,
-    "dailyPrice": 405000,
+    "dailyPrice": 400000,
     "driverDailyPrice": 200000,
     "stock": 3,
-    "description": "Honda Jazz untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Honda Jazz"
+    "description": "BYD Dolphin pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "BYD Dolphin"
   },
   {
     "id": "HONDA_CITY_HATCHBACK",
@@ -585,43 +585,43 @@
     "photoQuery": "Mazda 2 Hatchback"
   },
   {
-    "id": "VOLKSWAGEN_POLO",
-    "name": "Volkswagen Polo",
+    "id": "WULING_CLOUD_EV",
+    "name": "Wuling New Cloud EV",
     "type": "mobil",
     "category": "hatchback",
     "transmission": "Otomatis",
     "seats": 5,
-    "dailyPrice": 460000,
+    "dailyPrice": 385000,
     "driverDailyPrice": 200000,
     "stock": 3,
-    "description": "Volkswagen Polo untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Volkswagen Polo"
+    "description": "Wuling New Cloud EV pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "Wuling New Cloud EV"
   },
   {
-    "id": "TOYOTA_STARLET",
-    "name": "Toyota Starlet",
+    "id": "GWM_ORA_03",
+    "name": "GWM Ora 03",
     "type": "mobil",
     "category": "hatchback",
     "transmission": "Otomatis",
     "seats": 5,
-    "dailyPrice": 475000,
+    "dailyPrice": 440000,
     "driverDailyPrice": 200000,
     "stock": 3,
-    "description": "Toyota Starlet untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Toyota Starlet"
+    "description": "GWM Ora 03 pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "GWM Ora 03"
   },
   {
-    "id": "HYUNDAI_I20",
-    "name": "Hyundai i20",
+    "id": "WULING_BINGUO_EV",
+    "name": "Wuling New BinguoEV",
     "type": "mobil",
     "category": "hatchback",
     "transmission": "Otomatis",
     "seats": 5,
-    "dailyPrice": 490000,
+    "dailyPrice": 355000,
     "driverDailyPrice": 200000,
     "stock": 3,
-    "description": "Hyundai i20 untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Hyundai i20"
+    "description": "Wuling New BinguoEV pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "Wuling New BinguoEV"
   },
   {
     "id": "KIA_RIO_HATCHBACK",
@@ -871,17 +871,17 @@
     "photoQuery": "Nissan Livina"
   },
   {
-    "id": "HONDA_MOBILIO",
-    "name": "Honda Mobilio",
+    "id": "WULING_DARION_EV",
+    "name": "Wuling Darion EV",
     "type": "mobil",
     "category": "mpv",
     "transmission": "Otomatis",
     "seats": 7,
-    "dailyPrice": 525000,
+    "dailyPrice": 550000,
     "driverDailyPrice": 225000,
     "stock": 5,
-    "description": "Honda Mobilio untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Honda Mobilio"
+    "description": "Wuling Darion EV pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "Wuling Darion EV"
   },
   {
     "id": "TOYOTA_INNOVA_REBORN",
@@ -1084,7 +1084,7 @@
     "type": "mobil",
     "category": "premium",
     "transmission": "Otomatis",
-    "seats": 7,
+    "seats": 5,
     "dailyPrice": 1325000,
     "driverDailyPrice": 325000,
     "stock": 1,
@@ -1097,7 +1097,7 @@
     "type": "mobil",
     "category": "premium",
     "transmission": "Otomatis",
-    "seats": 7,
+    "seats": 5,
     "dailyPrice": 1365000,
     "driverDailyPrice": 325000,
     "stock": 1,
@@ -1110,7 +1110,7 @@
     "type": "mobil",
     "category": "premium",
     "transmission": "Otomatis",
-    "seats": 7,
+    "seats": 5,
     "dailyPrice": 1410000,
     "driverDailyPrice": 325000,
     "stock": 1,
@@ -1123,7 +1123,7 @@
     "type": "mobil",
     "category": "premium",
     "transmission": "Otomatis",
-    "seats": 7,
+    "seats": 5,
     "dailyPrice": 1450000,
     "driverDailyPrice": 325000,
     "stock": 1,
@@ -1136,7 +1136,7 @@
     "type": "mobil",
     "category": "premium",
     "transmission": "Otomatis",
-    "seats": 7,
+    "seats": 5,
     "dailyPrice": 1490000,
     "driverDailyPrice": 325000,
     "stock": 1,
@@ -1235,17 +1235,17 @@
     "photoQuery": "Mercedes-Benz Sprinter"
   },
   {
-    "id": "HYUNDAI_H_1",
-    "name": "Hyundai H-1",
+    "id": "HYUNDAI_STARIA",
+    "name": "Hyundai Staria",
     "type": "mobil",
     "category": "van",
-    "transmission": "Manual",
-    "seats": 12,
-    "dailyPrice": 1055000,
+    "transmission": "Otomatis",
+    "seats": 9,
+    "dailyPrice": 1250000,
     "driverDailyPrice": 275000,
     "stock": 2,
-    "description": "Hyundai H-1 untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Hyundai H-1"
+    "description": "Hyundai Staria pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "Hyundai Staria"
   },
   {
     "id": "NISSAN_NV350",
@@ -1261,17 +1261,17 @@
     "photoQuery": "Nissan NV350"
   },
   {
-    "id": "KIA_TRAVELLO",
-    "name": "Kia Travello",
+    "id": "MAXUS_MIFA_9",
+    "name": "Maxus Mifa 9",
     "type": "mobil",
     "category": "van",
-    "transmission": "Manual",
-    "seats": 12,
-    "dailyPrice": 1120000,
+    "transmission": "Otomatis",
+    "seats": 7,
+    "dailyPrice": 1200000,
     "driverDailyPrice": 275000,
     "stock": 2,
-    "description": "Kia Travello untuk perjalanan nyaman di Yogyakarta.",
-    "photoQuery": "Kia Travello"
+    "description": "Maxus Mifa 9 pilihan kendaraan generasi baru untuk perjalanan di Yogyakarta.",
+    "photoQuery": "Maxus Mifa 9"
   },
   {
     "id": "DFSK_GELORA",

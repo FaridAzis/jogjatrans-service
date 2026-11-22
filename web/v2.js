@@ -36,14 +36,30 @@
 
   // Foto kendaraan nyata dari Wikimedia Commons (gratis dipakai sesuai lisensinya).
   // Tidak pernah mengganti model dengan foto kendaraan lain jika pencarian gagal.
+  // JOGJATRANS_V3_PHOTO_WA — konfigurasi kontak layanan pelanggan.
+  // Isi hanya nomor WA bisnis/publik dalam format 628xxxxxxxxxx, tanpa + atau 0 di depan.
+  // Nomor ditampilkan di browser, jadi hindari menggunakan nomor pribadi jika tidak ingin dipublikasikan.
+  const WHATSAPP_ADMIN_NUMBER='6281234567890';
+  const whatsappDigits=WHATSAPP_ADMIN_NUMBER.replace(/\D/g,'');
+  function whatsappUrl(res){
+    if(!/^62[0-9]{8,13}$/.test(whatsappDigits))return '';
+    const message=[
+      'Halo Admin JogjaTrans, saya ingin konfirmasi reservasi.',
+      'Kode booking: '+res.bookingId,
+      'Kendaraan: '+res.vehicleName,
+      'Periode: '+res.startDate+' s.d. '+res.endDate,
+      'Layanan: '+(res.withDriver?'Dengan sopir':'Lepas kunci'),
+      'Total tercatat: '+money(res.totalPrice),
+      'Mohon bantu cek ketersediaan dan langkah selanjutnya. Terima kasih.'
+    ].join('\n');
+    // Kode akses privat dan nomor telepon pelanggan TIDAK dibagikan ke WhatsApp.
+    return 'https://wa.me/'+whatsappDigits+'?text='+encodeURIComponent(message);
+  }
   const imageCache=new Map();let photoWorkers=0;const photoQueue=[];
   // Nama file, pembuat, dan lisensi telah dicek pada halaman Commons aslinya.
   const VERIFIED={
     AVANZA:{file:'Toyota Avanza 1.5 G 2022.jpg',author:'Ethan Llamas',license:'CC BY-SA 4.0'},
-    NMAX:{file:'Yamaha Nmax 155 front.jpg',author:'Corvettec6r',license:'CC BY-SA 4.0'},
-    SCOOPY:{file:'2022 Honda Scoopy 110.jpg',author:'MoCars',license:'CC0 1.0'},
-    BRIO:{file:'2019 Honda Brio Satya 1.2 E (front), Bandungan, Semarang.jpg',author:'Alex Neman',license:'CC BY-SA 4.0'},
-    HIACE:{file:'2019 Toyota HiAce.jpg',author:'User 3204',license:'CC BY-SA 4.0'}
+    SCOOPY:{file:'2022 Honda Scoopy 110.jpg',author:'MoCars',license:'CC0 1.0'}
   };
   function getImage(item) {
     const id=String(item.id||'');
@@ -73,10 +89,22 @@
       const json=await resp.json();
       const tokens=name.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean);
       const candidates=(json.query?.pages||[]).filter(p=>p.imageinfo?.[0]);
-      const match=candidates.find(p=>{
-        const title=p.title.toLowerCase().replace(/[^a-z0-9 ]/g,' ');
-        return tokens.slice(0,2).every(t=>title.includes(t));
+      const normalize=s=>String(s).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      const valid=candidates.filter(p=>{
+        const title=normalize(p.title);
+        if(!tokens.every(t=>title.split(' ').includes(t)))return false;
+        if(/\b(interior|dashboard|engine|brochure|logo|emblem|toy|scale model|diecast|wheel|rear seat|instrument cluster)\b/i.test(title))return false;
+        const years=(p.title.match(/\b20[0-9]{2}\b/g)||[]).map(Number);
+        if(years.length && Math.min(...years)<2022)return false;
+        return true;
       });
+      // Tahun lebih baru diprioritaskan; model yang tak mencantumkan tahun
+      // boleh dipakai hanya bila semua token model muncul dalam nama berkas.
+      valid.sort((a,b)=>{
+        const year=p=>Math.max(0,...(p.title.match(/\b20[0-9]{2}\b/g)||[]).map(Number));
+        return year(b)-year(a);
+      });
+      const match=valid[0];
       if(!match) return null;
       const info=match.imageinfo[0],meta=info.extmetadata||{};
       const license=(meta.LicenseShortName?.value||'').replace(/<[^>]+>/g,'');
@@ -93,7 +121,7 @@
     getImage(model).then(photo=>{
       if(!photo||!frame.isConnected)return;
       const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.alt=`Foto ${model.name}, sumber Wikimedia Commons`;
-      img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .25s ease';frame.prepend(img);img.onload=()=>{if(!frame.isConnected)return;fallback.remove();img.style.opacity='1';const credit=document.createElement('span');credit.className='photo-credit';const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.title=`${photo.author} — ${photo.license}`;link.textContent=`Foto: ${photo.author.slice(0,24)} · ${photo.license}`;credit.append(link);frame.append(credit)};
+      img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;background:#f4eee6;padding:9px;opacity:0;transition:opacity .25s ease';frame.prepend(img);img.onload=()=>{if(!frame.isConnected)return;fallback.remove();img.style.opacity='1';const credit=document.createElement('span');credit.className='photo-credit';const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.title=`${photo.author} — ${photo.license}`;link.textContent=`Foto: ${photo.author.slice(0,24)} · ${photo.license}`;credit.append(link);frame.append(credit)};
       img.onerror=()=>{img.remove()};img.src=photo.src;
     });
     return frame;
@@ -207,7 +235,9 @@
         const values=Object.fromEntries(new FormData(form).entries());const btn=$('#submitBooking');btn.disabled=true;$('#bookingMessage').textContent='Mencatat reservasi…';
         try{
           const result=await api('/api/v1/rentals/bookings',{method:'POST',headers:{'Idempotency-Key':bookingKey},body:JSON.stringify({vehicleId:vehicle.id,startDate:values.startDate,endDate:values.endDate,withDriver:values.withDriver==='true',customerName:values.customerName.trim(),customerPhone:values.customerPhone.trim()})});
-          root.innerHTML=`<div class="success-pane"><span class="success-mark">✓</span><span class="eyebrow">RESERVASI TERCATAT</span><h1>Terima kasih, reservasi diterima.</h1><p>Simpan kedua kode ini untuk memeriksa reservasi kapan saja.</p><div class="codes"><div class="code-card"><small>Kode booking</small><code id="resultBookingId">${safe(result.bookingId)}</code><button type="button" data-copy="resultBookingId">Salin kode</button></div><div class="code-card"><small>Kode akses privat</small><code id="resultToken">${safe(result.accessToken)}</code><button type="button" data-copy="resultToken">Salin kode</button></div></div><p><strong>${safe(result.vehicleName)}</strong> · ${safe(result.days)} hari · ${money(result.totalPrice)}</p><div class="notice">Kode akses hanya diberikan pada saat pemesanan berhasil. Jangan bagikan kepada orang lain.</div>${buttonLink('Cek Reservasi','/cek-booking')} ${buttonLink('Kembali ke beranda','/','btn btn-outline')}</div>`;
+          const wa=whatsappUrl(result);
+          const waPanel=wa?`<div class="wa-confirm"><a class="btn wa-btn" id="confirmWA" href="${safe(wa)}" target="_blank" rel="noopener noreferrer">Konfirmasi ke Admin via WhatsApp ↗</a><small>WhatsApp dibuka dengan pesan siap kirim. Tekan Kirim untuk menghubungi admin; reservasi tetap tercatat di JogjaTrans.</small></div>`:'';
+          root.innerHTML=`<div class="success-pane"><span class="success-mark">✓</span><span class="eyebrow">RESERVASI TERCATAT</span><h1>Terima kasih, reservasi diterima.</h1><p>Simpan kedua kode ini untuk memeriksa reservasi kapan saja.</p><div class="codes"><div class="code-card"><small>Kode booking</small><code id="resultBookingId">${safe(result.bookingId)}</code><button type="button" data-copy="resultBookingId">Salin kode</button></div><div class="code-card"><small>Kode akses privat</small><code id="resultToken">${safe(result.accessToken)}</code><button type="button" data-copy="resultToken">Salin kode</button></div></div><p><strong>${safe(result.vehicleName)}</strong> · ${safe(result.days)} hari · ${money(result.totalPrice)}</p><div class="notice">Kode akses hanya diberikan pada saat pemesanan berhasil. Jangan bagikan kepada orang lain.</div>${waPanel}${buttonLink('Cek Reservasi','/cek-booking')} ${buttonLink('Kembali ke beranda','/','btn btn-outline')}</div>`;
           $$('[data-copy]',root).forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#'+b.dataset.copy).textContent);notice('Kode tersalin')}catch{notice('Pilih dan salin kode secara manual')}}));
         }catch(e){btn.disabled=false;$('#bookingMessage').textContent=e.message}
       });
