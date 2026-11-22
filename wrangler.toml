@@ -10,6 +10,10 @@ command = "worker-build --release"
 HOTEL_API_BASE_URL = "https://jogjastay-hotel-service.jogjawisata.workers.dev"
 WISATA_API_BASE_URL = "https://wisata-jogja-ten.vercel.app"
 
+[[services]]
+binding = "HOTEL_SERVICE"
+service = "jogjastay-hotel-service"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "jogjatrans-db"

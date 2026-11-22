@@ -218,7 +218,9 @@ async fn partner_json(env:&Env, var:&str, fallback:&str,path:&str,query:&[(&str,
     let base=partner_base(env,var,fallback)?;
     let mut url=Url::parse(&format!("{base}{path}"))?;
     for (name,value) in query {url.query_pairs_mut().append_pair(name,value);}
-    let mut result=Fetch::Url(url).send().await?;
+    let mut result=if var=="HOTEL_API_BASE_URL" {
+        env.service("HOTEL_SERVICE")?.fetch(url.to_string(),None).await?
+    } else { Fetch::Url(url).send().await? };
     if result.status_code()!=200 {return Err(worker::Error::RustError("Partner unavailable".into()));}
     let value=result.json::<Value>().await?;
     Ok(value)
@@ -395,7 +397,7 @@ struct RentalUsed { used:i64 }
 struct RentalUsedRow { vehicle_id:String, used:i64 }
 async fn rental_remaining(db:&D1Database, v:RentalVehicle, start:&str,end:&str)->Result<i64>{
     let args=[d1val(v.id),d1val(end),d1val(start)];
-    let used=db.prepare("SELECT COUNT(*) AS used FROM rental_bookings WHERE vehicle_id=?1 AND status='recorded' AND start_date<=?2 AND end_date>=?3")
+    let used=db.prepare("SELECT COUNT(*) AS used FROM rental_bookings WHERE vehicle_id=?1 AND status IN ('recorded','contacted','confirmed') AND start_date<=?2 AND end_date>=?3")
         .bind(&args)?.first::<RentalUsed>(None).await?.map(|r|r.used).unwrap_or(0);
     Ok((v.stock-used).max(0))
 }
@@ -422,7 +424,7 @@ async fn rental_catalog(req:Request,env:Env)->Result<Response>{
     let db=env.d1("DB")?;
     // Satu query agregat, bukan satu query D1 per model (100 kendaraan).
     let args=[d1val(&end),d1val(&start)];
-    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_bookings WHERE status='recorded' AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
+    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_bookings WHERE status IN ('recorded','contacted','confirmed') AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
         .bind(&args)?.all().await?.results::<RentalUsedRow>()?;
     let mut vehicles=Vec::with_capacity(RENTAL_VEHICLES.len());
     for v in RENTAL_VEHICLES {
@@ -532,7 +534,7 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
         (booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,status,created_at)
         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'recorded',?13
         WHERE (SELECT COUNT(*) FROM rental_bookings
-               WHERE vehicle_id=?5 AND status='recorded' AND start_date<=?7 AND end_date>=?6) < ?14
+               WHERE vehicle_id=?5 AND status IN ('recorded','contacted','confirmed') AND start_date<=?7 AND end_date>=?6) < ?14
         ON CONFLICT(idempotency_key) DO NOTHING";
     db.prepare(sql).bind(&args)?.run().await?;
     if let Some(row)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
@@ -572,7 +574,7 @@ struct StaffSessionRow {username:String}
 #[derive(Deserialize)]
 struct StaffCount {total:i64}
 #[derive(Deserialize)]
-struct StaffRecent {booking_id:String,vehicle_id:String,start_date:String,end_date:String,status:String,total_price:i64}
+struct StaffRecent {booking_id:String,vehicle_id:String,start_date:String,end_date:String,status:String,total_price:i64,customer_name:String,customer_phone:String}
 fn staff_token(req:&Request)->Result<Option<String>> {
     let cookies=req.headers().get("Cookie")?.unwrap_or_default();
     Ok(cookies.split(';').filter_map(|part|part.trim().strip_prefix("jt_staff=")).find(|v|v.len()==64 && v.bytes().all(|b|b.is_ascii_hexdigit())).map(str::to_string))
@@ -608,13 +610,49 @@ async fn staff_summary(req:Request,env:Env)->Result<Response>{
     let Some(username)=staff_authorized(&db,&token).await? else {return error(401,"UNAUTHORIZED","Sesi staf tidak berlaku. Masuk kembali.");};
     let rental=db.prepare("SELECT COUNT(*) AS total FROM rental_bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
     let transport=db.prepare("SELECT COUNT(*) AS total FROM bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
-    let recent=db.prepare("SELECT booking_id,vehicle_id,start_date,end_date,status,total_price FROM rental_bookings ORDER BY created_at DESC LIMIT 20")
+    let recent=db.prepare("SELECT booking_id,vehicle_id,start_date,end_date,status,total_price,customer_name,customer_phone FROM rental_bookings ORDER BY created_at DESC LIMIT 20")
         .all().await?.results::<StaffRecent>()?;
     let recent:Vec<Value>=recent.iter().map(|r|json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,
-        "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price})).collect();
+        "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone})).collect();
     Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
         "vehicleModels":RENTAL_VEHICLES.len(),"recent":recent}))
 }
+#[derive(Deserialize)]
+struct StaffStatusInput {status:String}
+#[derive(Deserialize)]
+struct StaffStatusRow {status:String}
+// Admin saja yang dapat memperbarui status; pelanggan hanya membaca memakai token booking.
+async fn staff_update_status(mut req:Request,env:Env,id:&str)->Result<Response>{
+    if !id.starts_with("RT-") || id.len()>30 || id.len()<10 {return error(404,"NOT_FOUND","Reservasi tidak ditemukan.");}
+    let Some(token)=staff_token(&req)? else {return error(401,"UNAUTHORIZED","Masuk sebagai staf terlebih dahulu.");};
+    let db=env.d1("DB")?;
+    if staff_authorized(&db,&token).await?.is_none(){return error(401,"UNAUTHORIZED","Sesi staf tidak berlaku.");}
+    // Pertahanan tambahan terhadap permintaan lintas situs yang membawa cookie admin.
+    let origin=req.headers().get("Origin")?.unwrap_or_default();
+    let expected=req.url()?.origin().ascii_serialization();
+    if origin!=expected {return error(403,"INVALID_ORIGIN","Permintaan harus berasal dari situs JogjaTrans.");}
+    if req.headers().get("Content-Type")?.map(|x|!x.to_ascii_lowercase().starts_with("application/json")).unwrap_or(true){
+        return error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");
+    }
+    let body=req.bytes().await?;
+    if body.len()>512 {return error(413,"TOO_LARGE","Permintaan terlalu besar.");}
+    let Ok(input)=serde_json::from_slice::<StaffStatusInput>(&body) else {return error(400,"BAD_JSON","Data status tidak valid.");};
+    let sql=match input.status.as_str(){
+        "contacted"=>"UPDATE rental_bookings SET status='contacted' WHERE booking_id=?1 AND status='recorded'",
+        "confirmed"=>"UPDATE rental_bookings SET status='confirmed' WHERE booking_id=?1 AND status IN ('recorded','contacted')",
+        "cancelled"=>"UPDATE rental_bookings SET status='cancelled' WHERE booking_id=?1 AND status IN ('recorded','contacted','confirmed')",
+        _=>return error(400,"INVALID_STATUS","Status yang diperbolehkan: contacted, confirmed, cancelled.")
+    };
+    db.prepare(sql).bind(&[d1val(id)])?.run().await?;
+    let row=db.prepare("SELECT status FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
+        .bind(&[d1val(id)])?.first::<StaffStatusRow>(None).await?;
+    match row{
+        None=>error(404,"NOT_FOUND","Reservasi tidak ditemukan."),
+        Some(row) if row.status==input.status=>Response::from_json(&json!({"bookingId":id,"status":row.status})),
+        Some(_)=>error(409,"INVALID_TRANSITION","Status tidak dapat diubah dari kondisi sekarang. Segarkan halaman.")
+    }
+}
+
 async fn staff_logout(req:Request,env:Env)->Result<Response>{
     if let Some(token)=staff_token(&req)? {
         let db=env.d1("DB")?;
@@ -679,6 +717,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/staff/login",|req,ctx|async move{staff_login(req,ctx.env).await})
         .get_async("/api/v1/staff/summary",|req,ctx|async move{staff_summary(req,ctx.env).await})
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
+        .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
         .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
             let id=ctx.param("id").map(String::as_str).unwrap_or_default();

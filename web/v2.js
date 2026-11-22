@@ -13,6 +13,7 @@
   const startInit = validDate(query.get('startDate')) ? query.get('startDate') : dayOffset(1);
   const endInit = validDate(query.get('endDate')) ? query.get('endDate') : dayOffset(2);
   const CAT = {matic:'Matic Harian',maxi:'Maxi Scooter',retro:'Retro & Premium','city-car':'City Car',hatchback:'Hatchback',sedan:'Sedan',mpv:'MPV Keluarga',suv:'SUV',premium:'Premium',van:'Van & Rombongan'};
+  const STATUS_LABEL={recorded:"Menunggu verifikasi",contacted:"Sedang dikonfirmasi",confirmed:"Dikonfirmasi admin",cancelled:"Dibatalkan"};
   const CATEGORY = {
     motor:[['matic','Matic harian'],['maxi','Maxi scooter'],['retro','Retro & premium']],
     mobil:[['city-car','City car'],['hatchback','Hatchback'],['sedan','Sedan'],['mpv','MPV keluarga'],['suv','SUV'],['premium','Premium'],['van','Van & rombongan']]
@@ -81,7 +82,7 @@
         author:verified.author,license:verified.license};
     }
     const term=name;
-    const params=new URLSearchParams({action:'query',generator:'search',gsrsearch:term,gsrnamespace:'6',gsrlimit:'15',prop:'imageinfo',iiprop:'url|extmetadata',iiurlwidth:'850',format:'json',formatversion:'2',origin:'*'});
+    const params=new URLSearchParams({action:'query',generator:'search',gsrsearch:term,gsrnamespace:'6',gsrlimit:'15',prop:'imageinfo',iiprop:'url|size|extmetadata',iiurlwidth:'850',format:'json',formatversion:'2',origin:'*'});
     const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),9000);
     try {
       const resp=await fetch('https://commons.wikimedia.org/w/api.php?'+params,{signal:controller.signal});
@@ -90,16 +91,24 @@
       const tokens=name.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean);
       const candidates=(json.query?.pages||[]).filter(p=>p.imageinfo?.[0]);
       const normalize=s=>String(s).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+      // Nama model harus cocok, tetapi kemiripan kata saja bukan verifikasi foto.
+      // Cegah contoh fatal: mobil Honda Beat untuk motor Honda BeAT, E-Class klasik, Hiace tua, close-up emblem.
+      const badParts=/\b(rear light|taillight|rear lamp|dashboard|interior|headlight|headlamp|badge|emblem|logo|engine|wheel|brochure|diecast|scale model|classic|vintage|historic|museum|toy)\b/i;
       const valid=candidates.filter(p=>{
         const title=normalize(p.title);
-        if(!tokens.every(t=>title.split(' ').includes(t)))return false;
-        if(/\b(interior|dashboard|engine|brochure|logo|emblem|toy|scale model|diecast|wheel|rear seat|instrument cluster)\b/i.test(title))return false;
-        const years=(p.title.match(/\b20[0-9]{2}\b/g)||[]).map(Number);
-        if(years.length && Math.min(...years)<2022)return false;
+        const words=title.split(' ');
+        if(!tokens.every(t=>words.includes(t)))return false;
+        if(badParts.test(title))return false;
+        const years=(p.title.match(/\b(?:19|20)\d{2}\b/g)||[]).map(Number);
+        if(years.length&&Math.min(...years)<2022)return false;
+        if(item.id==='HONDA_BEAT'&&!/\b(scooter|motorcycle|motorbike|be at|beat fi|beat 110)\b/i.test(title))return false;
+        if(item.id==='MERCEDES_BENZ_E_CLASS'&&!/\b(202[2-9]|w213|w214)\b/i.test(title))return false;
+        if(item.id==='HIACE'&&!/\b(202[2-9]|premio|commuter)\b/i.test(title))return false;
+        const dimensions=p.imageinfo?.[0];
+        const width=Number(dimensions?.width),height=Number(dimensions?.height);
+        if(item.type==='mobil'&&width&&height&&width/height<1.15)return false;
         return true;
       });
-      // Tahun lebih baru diprioritaskan; model yang tak mencantumkan tahun
-      // boleh dipakai hanya bila semua token model muncul dalam nama berkas.
       valid.sort((a,b)=>{
         const year=p=>Math.max(0,...(p.title.match(/\b20[0-9]{2}\b/g)||[]).map(Number));
         return year(b)-year(a);
@@ -250,7 +259,7 @@
     main.innerHTML=pageIntro('Cek Reservasi','Temukan kembali detail reservasi rental ataupun perjalanan dengan kode booking dan kode akses privat.')+`<section class="page-body"><div class="container"><div class="panel lookup-panel"><span class="eyebrow">STATUS RESERVASI</span><h2>Masukkan kode reservasi</h2><form id="lookupForm" class="form-grid"><label class="field span-2">Kode booking<input name="bookingId" required placeholder="RT-XXXXXXXXXX atau TR-XXXXXXXXXX" autocomplete="off"></label><label class="field span-2">Kode akses privat<input name="accessToken" type="password" required placeholder="Kode yang diterima setelah pemesanan" autocomplete="off"></label><div class="span-2"><button class="btn btn-block" type="submit">Periksa Booking ↗</button><p id="lookupMessage" class="form-status" role="status"></p></div></form><div class="lookup-result" id="lookupResult"></div></div></div></section>`;
     $('#lookupForm').addEventListener('submit',async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.currentTarget).entries());const code=data.bookingId.toUpperCase().trim(),token=data.accessToken.trim();if(!/^((RT)|(TR))-[A-Z0-9]{10}$/.test(code)||token.length<10){$('#lookupMessage').textContent='Periksa format kode booking dan kode akses.';return}
       $('#lookupMessage').textContent='Memeriksa reservasi…';$('#lookupResult').replaceChildren();
-      try{const uri=code.startsWith('RT-')?'/api/v1/rentals/bookings/':'/api/v1/transport/bookings/';const result=await api(uri+encodeURIComponent(code),{headers:{'X-Booking-Token':token}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',result.status]];$('#lookupResult').innerHTML=`<span class="status-tag">${safe(result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
+      try{const uri=code.startsWith('RT-')?'/api/v1/rentals/bookings/':'/api/v1/transport/bookings/';const result=await api(uri+encodeURIComponent(code),{headers:{'X-Booking-Token':token}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',STATUS_LABEL[result.status]||result.status]];$('#lookupResult').innerHTML=`<span class="status-tag">${safe(STATUS_LABEL[result.status]||result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
       }catch(e){$('#lookupMessage').textContent=e.status===404?'Booking tidak ditemukan atau kode akses tidak cocok.':e.message}
     });
   }
@@ -273,8 +282,34 @@
   }
   async function dashboard(){
     document.title='Dashboard Staf | JogjaTrans';
-    main.innerHTML=pageIntro('Dashboard Staf','Ringkasan reservasi internal JogjaTrans, hanya untuk pengguna berwenang.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
-    try{const data=await api('/api/v1/staff/summary');const root=$('#dashboardRoot');root.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:23px"><div><span class="eyebrow">AKUN STAF</span><h2 style="margin:5px 0">Halo, ${safe(data.username)}</h2></div><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div><div class="dashboard-stats"><div class="stat-card"><small>Reservasi rental</small><strong>${safe(data.rentalBookings)}</strong></div><div class="stat-card"><small>Reservasi transport lama</small><strong>${safe(data.transportBookings)}</strong></div><div class="stat-card"><small>Total jenis model</small><strong>${safe(data.vehicleModels)}</strong></div></div><div class="panel"><h2>Reservasi terbaru</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS</th><th>TOTAL</th></tr></thead><tbody>${(data.recent||[]).map(b=>`<tr><td>${safe(b.bookingId)}</td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td>${safe(b.status)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div></div>`;
+    main.innerHTML=pageIntro('Dashboard Staf','Kelola konfirmasi dan komunikasi reservasi dengan pelanggan.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
+    try{
+      const data=await api('/api/v1/staff/summary');
+      const root=$('#dashboardRoot');
+      const recent=data.recent||[];
+      const adminMessage=b=>'Halo '+b.customerName+', saya admin JogjaTrans. Kami ingin menindaklanjuti reservasi '+b.bookingId+' ('+b.vehicleId+'). Apakah ada waktu untuk mengonfirmasi detail penyewaan?';
+      const customerWa=b=>{
+        let phone=String(b.customerPhone||'').replace(/\D/g,'');
+        if(phone.startsWith('0'))phone='62'+phone.slice(1);
+        if(!/^62\d{8,13}$/.test(phone))return '';
+        return 'https://wa.me/'+phone+'?text='+encodeURIComponent(adminMessage(b));
+      };
+      const controls=b=>{
+        const canEdit=['recorded','contacted','confirmed'].includes(b.status);
+        const link=customerWa(b);
+        const disabled=!canEdit?' disabled':'';
+        return `<div class="staff-actions">${link?`<a class="staff-wa" href="${safe(link)}" target="_blank" rel="noopener noreferrer">Hubungi via WA ↗</a>`:''}<select aria-label="Status ${safe(b.bookingId)}" data-status="${safe(b.bookingId)}"${disabled}><option value="recorded"${b.status==='recorded'?' selected':''}>Menunggu verifikasi</option><option value="contacted"${b.status==='contacted'?' selected':''}>Sedang dikonfirmasi</option><option value="confirmed"${b.status==='confirmed'?' selected':''}>Dikonfirmasi</option><option value="cancelled"${b.status==='cancelled'?' selected':''}>Dibatalkan</option></select><button type="button" class="btn btn-sm" data-save="${safe(b.bookingId)}"${disabled}>Simpan</button></div>`;
+      };
+      root.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:23px"><div><span class="eyebrow">AKUN STAF</span><h2 style="margin:5px 0">Halo, ${safe(data.username)}</h2></div><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div><div class="dashboard-stats"><div class="stat-card"><small>Reservasi rental</small><strong>${safe(data.rentalBookings)}</strong></div><div class="stat-card"><small>Reservasi transport lama</small><strong>${safe(data.transportBookings)}</strong></div><div class="stat-card"><small>Total jenis model</small><strong>${safe(data.vehicleModels)}</strong></div></div><div class="panel"><h2>Verifikasi reservasi</h2><p class="form-hint">Hubungi pelanggan bila perlu, lalu ubah statusnya di sini. Perubahan langsung terbaca lewat Cek Booking menggunakan kode akses pelanggan.</p><p role="status" id="staffUpdateMessage" class="form-status"></p><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE & PEMESAN</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS & TINDAKAN</th><th>TOTAL</th></tr></thead><tbody>${recent.map(b=>`<tr><td><strong>${safe(b.bookingId)}</strong><div>${safe(b.customerName)}</div></td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td><span class="status-tag">${safe(STATUS_LABEL[b.status]||b.status)}</span>${controls(b)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div>`;
+      $$('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
+        const id=btn.dataset.save;
+        const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
+        const feedback=$('#staffUpdateMessage');
+        if(!chosen||chosen==='recorded'){feedback.textContent='Pilih status konfirmasi yang baru terlebih dahulu.';return}
+        btn.disabled=true;feedback.textContent='Menyimpan status…';
+        try{await api('/api/v1/staff/bookings/'+encodeURIComponent(id)+'/status',{method:'POST',body:JSON.stringify({status:chosen})});notice('Status booking diperbarui');await dashboard()}
+        catch(e){btn.disabled=false;feedback.textContent=e.message}
+      }));
       $('#logoutButton').addEventListener('click',async()=>{try{await api('/api/v1/staff/logout',{method:'POST',body:'{}'});location.href='/login'}catch(e){notice(e.message)}});
     }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>Akses staf diperlukan.</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}
   }

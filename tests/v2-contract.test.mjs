@@ -38,3 +38,15 @@ test('stok efisien, sesi staf aman, dan foto punya sumber',()=>{
   assert.match(js,/commons\.wikimedia\.org/);
   assert.match(js,/photo\.source/);
 });
+
+
+test('Admin menangani konfirmasi rental secara aman dan Hotel terhubung internal',()=>{
+  const cfg=read('wrangler.toml');
+  assert.match(cfg,/\[\[services\]\][\s\S]*HOTEL_SERVICE/);
+  assert.match(rust,/env\.service\("HOTEL_SERVICE"\)/);
+  assert.match(rust,/staff_update_status/);
+  assert.match(rust,/staff_authorized\(&db,&token\)/);
+  assert.match(rust,/status IN \('recorded','contacted','confirmed'\)/);
+  assert.match(js,/STATUS_LABEL/);
+  assert.match(js,/customerWa/);
+});
