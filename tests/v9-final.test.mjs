@@ -19,6 +19,6 @@ test('functional interoperability continues from rental confirmation without sec
 test('linked rental context opens hotel suggestions, preserving backend-owned booking flows',()=>{
   assert.match(services,/relatedVehicleId/);
   assert.match(services,/selectTab\(relatedVehicleId\?'hotel':'transport'\)/);
-  assert.match(services,/state\.status\[spec\.type\]=state\[spec\.type\]\.length\?'ready':'empty'/);
+  assert.match(services,/state\.status\[spec\.type\]=state\[collectionKey\]\.length\?'ready':'empty'/);
   assert.match(services,/tidak membuat reservasi/);
 });
