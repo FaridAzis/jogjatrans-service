@@ -13,7 +13,7 @@ const expectedCode='RT-AAAAAAAAAA';
 const masked={
  bookingId:expectedCode,vehicleName:'Honda Brio',startDate:'2026-12-01',endDate:'2026-12-03',
  totalPrice:600000,status:'confirmed',paymentMethod:'transfer_on_pickup',paymentState:'unpaid',
- addonInterests:{hotelName:'Hotel Contoh',wisata:[{id:101,name:'Wisata Contoh'}]}
+ addonInterests:{region:'Sleman',hotelId:'HOTEL-1',hotelName:'Hotel Contoh',wisata:[{id:101,name:'Wisata Contoh'}]}
 };
 await page.route('**/static/v2.js*',route=>route.fulfill({
  status:200,contentType:'application/javascript; charset=utf-8',
@@ -49,7 +49,17 @@ try{
  assert.match(summary,/Honda Brio/);
  assert.match(summary,/Hotel Contoh/);
  assert.match(summary,/Wisata Contoh/);
+ assert.match(summary,/Belum dipesan/);
  assert.doesNotMatch(summary,/\+62 812|private-token|Penguji/i);
+ const links=await page.locator('#lookupResult a.saved-partner-link').evaluateAll(els=>els.map(x=>x.href));
+ assert.equal(links.length,2,'Saved hotel and wisata each have a clear next action');
+ const hotel=new URL(links[0]),tour=new URL(links[1]);
+ assert.equal(hotel.searchParams.get('hotelId'),'HOTEL-1');
+ assert.equal(hotel.searchParams.get('checkIn'),'2026-12-01');
+ assert.equal(hotel.searchParams.get('checkOut'),'2026-12-04');
+ assert.equal(tour.searchParams.get('destinationId'),'101');
+ assert.equal(tour.searchParams.get('visitDate'),'2026-12-01');
+ for(const href of links)assert.doesNotMatch(href,/customerPhone|accessToken|bookingId|081234567890|RT-AAAAAAAAAA/);
  assert.equal(checked,1);
  // Legacy transport lookup stays available for historic bookings.
  await booking.fill('TR-BBBBBBBBBB');
@@ -58,6 +68,7 @@ try{
  await form.locator('[name=accessToken]').fill('previous-private-token');
  await form.locator('button[type=submit]').click();
  await page.getByText('Reservasi ditemukan.').waitFor({timeout:10000});
+ assert.equal(await page.locator('#lookupResult a.saved-partner-link').count(),0);
  assert.equal(legacy,1);
  assert.deepEqual(errors,[],'No uncaught browser errors');
  console.log('LULUS: RT booking + phone uses POST without token; TR retains legacy token; private fields hidden.');
