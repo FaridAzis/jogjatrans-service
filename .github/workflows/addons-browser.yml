@@ -5,6 +5,11 @@ on:
     paths:
       - 'web/v2.js'
       - 'web/v2.html'
+      - 'web/v2.css'
+      - 'src/lib.rs'
+      - 'db/schema.sql'
+      - 'tests/phone-lookup-browser-smoke.mjs'
+      - 'tests/phone-lookup-contract.test.mjs'
       - 'tests/addons-browser-smoke.mjs'
       - 'tests/staff-dashboard-browser-smoke.mjs'
       - '.github/workflows/addons-browser.yml'
@@ -31,10 +36,15 @@ jobs:
         run: node tests/addons-browser-smoke.mjs
       - name: Verify staff dashboard in Chromium (mock writes)
         run: node tests/staff-dashboard-browser-smoke.mjs
+      - name: Verify booking ID and phone status lookup in Chromium (mock API)
+        run: node tests/phone-lookup-browser-smoke.mjs
       - name: Upload screenshot on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: addons-browser-failure
-          path: addons-browser-failure.png
+          path: |
+            addons-browser-failure.png
+            staff-browser-failure.png
+            phone-lookup-browser-failure.png
           if-no-files-found: ignore
