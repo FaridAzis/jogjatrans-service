@@ -28,7 +28,7 @@ test('partner APIs are GET only; selected interests are stored in own authentica
   assert.doesNotMatch(code,/localStorage|sessionStorage|customerPhone/);
 });
 test('standalone offers page is not an itinerary builder',()=>{
-  assert.match(page,/Penawaran tambahan/);
+  assert.match(page,/Pilihan Hotel & Wisata/);
   assert.doesNotMatch(page,/interopCopy|interopPlanItems|selectedWisata/);
   assert.doesNotMatch(html,/data-nav="layanan"/);
   assert.match(page,/id="interopHotelResults"/);
