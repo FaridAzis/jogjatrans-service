@@ -1,0 +1,38 @@
+name: Verify JogjaTrans pull requests
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - feat/crs-health-semantic
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Check frontend and contracts
+        run: |
+          npm run test:frontend
+          npm run test:contract
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Check Rust target
+        run: cargo check --target wasm32-unknown-unknown
+      - name: Install Workers build tool
+        run: cargo install worker-build --version 0.8.7 --locked
+      - name: Build Cloudflare Worker (no deployment)
+        run: worker-build --release
