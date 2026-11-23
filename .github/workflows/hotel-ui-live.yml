@@ -1,0 +1,28 @@
+name: Verify live Hotel browser (five DIY regions)
+on:
+  push:
+    branches:
+      - test/hotel-ui-live
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hotel-ui-live:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser runner
+        run: npm install --no-save --no-audit --no-fund playwright
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Verify Hotel cards in real production browser
+        env:
+          BASE_URL: https://jogjatrans-service.jogjawisata.workers.dev
+        run: node tests/hotel-browser-smoke.mjs
