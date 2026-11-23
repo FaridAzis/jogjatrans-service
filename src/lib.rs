@@ -253,16 +253,53 @@ async fn partner_json(env:&Env, var:&str, fallback:&str,path:&str,query:&[(&str,
     let value=result.json::<Value>().await?;
     Ok(value)
 }
+// Only emit provider records whose city and resource identity can be verified.
+fn normalized_hotel_rows(value:&Value,city:&str)->Option<Vec<Value>>{
+    let items=value.as_array()?;
+    Some(items.iter().filter_map(|h|{
+        let hotel_id=h.get("hotelId")?.as_str()?;
+        let name=h.get("name")?.as_str()?;
+        let provider_city=h.get("city")?.as_str()?;
+        if hotel_id.trim().is_empty()||name.trim().is_empty()||region(provider_city)!=Some(city){return None;}
+        Some(json!({"hotelId":hotel_id,"name":name,"city":city,
+            "area":h.get("area"),"imageUrl":h.get("imageUrl")}))
+    }).collect())
+}
+// When the internal binding is empty/unavailable, verify against the public provider API.
+// Never return a successful "0 hotels" response without checking that second path.
 async fn live_hotels(req:Request,env:Env)->Result<Response>{
-    let Some(city)=q(&req,"city").and_then(|v|region(&v)) else {return error(400,"INVALID_REGION","Pilih wilayah DIY yang valid.");};
-    let fetched=partner_json(&env,"HOTEL_API_BASE_URL",HOTEL_DEFAULT,"/api/v1/hotels",&[("city",city)]).await;
-    let Ok(list)=fetched else {return error(502,"HOTEL_UNAVAILABLE","Tidak bisa memuat data Hotel JogjaStay.");};
-    let Some(items)=list.as_array() else {return error(502,"HOTEL_BAD_RESPONSE","Format katalog Hotel tidak valid.");};
-    let result:Vec<Value>=items.iter().filter(|h|h.get("hotelId").and_then(Value::as_str).is_some()
-        && h.get("name").and_then(Value::as_str).is_some()
-        && h.get("city").and_then(Value::as_str).and_then(region)==Some(city))
-        .map(|h|json!({"hotelId":h.get("hotelId"),"name":h.get("name"),"city":city,"area":h.get("area"),"imageUrl":h.get("imageUrl")})).collect();
-    Response::from_json(&json!({"source":"JogjaStay Hotel Service","city":city,"hotels":result,"total":result.len(),"live":true}))
+    let Some(city)=q(&req,"city").and_then(|v|region(&v)) else {
+        return error(400,"INVALID_REGION","Pilih wilayah DIY yang valid.");
+    };
+    let first=partner_json(&env,"HOTEL_API_BASE_URL",HOTEL_DEFAULT,
+        "/api/v1/hotels",&[("city",city)]).await;
+    let primary=first.as_ref().ok().and_then(|v|normalized_hotel_rows(v,city));
+    let (result,fetch_path)=if let Some(rows)=primary.filter(|v|!v.is_empty()){
+        (rows,"service-binding")
+    }else{
+        let base=partner_base(&env,"HOTEL_API_BASE_URL",HOTEL_DEFAULT)?;
+        let mut url=Url::parse(&format!("{base}/api/v1/hotels"))?;
+        url.query_pairs_mut().append_pair("city",city);
+        let direct=Fetch::Url(url).send().await;
+        let Ok(mut response)=direct else {
+            return error(502,"HOTEL_UNAVAILABLE","JogjaStay tidak dapat diakses lewat kedua jalur koneksi.");
+        };
+        if response.status_code()!=200{
+            return error(502,"HOTEL_UPSTREAM_ERROR","API JogjaStay gagal melalui jalur koneksi cadangan.");
+        }
+        let Ok(payload)=response.json::<Value>().await else {
+            return error(502,"HOTEL_BAD_RESPONSE","Respons JogjaStay bukan JSON valid.");
+        };
+        let Some(rows)=normalized_hotel_rows(&payload,city) else {
+            return error(502,"HOTEL_BAD_RESPONSE","Katalog JogjaStay bukan array yang valid.");
+        };
+        if rows.is_empty(){
+            return error(502,"HOTEL_EMPTY","JogjaStay tidak menghasilkan hotel valid untuk wilayah ini melalui kedua jalur koneksi.");
+        }
+        (rows,"public-https-fallback")
+    };
+    Response::from_json(&json!({"source":"JogjaStay Hotel Service","city":city,
+        "hotels":result,"total":result.len(),"live":true,"fetchPath":fetch_path}))
 }
 async fn live_wisata(req:Request,env:Env)->Result<Response>{
     let Some(city)=q(&req,"region").and_then(|v|region(&v)) else {return error(400,"INVALID_REGION","Pilih wilayah DIY yang valid.");};
