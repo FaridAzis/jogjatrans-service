@@ -72,10 +72,12 @@ try{
   await page.locator('#rentalPartnerOffers').waitFor({timeout:15000});
   // Exercise both copy buttons, not just inspect their selector in source text.
   for (const target of ['resultBookingId','resultToken']) {
+    await page.locator('#toast').evaluate(el=>{el.textContent='';});
     await page.locator('[data-copy="'+target+'"]').click();
-    assert.match(await page.locator('#toast').innerText(),
-      /Kode tersalin|Pilih dan salin kode secara manual/,
-      'Copy button must attach a working click handler');
+    await page.waitForFunction(()=>
+      /Kode tersalin|Pilih dan salin kode secara manual/.test(
+        document.querySelector('#toast')?.textContent||''
+      ),null,{timeout:5000});
   }
   await page.locator('#partnerOfferRegion').selectOption({label:'Sleman'});
   const hotelAdd=page.locator('#partnerOfferHotelList .rental-offer-pick');
