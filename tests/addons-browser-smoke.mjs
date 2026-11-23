@@ -70,8 +70,10 @@ try{
   await page.locator('#bookingForm [name=paymentMethod]').selectOption('transfer_on_pickup');
   await page.locator('#submitBooking').click();
   await page.locator('#rentalPartnerOffers').waitFor({timeout:15000});
-  // Exercise both copy buttons, not just inspect their selector in source text.
-  for (const target of ['resultBookingId','resultToken']) {
+  // Booking code is the only displayed credential. Phone enables read-only status lookup.
+  assert.equal(await page.locator('#resultToken').count(),0,'Private add-on token must not appear on confirmation');
+  assert.match(await page.locator('.success-pane').innerText(),/kode booking dan nomor HP pemesan/i);
+  for (const target of ['resultBookingId']) {
     await page.locator('#toast').evaluate(el=>{el.textContent='';});
     await page.locator('[data-copy="'+target+'"]').click();
     await page.waitForFunction(()=>
