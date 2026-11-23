@@ -8,15 +8,15 @@ const end=js.indexOf('\n  function login(){',start);
 const page=js.slice(start,end);
 
 test('after rental booking, selectable Hotel and Wisata cards appear',()=>{
-  assert.match(js,/function loadPostRentalOffers\(root,bookingId,accessToken,initialPayment\)/);
-  assert.match(js,/loadPostRentalOffers\(root,result\.bookingId,result\.accessToken,result\.paymentMethod\)/);
+  assert.match(js,/function loadPostRentalOffers\(root,bookingId,accessToken,initialPayment,rentalStart,rentalEnd\)/);
+  assert.match(js,/loadPostRentalOffers\(root,result\.bookingId,result\.accessToken,result\.paymentMethod,result\.startDate,result\.endDate\)/);
   assert.match(js,/id="rentalPartnerOffers"/);
   assert.match(js,/id="partnerOfferRegion"/);
   assert.match(js,/id="partnerOfferSave"/);
   assert.match(js,/api\('\/api\/v1\/rentals\/bookings',\{method:'POST'/);
 });
 test('partner APIs are GET only; selected interests are stored in own authenticated API',()=>{
-  const begin=js.indexOf('  function loadPostRentalOffers(root,bookingId,accessToken,initialPayment){');
+  const begin=js.indexOf('  function loadPostRentalOffers(root,bookingId,accessToken,initialPayment,rentalStart,rentalEnd){');
   const finish=js.indexOf('  async function booking(){',begin);
   const code=js.slice(begin,finish);
   assert.ok(begin>0&&finish>begin);
