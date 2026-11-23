@@ -11,6 +11,7 @@ const REGIONS: [&str; 5] = ["Kota Yogyakarta", "Sleman", "Bantul", "Gunungkidul"
 const HOTEL_DEFAULT: &str = "https://jogjastay-hotel-service.jogjawisata.workers.dev";
 const WISATA_DEFAULT: &str = "https://wisata-jogja-ten.vercel.app";
 const MAX_BODY: usize = 64 * 1024;
+include!("rental_extras.rs");
 
 #[derive(Clone, Copy)]
 struct Vehicle {
@@ -108,7 +109,24 @@ fn error(status:u16, code:&str, msg:&str) -> Result<Response> {
 fn json_status(value:&Value, status:u16) -> Result<Response> { Ok(Response::from_json(value)?.with_status(status)) }
 fn now_iso() -> String { js_sys::Date::new_0().to_iso_string().as_string().unwrap_or_default() }
 fn gen_code() -> String { format!("TR-{}", Uuid::new_v4().simple().to_string()[..10].to_uppercase()) }
-fn gen_token() -> String { Uuid::new_v4().simple().to_string() }
+// 22 URL-safe characters encode the full random UUID (122 random bits for v4).
+// Previously issued 32-character tokens remain valid; only newly issued ones are shorter.
+fn gen_token() -> String {
+    let id=Uuid::new_v4();
+    let bytes=id.as_bytes();
+    let chars=b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut token=String::with_capacity(22);
+    for chunk in bytes.chunks(3){
+        let a=chunk[0] as usize;
+        let b=if chunk.len()>1 {chunk[1] as usize} else {0};
+        let c=if chunk.len()>2 {chunk[2] as usize} else {0};
+        token.push(chars[a>>2] as char);
+        token.push(chars[((a&3)<<4)|(b>>4)] as char);
+        if chunk.len()>1 {token.push(chars[((b&15)<<2)|(c>>6)] as char);}
+        if chunk.len()>2 {token.push(chars[c&63] as char);}
+    }
+    token
+}
 fn d1val(text:&str) -> JsValue { JsValue::from_str(text) }
 fn d1num(num:i64) -> JsValue { JsValue::from_f64(num as f64) }
 
@@ -485,6 +503,8 @@ struct RentalBookingInput {
     with_driver:bool,
     customer_name:String,
     customer_phone:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    payment_method:Option<String>,
 }
 #[derive(Deserialize)]
 struct RentalBookingRow {
@@ -554,11 +574,16 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
        !input.customer_phone.chars().all(|c|c.is_ascii_digit()||c=='+'||c==' '||c=='-') {
         return error(400,"INVALID_CUSTOMER","Periksa nama dan nomor kontak pemesan.");
     }
+    let payment_method=input.payment_method.as_deref().unwrap_or("cash_on_pickup");
+    if !rental_payment_method_valid(payment_method) {
+        return error(400,"INVALID_PAYMENT_METHOD","Metode pembayaran tidak tersedia.");
+    }
     let fingerprint=serde_json::to_string(&input).unwrap_or_default();
     let db=env.d1("DB")?;
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
-        return json_status(&rental_booking_value(&old,true),200);
+        ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
+        return json_status(&rental_booking_public(&db,&old,true).await?,200);
     }
     let booking_id=format!("RT-{}",Uuid::new_v4().simple().to_string()[..10].to_uppercase());
     let access_token=gen_token();
@@ -579,11 +604,13 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     db.prepare(sql).bind(&args)?.run().await?;
     if let Some(row)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
         .bind(&[d1val(&booking_id)])?.first::<RentalBookingRow>(None).await? {
-        return json_status(&rental_booking_value(&row,true),201);
+        ensure_rental_payment(&db,&row.booking_id,payment_method).await?;
+        return json_status(&rental_booking_public(&db,&row,true).await?,201);
     }
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
-        return json_status(&rental_booking_value(&old,true),200);
+        ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
+        return json_status(&rental_booking_public(&db,&old,true).await?,200);
     }
     error(409,"FULL","Unit kendaraan tidak tersedia pada rentang tanggal tersebut.")
 }
@@ -594,7 +621,7 @@ async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
     let db=env.d1("DB")?;
     let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2 LIMIT 1")
         .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
-    match row {Some(r)=>Response::from_json(&rental_booking_value(&r,false)),
+    match row {Some(r)=>Response::from_json(&rental_booking_public(&db,&r,false).await?),
         None=>error(404,"NOT_FOUND","Reservasi tidak ditemukan atau kode akses salah.")}
 }
 
@@ -614,7 +641,7 @@ struct StaffSessionRow {username:String}
 #[derive(Deserialize)]
 struct StaffCount {total:i64}
 #[derive(Deserialize)]
-struct StaffRecent {booking_id:String,vehicle_id:String,start_date:String,end_date:String,status:String,total_price:i64,customer_name:String,customer_phone:String}
+struct StaffRecent {booking_id:String,vehicle_id:String,start_date:String,end_date:String,status:String,total_price:i64,customer_name:String,customer_phone:String,payment_method:Option<String>,payment_status:Option<String>,addon_hotel_name:Option<String>,addon_wisata:Option<String>,addon_region:Option<String>}
 fn staff_token(req:&Request)->Result<Option<String>> {
     let cookies=req.headers().get("Cookie")?.unwrap_or_default();
     Ok(cookies.split(';').filter_map(|part|part.trim().strip_prefix("jt_staff=")).find(|v|v.len()==64 && v.bytes().all(|b|b.is_ascii_hexdigit())).map(str::to_string))
@@ -650,12 +677,15 @@ async fn staff_summary(req:Request,env:Env)->Result<Response>{
     let Some(username)=staff_authorized(&db,&token).await? else {return error(401,"UNAUTHORIZED","Sesi staf tidak berlaku. Masuk kembali.");};
     let rental=db.prepare("SELECT COUNT(*) AS total FROM rental_bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
     let transport=db.prepare("SELECT COUNT(*) AS total FROM bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
-    let recent=db.prepare("SELECT booking_id,vehicle_id,start_date,end_date,status,total_price,customer_name,customer_phone FROM rental_bookings ORDER BY created_at DESC LIMIT 20")
+    let recent=db.prepare("SELECT b.booking_id,b.vehicle_id,b.start_date,b.end_date,b.status,b.total_price,b.customer_name,b.customer_phone,o.payment_method,o.payment_status,o.addon_hotel_name,o.addon_wisata,o.addon_region FROM rental_bookings b LEFT JOIN rental_booking_options o ON o.booking_id=b.booking_id ORDER BY b.created_at DESC LIMIT 20")
         .all().await?.results::<StaffRecent>()?;
     let values=db.prepare("SELECT COALESCE(SUM(CASE WHEN status IN ('recorded','contacted','confirmed') AND end_date >= date('now') THEN total_price ELSE 0 END),0) AS active_value, COALESCE(SUM(CASE WHEN status='confirmed' THEN total_price ELSE 0 END),0) AS confirmed_value, COALESCE(SUM(CASE WHEN status IN ('recorded','contacted','confirmed') AND end_date >= date('now') THEN 1 ELSE 0 END),0) AS active_count FROM rental_bookings")
         .first::<StaffBookingValues>(None).await?.unwrap_or(StaffBookingValues{active_value:0,confirmed_value:0,active_count:0});
     let recent:Vec<Value>=recent.iter().map(|r|json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,
-        "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone})).collect();
+        "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone,
+        "paymentMethod":r.payment_method,"paymentState":r.payment_status,"addonHotelName":r.addon_hotel_name,
+        "addonRegion":r.addon_region,
+        "addonWisata":r.addon_wisata.as_ref().and_then(|x|serde_json::from_str::<Value>(x).ok()).unwrap_or(json!([]))})).collect();
     Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
         "vehicleModels":RENTAL_VEHICLES.len(),"recent":recent, "activeBookingValue":values.active_value,"confirmedBookingValue":values.confirmed_value,"activeBookings":values.active_count}))
 }
@@ -852,6 +882,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/staff/inventory/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_stock(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
+        .post_async("/api/v1/staff/bookings/:id/payment",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_mark_paid(req,ctx.env,&id).await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
         .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
             let id=ctx.param("id").map(String::as_str).unwrap_or_default();
@@ -866,6 +897,9 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/rentals/bookings",|req,ctx|async move{rental_create(req,ctx.env).await})
         .get_async("/api/v1/rentals/bookings/:id",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_lookup(req,ctx.env,&id).await
+        })
+        .post_async("/api/v1/rentals/bookings/:id/options",|req,ctx|async move{
+            let id=ctx.param("id").cloned().unwrap_or_default();rental_save_options(req,ctx.env,&id).await
         })
         .run(req,env).await?;
     if path.starts_with("/api/"){

@@ -1,0 +1,37 @@
+name: Verify add-ons browser behavior (mock writes)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'web/v2.js'
+      - 'web/v2.html'
+      - 'tests/addons-browser-smoke.mjs'
+      - '.github/workflows/addons-browser.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR files
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Verify add-on selection and save without real bookings
+        run: node tests/addons-browser-smoke.mjs
+      - name: Upload screenshot on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: addons-browser-failure
+          path: addons-browser-failure.png
+          if-no-files-found: ignore

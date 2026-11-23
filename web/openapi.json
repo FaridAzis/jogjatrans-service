@@ -162,11 +162,11 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Recorded booking with private access token"
-          },
           "200": {
             "description": "Idempotent replay"
+          },
+          "201": {
+            "description": "Recorded booking with private access token"
           },
           "409": {
             "description": "Duplicate key conflict or no remaining demo quota"
@@ -381,6 +381,16 @@
                   },
                   "customerPhone": {
                     "type": "string"
+                  },
+                  "paymentMethod": {
+                    "type": "string",
+                    "enum": [
+                      "cash_on_pickup",
+                      "transfer_on_pickup",
+                      "qris_on_pickup"
+                    ],
+                    "default": "cash_on_pickup",
+                    "description": "Pilihan bayar saat serah terima kendaraan; tidak memproses uang secara online."
                   }
                 }
               }
@@ -388,11 +398,11 @@
           }
         },
         "responses": {
-          "201": {
-            "description": "Booking created with private token"
-          },
           "200": {
             "description": "Idempotent retry"
+          },
+          "201": {
+            "description": "Booking created with private token"
           },
           "409": {
             "description": "Conflict or inventory unavailable"
@@ -430,6 +440,142 @@
           },
           "404": {
             "description": "Not found"
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/bookings/{id}/options": {
+      "post": {
+        "summary": "Save optional Hotel/Wisata interests and rental payment method",
+        "description": "Requires booking ID and private access token. Validates partner resources via read-only provider APIs. Does not make Hotel/Wisata reservations or process payments.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Booking-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "region",
+                  "hotelId",
+                  "wisataIds",
+                  "paymentMethod"
+                ],
+                "properties": {
+                  "region": {
+                    "type": "string",
+                    "description": "One of five canonical DIY regions; empty when no add-ons"
+                  },
+                  "hotelId": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "wisataIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    },
+                    "maxItems": 3
+                  },
+                  "paymentMethod": {
+                    "type": "string",
+                    "enum": [
+                      "cash_on_pickup",
+                      "transfer_on_pickup",
+                      "qris_on_pickup"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved interests and pending rental payment"
+          },
+          "400": {
+            "description": "Invalid options"
+          },
+          "401": {
+            "description": "Private token missing"
+          },
+          "404": {
+            "description": "Booking not found"
+          },
+          "409": {
+            "description": "Booking cancelled or payment already verified"
+          },
+          "502": {
+            "description": "Provider API unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/staff/bookings/{id}/payment": {
+      "post": {
+        "summary": "Verify received rental payment (staff only)",
+        "description": "Admin only, same-origin and authorized cookie required. Records paid only on confirmed booking after staff genuinely verifies funds. No payment gateway call.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "paid"
+                    ]
+                  }
+                },
+                "required": [
+                  "status"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Payment confirmed as paid"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Invalid origin"
+          },
+          "409": {
+            "description": "Booking not confirmed or payment not initialized"
           }
         }
       }
