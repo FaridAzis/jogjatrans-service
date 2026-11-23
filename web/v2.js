@@ -413,7 +413,7 @@
     main.innerHTML=pageIntro('Cek Reservasi','Temukan kembali detail reservasi rental ataupun perjalanan dengan kode booking dan kode akses privat.')+`<section class="page-body"><div class="container"><div class="panel lookup-panel"><span class="eyebrow">STATUS RESERVASI</span><h2>Masukkan kode reservasi</h2><form id="lookupForm" class="form-grid"><label class="field span-2">Kode booking<input name="bookingId" required placeholder="RT-XXXXXXXXXX atau TR-XXXXXXXXXX" autocomplete="off"></label><label class="field span-2">Kode akses privat<input name="accessToken" type="password" required placeholder="Kode yang diterima setelah pemesanan" autocomplete="off"></label><div class="span-2"><button class="btn btn-block" type="submit">Periksa Booking ↗</button><p id="lookupMessage" class="form-status" role="status"></p></div></form><div class="lookup-result" id="lookupResult"></div></div></div></section>`;
     $('#lookupForm').addEventListener('submit',async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.currentTarget).entries());const code=data.bookingId.toUpperCase().trim(),token=data.accessToken.trim();if(!/^((RT)|(TR))-[A-Z0-9]{10}$/.test(code)||token.length<10){$('#lookupMessage').textContent='Periksa format kode booking dan kode akses.';return}
       $('#lookupMessage').textContent='Memeriksa reservasi…';$('#lookupResult').replaceChildren();
-      try{const uri=code.startsWith('RT-')?'/api/v1/rentals/bookings/':'/api/v1/transport/bookings/';const result=await api(uri+encodeURIComponent(code),{headers:{'X-Booking-Token':token}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',STATUS_LABEL[result.status]||result.status]];$('#lookupResult').innerHTML=`<span class="status-tag">${safe(STATUS_LABEL[result.status]||result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
+      try{const uri=code.startsWith('RT-')?'/api/v1/rentals/bookings/':'/api/v1/transport/bookings/';const result=await api(uri+encodeURIComponent(code),{headers:{'X-Booking-Token':token}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',STATUS_LABEL[result.status]||result.status]];if(code.startsWith('RT-')){const methods={cash_on_pickup:'Tunai saat serah terima',transfer_on_pickup:'Transfer saat serah terima',qris_on_pickup:'QRIS saat serah terima'};const state=result.paymentState==='paid'?'Lunas (diverifikasi staf)':'Belum lunas';rows.push(['Metode bayar',methods[result.paymentMethod]||'Belum ditentukan'],['Pembayaran',state]);const addon=result.addonInterests||{};if(addon.hotelName)rows.push(['Hotel diminati',addon.hotelName]);if(Array.isArray(addon.wisata)&&addon.wisata.length)rows.push(['Wisata diminati',addon.wisata.map(x=>x.name).join(', ')]);}$('#lookupResult').innerHTML=`<span class="status-tag">${safe(STATUS_LABEL[result.status]||result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
       }catch(e){$('#lookupMessage').textContent=e.status===404?'Booking tidak ditemukan atau kode akses tidak cocok.':e.message}
     });
   }
@@ -548,7 +548,7 @@
   async function dashboard(){
     document.title='Dashboard Staf | JogjaTrans';
     const staffNav=$('#mainNav a[data-nav="login"]');if(staffNav){staffNav.href='/staff';staffNav.textContent='Dashboard Staf'}
-    main.innerHTML=pageIntro('Dashboard Staf','Kelola reservasi, ketersediaan kendaraan, dan komunikasi pelanggan.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
+    main.innerHTML=pageIntro('Dashboard Staf','Kelola reservasi rental, pembayaran yang diverifikasi, stok kendaraan, dan komunikasi pelanggan.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
     try{
       const data=await api('/api/v1/staff/summary');
       const root=$('#dashboardRoot');
@@ -581,7 +581,7 @@
       const stat=(label,value)=>`<div class="stat-card"><small>${safe(label)}</small><strong>${value}</strong></div>`;
       root.innerHTML=`<div class="staff-header"><div><span class="eyebrow">AKUN STAF</span><h2>Halo, ${safe(data.username)}</h2></div><div class="staff-header-actions"><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div></div>
         <div class="dashboard-stats">${stat('Reservasi rental',safe(data.rentalBookings))}${stat('Booking aktif',safe(data.activeBookings))}${stat('Nilai booking aktif',money(data.activeBookingValue))}${stat('Nilai booking dikonfirmasi',money(data.confirmedBookingValue))}${stat('Model kendaraan',safe(data.vehicleModels))}</div>
-        <p class="staff-finance-note">Nilai booking adalah total tagihan yang tercatat, <strong>bukan pembayaran yang sudah diterima</strong>.</p>
+        <p class="staff-finance-note">Nilai booking adalah total tagihan, bukan uang masuk. Label <strong>Lunas</strong> hanya dicatat setelah staf memverifikasi dana diterima.</p>
         <div class="staff-workspace-tabs" role="tablist" aria-label="Menu kerja admin">
           <button type="button" role="tab" aria-controls="staffReservations" aria-selected="true" class="staff-tab is-active" id="staffTabBookings" data-staff-tab="bookings">Reservasi <span>${safe(data.rentalBookings)}</span></button>
           <button type="button" role="tab" aria-controls="staffInventory" aria-selected="false" class="staff-tab" id="staffTabInventory" data-staff-tab="inventory">Inventaris <span>${safe(data.vehicleModels)}</span></button>
@@ -602,6 +602,7 @@
               <div><small>PERIODE SEWA</small><strong>${safe(b.startDate)} – ${safe(b.endDate)}</strong></div>
               <div><small>TOTAL TAGIHAN</small><strong>${money(b.totalPrice)}</strong></div>
             </div>
+            <div class="staff-payment-detail"><strong>Pembayaran: ${b.paymentState==='paid'?'Lunas (diverifikasi)':'Belum lunas'}</strong><small>${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod]||'Belum dipilih')} saat serah terima</small>${b.addonHotelName?'<small>Hotel diminati: '+safe(b.addonHotelName)+'</small>':''}${Array.isArray(b.addonWisata)&&b.addonWisata.length?'<small>Wisata diminati: '+safe(b.addonWisata.map(x=>x.name).join(', '))+'</small>':''}${b.status==='confirmed'&&b.paymentMethod&&b.paymentState!=='paid'?'<button type="button" class="btn btn-sm" data-mark-paid="'+safe(b.bookingId)+'">Tandai lunas setelah dana diterima</button>':''}</div>
             ${controls(b)}
           </article>`).join('')||'<div class="staff-booking-empty">Belum ada reservasi rental.</div>'}
           </div>
@@ -610,7 +611,17 @@
         <section class="panel staff-inventory-panel" id="staffInventory" role="tabpanel" aria-labelledby="staffTabInventory" hidden><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
         <div class="staff-inventory-filters"><label class="field">Mulai<input id="inventoryStart" type="date" min="${safe(dayOffset(0))}" value="${safe(startInit)}"></label><label class="field">Selesai<input id="inventoryEnd" type="date" min="${safe(dayOffset(0))}" value="${safe(endInit)}"></label><label class="field">Jenis<select id="inventoryType"><option value="all">Semua kendaraan</option><option value="mobil">Mobil</option><option value="motor">Motor</option></select></label><label class="field">Cari kendaraan<input id="inventorySearch" placeholder="Nama / kode model" autocomplete="off"></label><button class="btn" type="button" id="inventoryLoad">Tampilkan stok</button></div>
         <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>`;
-      $$('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
+      $('#dashboardRoot [data-mark-paid]').forEach(btn=>btn.addEventListener('click',async()=>{
+        const id=btn.dataset.markPaid;
+        if(!confirm('Apakah pembayaran booking '+id+' benar-benar SUDAH diterima? Jangan menandai lunas hanya karena metode pembayaran dipilih.'))return;
+        btn.disabled=true;
+        $('#staffUpdateMessage').textContent='Mencatat verifikasi pembayaran…';
+        try{
+          await api('/api/v1/staff/bookings/'+encodeURIComponent(id)+'/payment',{method:'POST',body:JSON.stringify({status:'paid'})});
+          notice('Pembayaran terverifikasi.');await dashboard();
+        }catch(e){$('#staffUpdateMessage').textContent=e.message;btn.disabled=false;}
+      }));
+      $('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
         const id=btn.dataset.save;
         const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
         const feedback=$('#staffUpdateMessage');
