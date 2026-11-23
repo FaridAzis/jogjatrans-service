@@ -690,7 +690,7 @@
         <section class="panel staff-reservations-panel" id="staffReservations" role="tabpanel" aria-labelledby="staffTabBookings">
           <div class="staff-bookings-head">
             <div><span class="eyebrow">RESERVASI RENTAL</span><h2>Verifikasi reservasi</h2><p class="form-hint">Periksa detail reservasi, hubungi pelanggan bila perlu, lalu perbarui status. Setiap perubahan langsung terlihat saat pelanggan mengecek booking.</p></div>
-            <label class="field staff-booking-filter">Tampilkan status<select id="staffBookingFilter"><option value="all">Semua status</option><option value="recorded">Menunggu verifikasi</option><option value="contacted">Sedang dikonfirmasi</option><option value="confirmed">Dikonfirmasi</option><option value="cancelled">Dibatalkan</option></select></label>
+            <div class="staff-reservation-filters"><label class="field staff-booking-search">Cari reservasi<input id="staffBookingSearch" type="search" placeholder="Kode booking, nama, atau kendaraan" autocomplete="off"></label><label class="field staff-booking-filter">Filter status<select id="staffBookingFilter"><option value="all">Semua status</option><option value="recorded">Menunggu verifikasi</option><option value="contacted">Sedang dikonfirmasi</option><option value="confirmed">Dikonfirmasi</option><option value="cancelled">Dibatalkan</option></select></label></div>
           </div>
           <p id="staffUpdateMessage" role="status" class="form-status"></p>
           <p id="staffBookingsVisible" class="staff-bookings-count" role="status"></p>
@@ -703,7 +703,7 @@
               <div><small>PERIODE SEWA</small><strong>${safe(b.startDate)} – ${safe(b.endDate)}</strong></div>
               <div><small>TOTAL TAGIHAN</small><strong>${money(b.totalPrice)}</strong></div>
             </div>
-            <div class="staff-payment-detail"><strong>Pembayaran: ${b.paymentState==='paid'?'Lunas (diverifikasi)':'Belum lunas'}</strong><small>${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod]||'Belum dipilih')} saat serah terima</small>${b.addonHotelName?'<small>Hotel diminati: '+safe(b.addonHotelName)+'</small>':''}${Array.isArray(b.addonWisata)&&b.addonWisata.length?'<small>Wisata diminati: '+safe(b.addonWisata.map(x=>x.name).join(', '))+'</small>':''}${b.status==='confirmed'&&b.paymentMethod&&b.paymentState!=='paid'?'<div class="staff-payment-action"><button type="button" class="btn btn-sm staff-payment-open" data-mark-paid="'+safe(b.bookingId)+'">Verifikasi pembayaran</button><div class="staff-payment-review" id="payment-review-'+safe(b.bookingId)+'" hidden><div class="staff-payment-review-title"><strong>Konfirmasi penerimaan pembayaran</strong><small>Pastikan dana sudah diterima sebelum mengubah status menjadi lunas.</small></div><dl class="staff-payment-review-facts"><div><dt>Kode booking</dt><dd>'+safe(b.bookingId)+'</dd></div><div><dt>Nominal</dt><dd>'+money(b.totalPrice)+'</dd></div><div><dt>Metode</dt><dd>'+safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod])+'</dd></div></dl><label class="staff-payment-check"><input type="checkbox" data-payment-checked="'+safe(b.bookingId)+'"><span>Saya sudah memastikan pembayaran rental ini diterima.</span></label><div class="staff-payment-review-actions"><button type="button" class="btn btn-sm" data-payment-confirm="'+safe(b.bookingId)+'" disabled>Konfirmasi lunas</button><button type="button" class="btn btn-outline btn-sm" data-payment-cancel="'+safe(b.bookingId)+'">Batal</button></div></div></div>':b.paymentState==='paid'?'<span class="staff-payment-verified">Pembayaran telah diverifikasi dan tercatat.</span>':b.status!=='cancelled'?'<span class="staff-payment-awaiting">Konfirmasi reservasi terlebih dahulu sebelum memverifikasi pembayaran.</span>':''}</div>
+            <div class="staff-payment-detail"><strong>Status pembayaran: ${b.paymentState==='paid'?'Lunas · sudah diverifikasi staf':'Belum lunas'}</strong><small>${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod]||'Belum dipilih')} saat serah terima</small>${b.addonHotelName?'<small>Hotel pilihan: '+safe(b.addonHotelName)+'</small>':''}${Array.isArray(b.addonWisata)&&b.addonWisata.length?'<small>Wisata pilihan: '+safe(b.addonWisata.map(x=>x.name).join(', '))+'</small>':''}${b.status==='confirmed'&&b.paymentMethod&&b.paymentState!=='paid'?'<div class="staff-payment-action"><button type="button" class="btn btn-sm staff-payment-open" data-mark-paid="'+safe(b.bookingId)+'">Verifikasi pembayaran</button><div class="staff-payment-review" id="payment-review-'+safe(b.bookingId)+'" hidden><div class="staff-payment-review-title"><strong>Konfirmasi penerimaan pembayaran</strong><small>Pastikan dana sudah diterima sebelum mengubah status menjadi lunas.</small></div><dl class="staff-payment-review-facts"><div><dt>Kode booking</dt><dd>'+safe(b.bookingId)+'</dd></div><div><dt>Nominal</dt><dd>'+money(b.totalPrice)+'</dd></div><div><dt>Metode</dt><dd>'+safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod])+'</dd></div></dl><label class="staff-payment-check"><input type="checkbox" data-payment-checked="'+safe(b.bookingId)+'"><span>Saya sudah memastikan pembayaran rental ini diterima.</span></label><div class="staff-payment-review-actions"><button type="button" class="btn btn-sm" data-payment-confirm="'+safe(b.bookingId)+'" disabled>Konfirmasi lunas</button><button type="button" class="btn btn-outline btn-sm" data-payment-cancel="'+safe(b.bookingId)+'">Batal</button></div></div></div>':b.paymentState==='paid'?'<span class="staff-payment-verified">Pembayaran telah diverifikasi dan tercatat.</span>':b.status!=='cancelled'?'<span class="staff-payment-awaiting">Konfirmasi reservasi terlebih dahulu sebelum memverifikasi pembayaran.</span>':''}</div>
             ${controls(b)}
           </article>`).join('')||'<div class="staff-booking-empty">Belum ada reservasi rental.</div>'}
           </div>
@@ -751,7 +751,7 @@
         const id=btn.dataset.save;
         const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
         const feedback=$('#staffUpdateMessage');
-        if(!chosen||chosen===recent.find(b=>b.bookingId===id)?.status){feedback.textContent='Pilih status yang berbeda dari status saat ini.';return}
+        if(!chosen||chosen===recent.find(b=>b.bookingId===id)?.status){feedback.textContent='Pilih status baru sebelum menyimpan perubahan.';return}
         if(chosen==='cancelled'&&!confirm('Batalkan reservasi '+id+'? Unit pada tanggal terkait akan dilepaskan.'))return;
         btn.disabled=true;feedback.textContent='Menyimpan status…';
         try{await api('/api/v1/staff/bookings/'+encodeURIComponent(id)+'/status',{method:'POST',body:JSON.stringify({status:chosen})});notice('Status booking diperbarui');await dashboard()}
@@ -813,15 +813,17 @@
       });
       const filterBookings=()=>{
         const filter=$('#staffBookingFilter').value;
+        const term=$('#staffBookingSearch').value.toLocaleLowerCase('id').trim();
         let visible=0;
         $$('#staffBookingsList [data-booking-status]').forEach(card=>{
-          const match=filter==='all'||card.dataset.bookingStatus===filter;
+          const match=(filter==='all'||card.dataset.bookingStatus===filter)&&(!term||card.textContent.toLocaleLowerCase('id').includes(term));
           card.hidden=!match;
           if(match)visible++;
         });
         $('#staffBookingsVisible').textContent=visible+' reservasi ditampilkan';
       };
       $('#staffBookingFilter').addEventListener('change',filterBookings);
+      $('#staffBookingSearch').addEventListener('input',filterBookings);
       filterBookings();
       activateStaffTab('bookings');
     }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>${e.status===401?'Akses staf diperlukan.':'Dashboard gagal dimuat.'}</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}
