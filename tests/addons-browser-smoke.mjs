@@ -70,6 +70,10 @@ try{
   await page.locator('#bookingForm [name=paymentMethod]').selectOption('transfer_on_pickup');
   await page.locator('#submitBooking').click();
   await page.locator('#rentalPartnerOffers').waitFor({timeout:15000});
+  assert.equal(await page.locator('.booking-receipt-grid .booking-reference').isVisible(),true);
+  assert.equal(await page.locator('.booking-receipt-grid .booking-receipt-details').isVisible(),true);
+  assert.equal(await page.locator('.booking-next-step').isVisible(),true);
+  assert.equal(await page.locator('.booking-payment-edit').isVisible(),true);
   // Booking code is the only displayed credential. Phone enables read-only status lookup.
   assert.equal(await page.locator('#resultToken').count(),0,'Private add-on token must not appear on confirmation');
   assert.match(await page.locator('.success-pane').innerText(),/kode booking dan nomor HP pemesan/i);
