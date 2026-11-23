@@ -54,10 +54,17 @@ jobs:
         run: node tests/addons-browser-smoke.mjs
       - name: Verify staff dashboard in Chromium (mock writes)
         run: node tests/staff-dashboard-browser-smoke.mjs
+      - name: Verify phone status lookup in Chromium (mock API)
+        run: node tests/phone-lookup-browser-smoke.mjs
+      - name: Verify phone status lookup rejects unmatched booking (read-only)
+        run: node tests/phone-lookup-live-smoke.mjs
       - name: Upload browser failure screenshot
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: jogjatrans-hotel-browser-failure
-          path: hotel-browser-failure.png
+          path: |
+            hotel-browser-failure.png
+            staff-browser-failure.png
+            phone-lookup-browser-failure.png
           if-no-files-found: ignore
