@@ -47,3 +47,43 @@
 .staff-wa:hover{background:#dfeddb}
 @media(max-width:1100px){.dashboard-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.staff-inventory-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-inventory-filters button{grid-column:span 2}}
 @media(max-width:650px){.dashboard-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-header{align-items:flex-start;flex-direction:column}.staff-header-actions{width:100%;justify-content:flex-start}.staff-inventory-filters{grid-template-columns:1fr}.staff-inventory-filters button{grid-column:auto}.staff-stock-control{flex-wrap:wrap}}
+
+/* JogjaTrans V7: distinct booking and inventory workspaces */
+[hidden]{display:none!important}
+.staff-workspace-tabs{display:flex;gap:5px;margin:22px 0 20px;padding:5px;background:#eee6dc;border:1px solid #e5d8c9;border-radius:14px;max-width:520px}
+.staff-tab{flex:1;display:flex;align-items:center;justify-content:center;gap:9px;border:0;border-radius:10px;background:transparent;color:#70584b;padding:14px 18px;font:inherit;font-size:13px;font-weight:800;cursor:pointer;transition:background .16s,box-shadow .16s}
+.staff-tab span{font-size:11px;padding:2px 7px;border-radius:999px;background:#e7dbcd;color:#70584b}
+.staff-tab.is-active{background:#fff;color:#963f2c;box-shadow:0 2px 9px #27150f14}
+.staff-tab.is-active span{background:#f7e9e2;color:#963f2c}
+.staff-tab:focus-visible{outline:3px solid #bf816e;outline-offset:2px}
+.staff-reservations-panel,.staff-inventory-panel{margin:0 0 24px}
+.staff-bookings-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:18px}
+.staff-bookings-head h2{margin:5px 0 10px}
+.staff-bookings-head .form-hint{max-width:690px}
+.staff-booking-filter{width:200px;flex-shrink:0}
+.staff-booking-filter select{width:100%}
+.staff-bookings-count{margin:6px 0 15px;color:#735c50;font-size:12px}
+.staff-booking-list{display:grid;gap:15px}
+.staff-booking-card{border:1px solid #e5dacd;border-radius:15px;background:linear-gradient(145deg,#fff,#fffcf7);padding:22px 24px;display:grid;gap:16px;box-shadow:0 3px 12px #3c21100a}
+.staff-booking-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.staff-booking-card-head>div{display:grid;gap:5px}
+.staff-booking-card-head small,.staff-booking-facts small{font-size:10px;letter-spacing:.07em;font-weight:750;color:#86736a}
+.staff-booking-card-head strong{font-size:16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.staff-booking-card-head .status-tag{white-space:nowrap}
+.staff-booking-facts{display:grid;grid-template-columns:1fr 1.25fr 1.45fr 1fr;gap:15px}
+.staff-booking-facts>div{display:grid;gap:5px;min-width:0}
+.staff-booking-facts strong{font-size:13px;line-height:1.45;font-weight:750;overflow-wrap:anywhere}
+.staff-booking-actions{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:16px;border-top:1px solid #eee4da;padding-top:17px}
+.staff-contact-button{padding:11px 15px;min-height:40px;font-size:12px}
+.staff-contact-unavailable{font-size:11px;color:#86736a}
+.staff-status-edit{display:flex;align-items:flex-end;justify-content:flex-end;flex-wrap:wrap;gap:10px}
+.staff-status-edit label{display:flex;flex-direction:column;gap:7px;font-size:11px;font-weight:750;color:#70584b}
+.staff-status-edit select{border:1px solid #d9cbbb;border-radius:9px;padding:11px 12px;min-width:198px;min-height:41px;font:inherit;font-size:12px;background:#fff;color:#30211e}
+.staff-status-edit .btn{min-height:41px;padding:10px 16px;white-space:nowrap}
+.staff-status-edit .btn:disabled{opacity:.5;cursor:not-allowed}
+.staff-booking-limit{font-size:11px;color:#806b60;margin:17px 0 0}
+.staff-booking-empty{padding:24px;border:1px dashed #ddc9b8;border-radius:12px;color:#70584b;text-align:center}
+@media(max-width:1020px){.staff-booking-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-booking-actions{align-items:flex-start}}
+@media(max-width:650px){.staff-workspace-tabs{max-width:100%}.staff-tab{padding:12px 8px}.staff-bookings-head{flex-direction:column;align-items:stretch}.staff-booking-filter{width:100%}.staff-booking-card{padding:18px 16px}.staff-booking-facts{grid-template-columns:1fr 1fr;gap:14px}.staff-booking-card-head{align-items:center}.staff-booking-actions{flex-direction:column;align-items:stretch}.staff-contact-button{justify-content:center}.staff-status-edit{display:grid;grid-template-columns:1fr auto;justify-content:stretch;width:100%}.staff-status-edit label{min-width:0}.staff-status-edit select{min-width:0;width:100%}}
+@media(max-width:390px){.staff-booking-facts{grid-template-columns:1fr}.staff-status-edit{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){.staff-tab{transition:none}}

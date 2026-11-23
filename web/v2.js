@@ -307,11 +307,12 @@
   }
   async function dashboard(){
     document.title='Dashboard Staf | JogjaTrans';
+    const staffNav=$('#mainNav a[data-nav="login"]');if(staffNav){staffNav.href='/staff';staffNav.textContent='Dashboard Staf'}
     main.innerHTML=pageIntro('Dashboard Staf','Kelola reservasi, ketersediaan kendaraan, dan komunikasi pelanggan.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
     try{
       const data=await api('/api/v1/staff/summary');
       const root=$('#dashboardRoot');
-      const recent=data.recent||[];
+      const recent=(data.recent||[]).slice().sort((a,b)=>({recorded:0,contacted:1,confirmed:2,cancelled:3}[a.status]??4)-({recorded:0,contacted:1,confirmed:2,cancelled:3}[b.status]??4));
       const adminMessage=b=>'Halo '+b.customerName+', saya admin JogjaTrans. Kami ingin menindaklanjuti reservasi '+b.bookingId+' ('+b.vehicleId+'). Apakah ada waktu untuk mengonfirmasi detail penyewaan?';
       const customerWa=b=>{
         let phone=String(b.customerPhone||'').replace(/\D/g,'');
@@ -321,22 +322,60 @@
       };
       const controls=b=>{
         const canEdit=['recorded','contacted','confirmed'].includes(b.status);
-        const link=customerWa(b),disabled=canEdit?'':' disabled';
-        return `<div class="staff-actions">${link?`<a class="staff-wa" href="${safe(link)}" target="_blank" rel="noopener noreferrer">Hubungi via WA ↗</a>`:''}<select aria-label="Status ${safe(b.bookingId)}" data-status="${safe(b.bookingId)}"${disabled}><option value="recorded"${b.status==='recorded'?' selected':''}>Menunggu verifikasi</option><option value="contacted"${b.status==='contacted'?' selected':''}>Sedang dikonfirmasi</option><option value="confirmed"${b.status==='confirmed'?' selected':''}>Dikonfirmasi</option><option value="cancelled"${b.status==='cancelled'?' selected':''}>Dibatalkan</option></select><button type="button" class="btn btn-sm" data-save="${safe(b.bookingId)}"${disabled}>Simpan</button></div>`;
+        const link=customerWa(b);
+        const allowed={
+          recorded:['recorded','contacted','confirmed','cancelled'],
+          contacted:['contacted','confirmed','cancelled'],
+          confirmed:['confirmed','cancelled'],
+          cancelled:['cancelled']
+        }[b.status]||[b.status];
+        const options=allowed.map(status=>`<option value="${safe(status)}"${status===b.status?' selected':''}>${safe(STATUS_LABEL[status]||status)}</option>`).join('');
+        const disabled=canEdit?'':' disabled';
+        return `<div class="staff-booking-actions">
+          ${link?`<a class="staff-wa staff-contact-button" href="${safe(link)}" target="_blank" rel="noopener noreferrer">Hubungi WhatsApp ↗</a>`:'<span class="staff-contact-unavailable">Nomor WhatsApp tidak valid</span>'}
+          <div class="staff-status-edit"><label for="status-${safe(b.bookingId)}">Status reservasi
+          <select id="status-${safe(b.bookingId)}" aria-label="Status ${safe(b.bookingId)}" data-status="${safe(b.bookingId)}"${disabled}>${options}</select></label>
+          <button type="button" class="btn btn-sm" data-save="${safe(b.bookingId)}"${disabled}>Simpan status</button></div>
+        </div>`;
       };
       const stat=(label,value)=>`<div class="stat-card"><small>${safe(label)}</small><strong>${value}</strong></div>`;
-      root.innerHTML=`<div class="staff-header"><div><span class="eyebrow">AKUN STAF</span><h2>Halo, ${safe(data.username)}</h2></div><div class="staff-header-actions"><a href="#staffInventory" class="btn btn-sm staff-inventory-jump">Lihat stok & harga ↓</a><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div></div>
+      root.innerHTML=`<div class="staff-header"><div><span class="eyebrow">AKUN STAF</span><h2>Halo, ${safe(data.username)}</h2></div><div class="staff-header-actions"><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div></div>
         <div class="dashboard-stats">${stat('Reservasi rental',safe(data.rentalBookings))}${stat('Booking aktif',safe(data.activeBookings))}${stat('Nilai booking aktif',money(data.activeBookingValue))}${stat('Nilai booking dikonfirmasi',money(data.confirmedBookingValue))}${stat('Model kendaraan',safe(data.vehicleModels))}</div>
         <p class="staff-finance-note">Nilai booking adalah total tagihan yang tercatat, <strong>bukan pembayaran yang sudah diterima</strong>.</p>
-        <section class="panel staff-inventory-panel" id="staffInventory"><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
+        <div class="staff-workspace-tabs" role="tablist" aria-label="Menu kerja admin">
+          <button type="button" role="tab" aria-controls="staffReservations" aria-selected="true" class="staff-tab is-active" id="staffTabBookings" data-staff-tab="bookings">Reservasi <span>${safe(data.rentalBookings)}</span></button>
+          <button type="button" role="tab" aria-controls="staffInventory" aria-selected="false" class="staff-tab" id="staffTabInventory" data-staff-tab="inventory">Inventaris <span>${safe(data.vehicleModels)}</span></button>
+        </div>
+        <section class="panel staff-reservations-panel" id="staffReservations" role="tabpanel" aria-labelledby="staffTabBookings">
+          <div class="staff-bookings-head">
+            <div><span class="eyebrow">RESERVASI RENTAL</span><h2>Verifikasi reservasi</h2><p class="form-hint">Periksa pesanan, hubungi pelanggan lewat WhatsApp bila perlu, lalu tetapkan status. Perubahan dapat dilihat pelanggan di Cek Booking.</p></div>
+            <label class="field staff-booking-filter">Tampilkan status<select id="staffBookingFilter"><option value="all">Semua status</option><option value="recorded">Menunggu verifikasi</option><option value="contacted">Sedang dikonfirmasi</option><option value="confirmed">Dikonfirmasi</option><option value="cancelled">Dibatalkan</option></select></label>
+          </div>
+          <p id="staffUpdateMessage" role="status" class="form-status"></p>
+          <p id="staffBookingsVisible" class="staff-bookings-count" role="status"></p>
+          <div class="staff-booking-list" id="staffBookingsList">
+          ${recent.map(b=>`<article class="staff-booking-card" data-booking-status="${safe(b.status)}">
+            <header class="staff-booking-card-head"><div><small>KODE RESERVASI</small><strong>${safe(b.bookingId)}</strong></div><span class="status-tag">${safe(STATUS_LABEL[b.status]||b.status)}</span></header>
+            <div class="staff-booking-facts">
+              <div><small>PEMESAN</small><strong>${safe(b.customerName)}</strong></div>
+              <div><small>KENDARAAN</small><strong>${safe(b.vehicleId.replaceAll('_',' '))}</strong></div>
+              <div><small>PERIODE SEWA</small><strong>${safe(b.startDate)} – ${safe(b.endDate)}</strong></div>
+              <div><small>TOTAL TAGIHAN</small><strong>${money(b.totalPrice)}</strong></div>
+            </div>
+            ${controls(b)}
+          </article>`).join('')||'<div class="staff-booking-empty">Belum ada reservasi rental.</div>'}
+          </div>
+          <p class="staff-booking-limit">Menampilkan maksimal 20 reservasi terbaru. Riwayat lebih lama belum tersedia di dashboard ini.</p>
+        </section>
+        <section class="panel staff-inventory-panel" id="staffInventory" role="tabpanel" aria-labelledby="staffTabInventory" hidden><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
         <div class="staff-inventory-filters"><label class="field">Mulai<input id="inventoryStart" type="date" min="${safe(dayOffset(0))}" value="${safe(startInit)}"></label><label class="field">Selesai<input id="inventoryEnd" type="date" min="${safe(dayOffset(0))}" value="${safe(endInit)}"></label><label class="field">Jenis<select id="inventoryType"><option value="all">Semua kendaraan</option><option value="mobil">Mobil</option><option value="motor">Motor</option></select></label><label class="field">Cari kendaraan<input id="inventorySearch" placeholder="Nama / kode model" autocomplete="off"></label><button class="btn" type="button" id="inventoryLoad">Tampilkan stok</button></div>
-        <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>
-        <div class="panel"><h2>Verifikasi reservasi</h2><p class="form-hint">Hubungi pelanggan jika diperlukan, lalu simpan status. Pelanggan dapat memeriksa status melalui Cek Booking.</p><p role="status" id="staffUpdateMessage" class="form-status"></p><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE & PEMESAN</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS & TINDAKAN</th><th>TOTAL</th></tr></thead><tbody>${recent.map(b=>`<tr><td><strong>${safe(b.bookingId)}</strong><div>${safe(b.customerName)}</div></td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td><span class="status-tag">${safe(STATUS_LABEL[b.status]||b.status)}</span>${controls(b)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div>`;
+        <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>`;
       $$('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
         const id=btn.dataset.save;
         const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
         const feedback=$('#staffUpdateMessage');
-        if(!chosen||chosen==='recorded'){feedback.textContent='Pilih status konfirmasi yang baru terlebih dahulu.';return}
+        if(!chosen||chosen===recent.find(b=>b.bookingId===id)?.status){feedback.textContent='Pilih status yang berbeda dari status saat ini.';return}
+        if(chosen==='cancelled'&&!confirm('Batalkan reservasi '+id+'? Unit pada tanggal terkait akan dilepaskan.'))return;
         btn.disabled=true;feedback.textContent='Menyimpan status…';
         try{await api('/api/v1/staff/bookings/'+encodeURIComponent(id)+'/status',{method:'POST',body:JSON.stringify({status:chosen})});notice('Status booking diperbarui');await dashboard()}
         catch(e){btn.disabled=false;feedback.textContent=e.message}
@@ -372,7 +411,42 @@
       $('#inventoryLoad').addEventListener('click',loadInventory);
       $('#inventorySearch').addEventListener('input',renderInventory);
       $('#inventoryType').addEventListener('change',renderInventory);
-      await loadInventory();
+      /* JOGJATRANS_V7_ADMIN_TABS */
+      const activateStaffTab=view=>{
+        const isInventory=view==='inventory';
+        $('#staffInventory').hidden=!isInventory;
+        $('#staffReservations').hidden=isInventory;
+        $('#dashboardRoot [data-staff-tab]').forEach(button=>{
+          const active=button.dataset.staffTab===view;
+          button.classList.toggle('is-active',active);
+          button.setAttribute('aria-selected',String(active));
+          button.tabIndex=active?0:-1;
+        });
+        if(isInventory&&!inventory.length)void loadInventory();
+      };
+      const tabButtons=$('#dashboardRoot [data-staff-tab]');
+      tabButtons.forEach((button,index)=>{
+        button.addEventListener('click',()=>activateStaffTab(button.dataset.staffTab));
+        button.addEventListener('keydown',event=>{
+          if(!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return;
+          event.preventDefault();
+          const next=event.key==='Home'?0:event.key==='End'?tabButtons.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabButtons.length)%tabButtons.length;
+          tabButtons[next].focus();activateStaffTab(tabButtons[next].dataset.staffTab);
+        });
+      });
+      const filterBookings=()=>{
+        const filter=$('#staffBookingFilter').value;
+        let visible=0;
+        $('#staffBookingsList [data-booking-status]').forEach(card=>{
+          const match=filter==='all'||card.dataset.bookingStatus===filter;
+          card.hidden=!match;
+          if(match)visible++;
+        });
+        $('#staffBookingsVisible').textContent=visible+' reservasi ditampilkan';
+      };
+      $('#staffBookingFilter').addEventListener('change',filterBookings);
+      filterBookings();
+      activateStaffTab('bookings');
     }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>Akses staf diperlukan.</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}
   }
 
