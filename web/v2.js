@@ -454,6 +454,45 @@
     }catch(e){$('#bookingRoot').innerHTML=`<div class="empty-state"><h3>Belum bisa membuka reservasi</h3><p>${safe(e.message)}</p>${buttonLink('Pilih Kendaraan','/mobil')}</div>`}
   }
 
+  // Read-only booking lookup shows saved interests as follow-up actions, not completed purchases.
+  function renderSavedPartnerOffers(root,booking){
+    const interests=booking.addonInterests||{};
+    const hotel=interests.hotelName?{name:String(interests.hotelName),id:interests.hotelId}:null;
+    const trips=Array.isArray(interests.wisata)?interests.wisata.filter(x=>x&&x.name).slice(0,3):[];
+    if(!hotel&&!trips.length)return;
+    const section=document.createElement('section');section.className='saved-partner-offers';
+    section.setAttribute('aria-label','Pilihan Hotel dan Wisata yang tersimpan');
+    const title=document.createElement('h3');title.textContent='Lanjutkan pilihan perjalanan';
+    const detail=document.createElement('p');detail.className='saved-partner-note';
+    detail.textContent='Pilihan ini baru disimpan sebagai minat. Belum ada kamar atau tiket yang dipesan dan dibayar.';
+    section.append(title,detail);
+    const cards=document.createElement('div');cards.className='saved-partner-grid';
+    const cancelled=booking.status==='cancelled';
+    const add=(kind,id,name)=>{
+      const card=document.createElement('article');card.className='saved-partner-card';
+      const provider=document.createElement('small');provider.className='saved-partner-provider';
+      provider.textContent=kind==='hotel'?'HOTEL · JOGJASTAY':'TIKET · WISATA JOGJA';
+      const heading=document.createElement('strong');heading.textContent=name;
+      const label=document.createElement('span');label.className='saved-partner-state';label.textContent='Belum dipesan';
+      card.append(provider,heading,label);
+      const url=!cancelled&&providerOfferUrl(kind,id,booking.startDate,booking.endDate,interests.region);
+      if(url){
+        const link=document.createElement('a');link.className='saved-partner-link';
+        link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+        link.textContent=kind==='hotel'?'Lihat hotel & pilih kamar ↗':'Lihat tiket di Wisata Jogja ↗';
+        link.setAttribute('aria-label','Lanjutkan '+name+' di '+(kind==='hotel'?'JogjaStay':'Wisata Jogja'));
+        card.append(link);
+      }else{
+        const hint=document.createElement('small');hint.className='saved-partner-fallback';
+        hint.textContent=cancelled?'Rental dibatalkan. Periksa kembali rencana perjalanan.':'Tautan pilihan belum tersedia. Buka katalog mitra untuk memilih ulang.';
+        card.append(hint);
+      }
+      cards.append(card);
+    };
+    if(hotel)add('hotel',hotel.id,hotel.name);
+    for(const trip of trips)add('wisata',trip.id??trip.destinationId,String(trip.name));
+    section.append(cards);root.append(section);
+  }
   function lookup(){
     document.title='Cek Booking | JogjaTrans';
     main.innerHTML=pageIntro('Cek Reservasi','Cek status rental dengan kode booking dan nomor HP pemesan.')+`<section class="page-body"><div class="container"><div class="panel lookup-panel"><span class="eyebrow">STATUS RESERVASI</span><h2>Masukkan kode reservasi</h2><form id="lookupForm" class="form-grid"><label class="field span-2">Kode booking<input name="bookingId" required placeholder="RT-XXXXXXXXXX (rental)" autocomplete="off"></label><label class="field span-2" id="lookupPhoneField">Nomor HP pemesan<input name="customerPhone" type="tel" inputmode="tel" required autocomplete="tel" placeholder="08xxxxxxxxxx atau +628xxxxxxxxxx"></label><label class="field span-2" id="lookupLegacyField" hidden>Kode akses transaksi lama (TR-)<input name="accessToken" type="password" autocomplete="off" placeholder="Kode akses perjalanan terdahulu"></label><p class="form-hint span-2">Reservasi rental hanya perlu kode booking dan nomor HP. Transaksi perjalanan lama (TR-) masih memakai kode akses sebelumnya.</p><div class="span-2"><button class="btn btn-block" type="submit">Periksa Booking ↗</button><p id="lookupMessage" class="form-status" role="status"></p></div></form><div class="lookup-result" id="lookupResult"></div></div></div></section>`;
@@ -474,7 +513,8 @@
       $('#lookupMessage').textContent='Memeriksa reservasi…';$('#lookupResult').replaceChildren();
       try{const result=code.startsWith('RT-')?
         await api('/api/v1/rentals/lookup',{method:'POST',body:JSON.stringify({bookingId:code,customerPhone:proof})}):
-        await api('/api/v1/transport/bookings/'+encodeURIComponent(code),{headers:{'X-Booking-Token':proof}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',STATUS_LABEL[result.status]||result.status]];if(code.startsWith('RT-')){const methods={cash_on_pickup:'Tunai saat serah terima',transfer_on_pickup:'Transfer saat serah terima',qris_on_pickup:'QRIS saat serah terima'};const state=result.paymentState==='paid'?'Lunas (diverifikasi staf)':'Belum lunas';rows.push(['Metode bayar',methods[result.paymentMethod]||'Belum ditentukan'],['Pembayaran',state]);const addon=result.addonInterests||{};if(addon.hotelName)rows.push(['Hotel diminati',addon.hotelName]);if(Array.isArray(addon.wisata)&&addon.wisata.length)rows.push(['Wisata diminati',addon.wisata.map(x=>x.name).join(', ')]);}$('#lookupResult').innerHTML=`<span class="status-tag">${safe(STATUS_LABEL[result.status]||result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
+        await api('/api/v1/transport/bookings/'+encodeURIComponent(code),{headers:{'X-Booking-Token':proof}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',STATUS_LABEL[result.status]||result.status]];if(code.startsWith('RT-')){const methods={cash_on_pickup:'Tunai saat serah terima',transfer_on_pickup:'Transfer saat serah terima',qris_on_pickup:'QRIS saat serah terima'};const state=result.paymentState==='paid'?'Lunas (diverifikasi staf)':'Belum lunas';rows.push(['Metode bayar',methods[result.paymentMethod]||'Belum ditentukan'],['Pembayaran',state]);}$('#lookupResult').innerHTML=`<span class="status-tag">${safe(STATUS_LABEL[result.status]||result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
+        if(code.startsWith('RT-'))renderSavedPartnerOffers($('#lookupResult'),result);
       }catch(e){$('#lookupMessage').textContent=e.status===404?'Kode booking atau data pemesan tidak cocok.':e.message}
     });
   }
