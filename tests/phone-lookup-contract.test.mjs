@@ -44,7 +44,7 @@ test('rental UI requires booking and phone while retaining old transport lookup'
   assert.match(js,/id="lookupLegacyField" hidden/);
   assert.match(js,/api\('\/api\/v1\/rentals\/lookup',\{method:'POST'/);
   assert.match(js,/customerPhone:proof/);
-  assert.match(js,/\['X-Booking-Token'\]/);
+  assert.match(js,/headers:\{'X-Booking-Token':accessToken\}/);
   assert.match(css,/#lookupPhoneField\[hidden\]/);
   assert.doesNotMatch(js,/id="resultToken"/);
   assert.match(js,/loadPostRentalOffers\(root,result\.bookingId,result\.accessToken,result\.paymentMethod\)/);
