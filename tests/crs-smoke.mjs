@@ -14,7 +14,8 @@ async function check(label,path,verify){
 }
 await check('GET /api/v1/health','/api/v1/health',x=>{if(x.status!=='ok')throw Error('status != ok')});
 await check('GET /api/v1/semantic','/api/v1/semantic',x=>{
-  if(x.version!=='0.1.0'||x.regions?.length!==5||!x.statusMappings)throw Error('CRS belum sesuai v0.1.0');
+  if(x.version!=='0.1.1'||x.regions?.length!==5||!x.statusMappings)throw Error('CRS belum sesuai v0.1.1');
+  if(x.statusMappings.paymentState?.transportTrip?.['*']!=='not_applicable'||x.statusMappings.paymentState?.vehicleRental?.unpaid!=='unpaid'||x.statusMappings.paymentState?.vehicleRental?.paid!=='paid')throw Error('Mapping CRS payment rental/trip belum sesuai');
 });
 await check('Rental catalog CRS',`/api/v1/rentals/vehicles?startDate=${tomorrow}&endDate=${plusTwo}&type=all`,x=>{
   if(!Array.isArray(x.vehicles)||!x.vehicles.length)throw Error('Tidak ada katalog');
