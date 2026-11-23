@@ -256,7 +256,7 @@
       new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
     if(kind!=='hotel'&&kind!=='wisata')return null;
     const resource=String(id??'').trim();
-    if(kind==='hotel'?!/^[A-Za-z0-9_-]{1,60}$/.test(resource):!/^[1-9]\d{0,8}$/.test(resource))return null;
+    if(kind==='hotel'?!/^[A-Za-z0-9_-]{1,60}$/.test(resource):!/^[1-9]\d{0,14}$/.test(resource))return null;
     const target=new URL(kind==='hotel'
       ?'https://jogjastay-hotel-service.jogjawisata.workers.dev/'
       :'https://wisata-jogja-ten.vercel.app/');
@@ -289,15 +289,18 @@
     const wisataContinue=panel.querySelector('#partnerOfferWisataContinue');
     const deepLink=(kind,id)=>providerOfferUrl(kind,id,rentalStart,rentalEnd,region.value);
     const updatePartnerLinks=()=>{
-      hotelContinue.hidden=!selectedHotel;
-      if(selectedHotel){
-        hotelContinue.href=deepLink('hotel',selectedHotel.id);
+      const hotelHref=selectedHotel?deepLink('hotel',selectedHotel.id):null;
+      hotelContinue.hidden=!hotelHref;
+      if(hotelHref){
+        hotelContinue.href=hotelHref;
         hotelContinue.setAttribute('aria-label','Lanjut ke hotel '+selectedHotel.name+' di JogjaStay');
       }else hotelContinue.removeAttribute('href');
       wisataContinue.replaceChildren();
       for(const item of selectedWisata){
+        const href=deepLink('wisata',item.id);
+        if(!href)continue;
         const a=document.createElement('a');
-        a.href=deepLink('wisata',item.id);
+        a.href=href;
         a.target='_blank';a.rel='noopener noreferrer';
         a.textContent='Lanjut ke tiket '+item.name+' ↗';
         wisataContinue.append(a);
@@ -464,7 +467,7 @@
     section.setAttribute('aria-label','Pilihan Hotel dan Wisata yang tersimpan');
     const title=document.createElement('h3');title.textContent='Lanjutkan pilihan perjalanan';
     const detail=document.createElement('p');detail.className='saved-partner-note';
-    detail.textContent='Pilihan ini baru disimpan sebagai minat. Belum ada kamar atau tiket yang dipesan dan dibayar.';
+    detail.textContent='Hotel dan wisata ini tersimpan sebagai pilihan. Pemesanan kamar dan tiket dikelola oleh aplikasi mitra masing-masing.';
     section.append(title,detail);
     const cards=document.createElement('div');cards.className='saved-partner-grid';
     const cancelled=booking.status==='cancelled';
@@ -473,7 +476,7 @@
       const provider=document.createElement('small');provider.className='saved-partner-provider';
       provider.textContent=kind==='hotel'?'HOTEL · JOGJASTAY':'TIKET · WISATA JOGJA';
       const heading=document.createElement('strong');heading.textContent=name;
-      const label=document.createElement('span');label.className='saved-partner-state';label.textContent='Belum dipesan';
+      const label=document.createElement('span');label.className='saved-partner-state';label.textContent='Pilihan tersimpan';
       card.append(provider,heading,label);
       const url=!cancelled&&providerOfferUrl(kind,id,booking.startDate,booking.endDate,interests.region);
       if(url){
