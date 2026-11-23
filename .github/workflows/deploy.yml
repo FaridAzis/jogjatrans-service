@@ -42,3 +42,16 @@ jobs:
         run: npx wrangler deploy
       - name: Verify live Hotel source and gateway for all DIY regions
         run: node tests/hotel-live-audit.mjs
+      - name: Install browser smoke dependencies
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Verify Hotel UI in Chromium across all DIY regions
+        run: node tests/hotel-browser-smoke.mjs
+      - name: Upload browser failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jogjatrans-hotel-browser-failure
+          path: hotel-browser-failure.png
+          if-no-files-found: ignore
