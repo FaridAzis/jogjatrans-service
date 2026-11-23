@@ -32,6 +32,8 @@ async fn rental_booking_public(db:&D1Database,row:&RentalBookingRow,include_toke
             "hotelName":o.addon_hotel_name,
             "wisata":serde_json::from_str::<Value>(&o.addon_wisata).unwrap_or(json!([]))});
     }else{
+        // Existing rental without a payment row has no verified payment; never report paid.
+        value["paymentState"]=json!("unpaid");
         value["paymentMethod"]=Value::Null;
         value["addonInterests"]=json!({"region":null,"hotelId":null,"hotelName":null,"wisata":[]});
     }

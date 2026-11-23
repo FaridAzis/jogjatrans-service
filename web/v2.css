@@ -160,3 +160,12 @@
 .staff-payment-detail small{color:#6a5d50;overflow-wrap:anywhere}
 .staff-payment-detail button{margin-top:7px}
 @media(max-width:660px){.rental-offer-list li{align-items:flex-start}.rental-offer-pick{min-width:72px;padding:8px}.rental-offer-actions{flex-direction:column;align-items:stretch}.rental-offer-actions .btn{width:100%}}
+
+/* Honor hidden in the phone/legacy booking lookup switch despite .field{display:flex}. */
+#lookupPhoneField[hidden],#lookupLegacyField[hidden]{display:none!important}
+
+/* Provider-specific handoff links. Hidden until a hotel or destination is selected. */
+#partnerOfferHotelContinue[hidden],#partnerOfferWisataContinue[hidden]{display:none!important}
+#partnerOfferHotelContinue,.partner-offer-deep-links a{display:inline-block;margin-top:10px;color:#794131;font-weight:700;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.partner-offer-deep-links{display:grid;gap:6px;margin-top:8px}
+#partnerOfferHotelContinue:focus-visible,.partner-offer-deep-links a:focus-visible{outline:2px solid #794131;outline-offset:3px;border-radius:4px}

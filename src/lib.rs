@@ -614,6 +614,78 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     }
     error(409,"FULL","Unit kendaraan tidak tersedia pada rentang tanggal tersebut.")
 }
+// Public-facing rental status lookup: booking ID + customer phone, read-only.
+// The private token remains internal for add-on writes and legacy integrations.
+// Phone and booking code are sent in a POST body, never in URLs.
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct RentalPhoneLookupInput{
+    booking_id:String,
+    customer_phone:String,
+}
+fn normalized_rental_phone(input:&str)->Option<String>{
+    if input.len()>32 || !input.chars().all(|c|c.is_ascii_digit()||c=='+'||c==' '||c=='-'){
+        return None;
+    }
+    let digits:String=input.chars().filter(|c|c.is_ascii_digit()).collect();
+    let phone=if let Some(rest)=digits.strip_prefix("62"){
+        format!("0{rest}")
+    }else if digits.starts_with('8'){
+        format!("0{digits}")
+    }else{digits};
+    if !phone.starts_with("08") || !(9..=15).contains(&phone.len()){return None;}
+    Some(phone)
+}
+async fn rental_lookup_phone(mut req:Request,env:Env)->Result<Response>{
+    if req.headers().get("Content-Type")?
+        .map(|v|!v.to_ascii_lowercase().starts_with("application/json")).unwrap_or(true){
+        return error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");
+    }
+    let body=req.bytes().await?;
+    if body.len()>256{return error(413,"TOO_LARGE","Data pencarian terlalu panjang.");}
+    let Ok(input)=serde_json::from_slice::<RentalPhoneLookupInput>(&body) else{
+        return error(400,"BAD_JSON","Masukkan kode booking dan nomor HP.");
+    };
+    let booking_id=input.booking_id.trim().to_uppercase();
+    let valid_code=booking_id.len()==13 && booking_id.starts_with("RT-") &&
+        booking_id[3..].bytes().all(|c|c.is_ascii_uppercase()||c.is_ascii_digit());
+    let Some(phone)=normalized_rental_phone(&input.customer_phone) else{
+        return error(400,"INVALID_LOOKUP","Periksa kode booking dan nomor HP.");
+    };
+    if !valid_code{return error(400,"INVALID_LOOKUP","Periksa kode booking dan nomor HP.");}
+    let db=env.d1("DB")?;
+    // Bounded attempts per Cloudflare-verified client IP in ten-minute windows.
+    // Store only a SHA-256-derived key, never the phone number or raw IP.
+    let client=req.headers().get("CF-Connecting-IP")?.unwrap_or_else(||"unknown".to_string());
+    let bucket=(js_sys::Date::now() as i64)/600_000;
+    let key={
+        use sha2::{Digest,Sha256};
+        format!("{:x}",Sha256::digest(format!("rental-status-v1:{client}").as_bytes()))
+    };
+    db.prepare("INSERT INTO rental_lookup_limits(request_key,window_id,attempts) VALUES(?1,?2,1) ON CONFLICT(request_key,window_id) DO UPDATE SET attempts=attempts+1")
+        .bind(&[d1val(&key),d1num(bucket)])?.run().await?;
+    let count=db.prepare("SELECT attempts AS used FROM rental_lookup_limits WHERE request_key=?1 AND window_id=?2")
+        .bind(&[d1val(&key),d1num(bucket)])?.first::<Used>(None).await?.map(|x|x.used).unwrap_or(0);
+    if count>15{return error(429,"TOO_MANY_REQUESTS","Terlalu banyak percobaan. Coba kembali beberapa saat lagi.");}
+    let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
+        .bind(&[d1val(&booking_id)])?.first::<RentalBookingRow>(None).await?;
+    let Some(row)=row else{
+        return error(404,"NOT_FOUND","Kode booking atau nomor HP tidak cocok.");
+    };
+    let stored=normalized_rental_phone(&row.customer_phone);
+    if !stored.as_deref().is_some_and(|v|staff_constant_equal(v,&phone)){
+        return error(404,"NOT_FOUND","Kode booking atau nomor HP tidak cocok.");
+    }
+    let full=rental_booking_public(&db,&row,false).await?;
+    // Deliberately omit customer name, contact number, private token, and write credentials.
+    Response::from_json(&json!({
+        "bookingId":full["bookingId"],"vehicleName":full["vehicleName"],
+        "startDate":full["startDate"],"endDate":full["endDate"],
+        "totalPrice":full["totalPrice"],"status":full["status"],
+        "reservationState":full["reservationState"],"paymentMethod":full["paymentMethod"],
+        "paymentState":full["paymentState"],"addonInterests":full["addonInterests"]
+    }))
+}
 async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
     if !id.starts_with("RT-")||id.len()<6||id.len()>30 {return error(404,"NOT_FOUND","Reservasi tidak ditemukan.");}
     let token=req.headers().get("X-Booking-Token")?.unwrap_or_default();
@@ -895,6 +967,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
             }
         })
         .post_async("/api/v1/rentals/bookings",|req,ctx|async move{rental_create(req,ctx.env).await})
+        .post_async("/api/v1/rentals/lookup",|req,ctx|async move{rental_lookup_phone(req,ctx.env).await})
         .get_async("/api/v1/rentals/bookings/:id",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_lookup(req,ctx.env,&id).await
         })
@@ -915,6 +988,12 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]fn rental_phone_formats(){
+        assert_eq!(normalized_rental_phone("0812-3456-7890"),Some("081234567890".to_string()));
+        assert_eq!(normalized_rental_phone("+62 812 3456 7890"),Some("081234567890".to_string()));
+        assert_eq!(normalized_rental_phone("81234567890"),Some("081234567890".to_string()));
+        assert!(normalized_rental_phone("abc").is_none());
+    }
     #[test]fn canonical_regions(){assert_eq!(region("kabupaten-sleman"),Some("Sleman"));assert_eq!(region("Jogja"),None);}
     #[test]fn fares_match_original_go_mvp(){let car=vehicle("CAR").unwrap();assert_eq!(fare(car,"Sleman","Sleman",2),180000);assert_eq!(fare(car,"Sleman","Bantul",2),205000);}
     #[test]fn dates_validate_gregorian(){assert!(parsed_day("2028-02-29").is_some());assert!(parsed_day("2027-02-29").is_none());assert!(parsed_day("2026-13-01").is_none());}

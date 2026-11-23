@@ -70,8 +70,10 @@ try{
   await page.locator('#bookingForm [name=paymentMethod]').selectOption('transfer_on_pickup');
   await page.locator('#submitBooking').click();
   await page.locator('#rentalPartnerOffers').waitFor({timeout:15000});
-  // Exercise both copy buttons, not just inspect their selector in source text.
-  for (const target of ['resultBookingId','resultToken']) {
+  // Booking code is the only displayed credential. Phone enables read-only status lookup.
+  assert.equal(await page.locator('#resultToken').count(),0,'Private add-on token must not appear on confirmation');
+  assert.match(await page.locator('.success-pane').innerText(),/kode booking dan nomor HP pemesan/i);
+  for (const target of ['resultBookingId']) {
     await page.locator('#toast').evaluate(el=>{el.textContent='';});
     await page.locator('[data-copy="'+target+'"]').click();
     await page.waitForFunction(()=>
@@ -88,6 +90,22 @@ try{
   await wisataAdd.click();
   assert.match(await page.locator('#partnerOfferSelected').innerText(),/Hotel Contoh Seturan/);
   assert.match(await page.locator('#partnerOfferSelected').innerText(),/Wisata Contoh Sleman/);
+  const hotelHref=await page.locator('#partnerOfferHotelContinue').getAttribute('href');
+  const wisataHref=await page.locator('#partnerOfferWisataContinue a').getAttribute('href');
+  const hotelURL=new URL(hotelHref),wisataURL=new URL(wisataHref);
+  assert.equal(hotelURL.hostname,'jogjastay-hotel-service.jogjawisata.workers.dev');
+  assert.equal(hotelURL.searchParams.get('hotelId'),'HOTEL-1');
+  assert.match(hotelURL.searchParams.get('checkIn')||'',/^\d{4}-\d{2}-\d{2}$/);
+  assert.match(hotelURL.searchParams.get('checkOut')||'',/^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(hotelURL.searchParams.get('checkOut')>hotelURL.searchParams.get('checkIn'));
+  assert.equal(wisataURL.hostname,'wisata-jogja-ten.vercel.app');
+  assert.equal(wisataURL.searchParams.get('destinationId'),'101');
+  assert.equal(wisataURL.searchParams.get('visitDate'),hotelURL.searchParams.get('checkIn'));
+  assert.equal(hotelURL.searchParams.get('region'),'Sleman');
+  assert.equal(wisataURL.searchParams.get('region'),'Sleman');
+  for(const link of [hotelURL,wisataURL]) {
+    assert.ok(!/bookingId|accessToken|customerPhone|phone|token/i.test(link.search),'No private booking data in provider URL');
+  }
   await page.locator('#partnerOfferSave').click();
   await page.waitForFunction(()=>{
     const status=document.querySelector('#partnerOfferSaveFeedback')?.textContent||'';
