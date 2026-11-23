@@ -54,7 +54,7 @@ test('post-booking add-ons are selectable and saved to the authenticated booking
   assert.match(js,/\/api\/v1\/rentals\/bookings\/'\+encodeURIComponent\(bookingId\)\+'\/options'/);
   assert.match(js,/headers:\{'X-Booking-Token':accessToken\}/);
   assert.match(js,/\$\$\('\[data-copy\]',root\)\.forEach/);
-  assert.doesNotMatch(js,/\$\('\[data-copy\]',root\)\.forEach/);
+  assert.doesNotMatch(js,/(?<!\$)\$\('\[data-copy\]',root\)\.forEach/);
   assert.match(js,/paymentMethod:values\.paymentMethod/);
   assert.match(js,/data-mark-paid/);
 });
