@@ -416,7 +416,7 @@
         const isInventory=view==='inventory';
         $('#staffInventory').hidden=!isInventory;
         $('#staffReservations').hidden=isInventory;
-        $('#dashboardRoot [data-staff-tab]').forEach(button=>{
+        $$('#dashboardRoot [data-staff-tab]').forEach(button=>{
           const active=button.dataset.staffTab===view;
           button.classList.toggle('is-active',active);
           button.setAttribute('aria-selected',String(active));
@@ -424,7 +424,7 @@
         });
         if(isInventory&&!inventory.length)void loadInventory();
       };
-      const tabButtons=$('#dashboardRoot [data-staff-tab]');
+      const tabButtons=$$('#dashboardRoot [data-staff-tab]');
       tabButtons.forEach((button,index)=>{
         button.addEventListener('click',()=>activateStaffTab(button.dataset.staffTab));
         button.addEventListener('keydown',event=>{
@@ -437,7 +437,7 @@
       const filterBookings=()=>{
         const filter=$('#staffBookingFilter').value;
         let visible=0;
-        $('#staffBookingsList [data-booking-status]').forEach(card=>{
+        $$('#staffBookingsList [data-booking-status]').forEach(card=>{
           const match=filter==='all'||card.dataset.bookingStatus===filter;
           card.hidden=!match;
           if(match)visible++;
@@ -447,7 +447,7 @@
       $('#staffBookingFilter').addEventListener('change',filterBookings);
       filterBookings();
       activateStaffTab('bookings');
-    }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>Akses staf diperlukan.</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}
+    }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>${e.status===401?'Akses staf diperlukan.':'Dashboard gagal dimuat.'}</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}
   }
 
   const routes={'/':home,'/mobil':()=>catalog('mobil'),'/motor':()=>catalog('motor'),'/kendaraan':details,'/reservasi':booking,'/cek-booking':lookup,'/layanan':services,'/login':login,'/staff':dashboard};
