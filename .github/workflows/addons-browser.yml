@@ -6,6 +6,7 @@ on:
       - 'web/v2.js'
       - 'web/v2.html'
       - 'tests/addons-browser-smoke.mjs'
+      - 'tests/staff-dashboard-browser-smoke.mjs'
       - '.github/workflows/addons-browser.yml'
   workflow_dispatch:
 
@@ -28,6 +29,8 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Verify add-on selection and save without real bookings
         run: node tests/addons-browser-smoke.mjs
+      - name: Verify staff dashboard in Chromium (mock writes)
+        run: node tests/staff-dashboard-browser-smoke.mjs
       - name: Upload screenshot on failure
         if: failure()
         uses: actions/upload-artifact@v4
