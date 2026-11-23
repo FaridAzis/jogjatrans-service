@@ -58,7 +58,13 @@
   }
   const imageCache=new Map();let photoWorkers=0;const photoQueue=[];
   // Nama file, pembuat, dan lisensi telah dicek pada halaman Commons aslinya.
+  /* JOGJATRANS_V6_UI */
   const VERIFIED={
+    HONDA_ADV_160:{file:'2026 Honda ADV160 Roadsync Type.jpg',author:'Chanokchon',license:'CC BY-SA 4.0'},
+    HONDA_FORZA_250:{file:'Honda-forza-mf13-2018.jpg',author:'Forza13e',license:'CC BY-SA 4.0'},
+    YAMAHA_XMAX_250:{file:'Yamaha XMAX 250 (front) parked near Masjid Nurul Ikhwaniyah - Jambi City, JA.jpg',author:'Firzafp',license:'CC BY 4.0'},
+    YAMAHA_NMAX_TURBO:{file:'Yamaha NMAX Turbo 155 front side view in Indonesia.jpg',author:'Dedybudiman08',license:'CC BY-SA 4.0'},
+    VESPA_GTS_300:{file:'Vespa GTS 300 - 3 May 2026.jpg',author:'Aethonatic',license:'CC0 1.0'},
     // Curated from the original Wikimedia Commons file pages, with creator and license attribution.
     HONDA_BEAT:{file:'2021 Honda BeAT Deluxe 110 (20220111).jpg',author:'オーバードライブ83',license:'CC BY-SA 4.0'},
     DAIHATSU_TERIOS:{file:'2023 Daihatsu Terios X ADS (front).jpg',author:'Alex Neman',license:'CC BY-SA 4.0'},
@@ -103,7 +109,7 @@
       const valid=candidates.filter(p=>{
         const title=normalize(p.title);
         const words=title.split(' ');
-        if(!tokens.every(t=>words.includes(t)))return false;
+        if(!tokens.every(t=>words.includes(t)) && !title.replace(/[^a-z0-9]+/g,'').includes(tokens.join('')))return false;
         if(badParts.test(title))return false;
         const years=(p.title.match(/\b(?:19|20)\d{2}\b/g)||[]).map(Number);
         if(years.length&&Math.min(...years)<2022)return false;
@@ -143,7 +149,7 @@
   function addPhoto(el,model){
     const frame=document.createElement('div');frame.className='vehicle-media';
     const label=document.createElement('span');label.className='photo-label';label.textContent=CAT[model.category]||'JogjaTrans';
-    const fallback=document.createElement('span');fallback.className='photo-fallback';fallback.textContent=model.name;
+    const fallback=document.createElement('span');fallback.className='photo-fallback';fallback.textContent=model.name;fallback.title='Ilustrasi kendaraan; foto terverifikasi belum tersedia';
     const artwork=photoIllustration(model);
     frame.append(artwork,fallback,label);el.append(frame);
     getImage(model).then(photo=>{
@@ -319,13 +325,13 @@
         return `<div class="staff-actions">${link?`<a class="staff-wa" href="${safe(link)}" target="_blank" rel="noopener noreferrer">Hubungi via WA ↗</a>`:''}<select aria-label="Status ${safe(b.bookingId)}" data-status="${safe(b.bookingId)}"${disabled}><option value="recorded"${b.status==='recorded'?' selected':''}>Menunggu verifikasi</option><option value="contacted"${b.status==='contacted'?' selected':''}>Sedang dikonfirmasi</option><option value="confirmed"${b.status==='confirmed'?' selected':''}>Dikonfirmasi</option><option value="cancelled"${b.status==='cancelled'?' selected':''}>Dibatalkan</option></select><button type="button" class="btn btn-sm" data-save="${safe(b.bookingId)}"${disabled}>Simpan</button></div>`;
       };
       const stat=(label,value)=>`<div class="stat-card"><small>${safe(label)}</small><strong>${value}</strong></div>`;
-      root.innerHTML=`<div class="staff-header"><div><span class="eyebrow">AKUN STAF</span><h2>Halo, ${safe(data.username)}</h2></div><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div>
+      root.innerHTML=`<div class="staff-header"><div><span class="eyebrow">AKUN STAF</span><h2>Halo, ${safe(data.username)}</h2></div><div class="staff-header-actions"><a href="#staffInventory" class="btn btn-sm staff-inventory-jump">Lihat stok & harga ↓</a><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div></div>
         <div class="dashboard-stats">${stat('Reservasi rental',safe(data.rentalBookings))}${stat('Booking aktif',safe(data.activeBookings))}${stat('Nilai booking aktif',money(data.activeBookingValue))}${stat('Nilai booking dikonfirmasi',money(data.confirmedBookingValue))}${stat('Model kendaraan',safe(data.vehicleModels))}</div>
         <p class="staff-finance-note">Nilai booking adalah total tagihan yang tercatat, <strong>bukan pembayaran yang sudah diterima</strong>.</p>
-        <div class="panel"><h2>Verifikasi reservasi</h2><p class="form-hint">Hubungi pelanggan jika diperlukan, lalu simpan status. Pelanggan dapat memeriksa status melalui Cek Booking.</p><p role="status" id="staffUpdateMessage" class="form-status"></p><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE & PEMESAN</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS & TINDAKAN</th><th>TOTAL</th></tr></thead><tbody>${recent.map(b=>`<tr><td><strong>${safe(b.bookingId)}</strong><div>${safe(b.customerName)}</div></td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td><span class="status-tag">${safe(STATUS_LABEL[b.status]||b.status)}</span>${controls(b)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div>
-        <section class="panel staff-inventory-panel"><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
+        <section class="panel staff-inventory-panel" id="staffInventory"><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
         <div class="staff-inventory-filters"><label class="field">Mulai<input id="inventoryStart" type="date" min="${safe(dayOffset(0))}" value="${safe(startInit)}"></label><label class="field">Selesai<input id="inventoryEnd" type="date" min="${safe(dayOffset(0))}" value="${safe(endInit)}"></label><label class="field">Jenis<select id="inventoryType"><option value="all">Semua kendaraan</option><option value="mobil">Mobil</option><option value="motor">Motor</option></select></label><label class="field">Cari kendaraan<input id="inventorySearch" placeholder="Nama / kode model" autocomplete="off"></label><button class="btn" type="button" id="inventoryLoad">Tampilkan stok</button></div>
-        <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>`;
+        <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>
+        <div class="panel"><h2>Verifikasi reservasi</h2><p class="form-hint">Hubungi pelanggan jika diperlukan, lalu simpan status. Pelanggan dapat memeriksa status melalui Cek Booking.</p><p role="status" id="staffUpdateMessage" class="form-status"></p><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE & PEMESAN</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS & TINDAKAN</th><th>TOTAL</th></tr></thead><tbody>${recent.map(b=>`<tr><td><strong>${safe(b.bookingId)}</strong><div>${safe(b.customerName)}</div></td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td><span class="status-tag">${safe(STATUS_LABEL[b.status]||b.status)}</span>${controls(b)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div>`;
       $$('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
         const id=btn.dataset.save;
         const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
