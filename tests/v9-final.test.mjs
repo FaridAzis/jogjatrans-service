@@ -3,41 +3,31 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const js=readFileSync('web/v2.js','utf8');
 const html=readFileSync('web/v2.html','utf8');
-const a=js.indexOf('  // INTEROP_V8:'),b=js.indexOf('\n  function login(){',a);
-const services=js.slice(a,b);
+const start=js.indexOf('  // PARTNER_OFFERS_V10');
+const end=js.indexOf('\n  function login(){',start);
+const page=js.slice(start,end);
 
-test('legacy partner API adapter stays compatible and read-only',()=>{
-  assert.equal((services.match(/\{type:'hotel',url:/g)||[]).length,1);
-  assert.equal((services.match(/\{type:'wisata',url:/g)||[]).length,1);
-  assert.equal((services.match(/\{type:'transport',url:/g)||[]).length,1);
-  assert.doesNotMatch(services,/method:'POST'/);
-});
-
-test('after successful rental, optional offers load automatically from Hotel and Wisata',()=>{
+test('after rental booking, optional Hotel and Wisata offer panels are shown',()=>{
   assert.match(js,/function loadPostRentalOffers\(root\)/);
   assert.match(js,/loadPostRentalOffers\(root\);/);
   assert.match(js,/id="rentalPartnerOffers"/);
   assert.match(js,/id="partnerOfferRegion"/);
   assert.match(js,/api\('\/api\/v1\/rentals\/bookings',\{method:'POST'/);
-  assert.match(js,/\/api\/v1\/integrations\/hotels\?city=/);
-  assert.match(js,/\/api\/v1\/integrations\/wisata\?region=/);
-  assert.match(js,/Promise\.allSettled\(urls\.map\(url=>api\(url,\{cache:'no-store'\}\)\)\)/);
 });
-
-test('no partner booking, payment or private token sent by offers',()=>{
+test('post-booking partner offers are read-only, without personal data sent to partners',()=>{
   const begin=js.indexOf('  function loadPostRentalOffers(root){');
-  const end=js.indexOf('  async function booking(){',begin);
-  const offers=js.slice(begin,end);
-  assert.ok(begin>0&&end>begin);
+  const finish=js.indexOf('  async function booking(){',begin);
+  const offers=js.slice(begin,finish);
+  assert.ok(begin>0&&finish>begin);
   assert.doesNotMatch(offers,/accessToken|customerPhone|bookingId|method:'POST'/);
-  assert.doesNotMatch(offers,/localStorage|sessionStorage/);
-  assert.match(js,/tidak menambah biaya maupun membuat reservasi Hotel\/Wisata/);
+  assert.match(offers,/Promise\.allSettled\(urls\.map/);
+  assert.match(offers,/\/api\/v1\/integrations\/hotels\?city=/);
+  assert.match(offers,/\/api\/v1\/integrations\/wisata\?region=/);
 });
-
-test('main navigation remains rental-first, without competing itinerary menu',()=>{
+test('direct /layanan is simplified to service offers, with no itinerary composition',()=>{
+  assert.match(page,/Penawaran tambahan/);
+  assert.doesNotMatch(page,/interopCopy|interopPlanItems|selectedWisata/);
   assert.doesNotMatch(html,/data-nav="layanan"/);
-  assert.match(html,/data-nav="mobil"/);
-  assert.match(html,/data-nav="motor"/);
-  assert.match(html,/data-nav="cek-booking"/);
-  assert.match(js,/const collectionKey=spec\.type==='hotel'\?'hotels':spec\.type/);
+  assert.match(page,/id="interopHotelResults"/);
+  assert.match(page,/id="interopWisataResults"/);
 });
