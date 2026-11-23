@@ -109,7 +109,24 @@ fn error(status:u16, code:&str, msg:&str) -> Result<Response> {
 fn json_status(value:&Value, status:u16) -> Result<Response> { Ok(Response::from_json(value)?.with_status(status)) }
 fn now_iso() -> String { js_sys::Date::new_0().to_iso_string().as_string().unwrap_or_default() }
 fn gen_code() -> String { format!("TR-{}", Uuid::new_v4().simple().to_string()[..10].to_uppercase()) }
-fn gen_token() -> String { Uuid::new_v4().simple().to_string() }
+// 22 URL-safe characters encode the full random UUID (122 random bits for v4).
+// Previously issued 32-character tokens remain valid; only newly issued ones are shorter.
+fn gen_token() -> String {
+    let id=Uuid::new_v4();
+    let bytes=id.as_bytes();
+    let chars=b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut token=String::with_capacity(22);
+    for chunk in bytes.chunks(3){
+        let a=chunk[0] as usize;
+        let b=if chunk.len()>1 {chunk[1] as usize} else {0};
+        let c=if chunk.len()>2 {chunk[2] as usize} else {0};
+        token.push(chars[a>>2] as char);
+        token.push(chars[((a&3)<<4)|(b>>4)] as char);
+        if chunk.len()>1 {token.push(chars[((b&15)<<2)|(c>>6)] as char);}
+        if chunk.len()>2 {token.push(chars[c&63] as char);}
+    }
+    token
+}
 fn d1val(text:&str) -> JsValue { JsValue::from_str(text) }
 fn d1num(num:i64) -> JsValue { JsValue::from_f64(num as f64) }
 
