@@ -26,7 +26,7 @@ await page.route('**/api/v1/rentals/vehicles*',route=>{
   const path=new URL(route.request().url()).pathname;
   return route.fulfill(json(path.endsWith('/BRIO')?vehicle:{vehicles:[vehicle]}));
 });
-await page.route('**/api/v1/rentals/bookings*',async route=>{
+await page.route('**/api/v1/rentals/bookings**',async route=>{
   try {
   const req=route.request(),url=new URL(req.url());
   console.log('MOCK API',req.method(),url.pathname,'has token',Boolean(req.headers()['x-booking-token']));
