@@ -11,6 +11,7 @@ const REGIONS: [&str; 5] = ["Kota Yogyakarta", "Sleman", "Bantul", "Gunungkidul"
 const HOTEL_DEFAULT: &str = "https://jogjastay-hotel-service.jogjawisata.workers.dev";
 const WISATA_DEFAULT: &str = "https://wisata-jogja-ten.vercel.app";
 const MAX_BODY: usize = 64 * 1024;
+include!("rental_extras.rs");
 
 #[derive(Clone, Copy)]
 struct Vehicle {
@@ -485,6 +486,8 @@ struct RentalBookingInput {
     with_driver:bool,
     customer_name:String,
     customer_phone:String,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    payment_method:Option<String>,
 }
 #[derive(Deserialize)]
 struct RentalBookingRow {
@@ -554,11 +557,16 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
        !input.customer_phone.chars().all(|c|c.is_ascii_digit()||c=='+'||c==' '||c=='-') {
         return error(400,"INVALID_CUSTOMER","Periksa nama dan nomor kontak pemesan.");
     }
+    let payment_method=input.payment_method.as_deref().unwrap_or("cash_on_pickup");
+    if !rental_payment_method_valid(payment_method) {
+        return error(400,"INVALID_PAYMENT_METHOD","Metode pembayaran tidak tersedia.");
+    }
     let fingerprint=serde_json::to_string(&input).unwrap_or_default();
     let db=env.d1("DB")?;
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
-        return json_status(&rental_booking_value(&old,true),200);
+        ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
+        return json_status(&rental_booking_public(&db,&old,true).await?,200);
     }
     let booking_id=format!("RT-{}",Uuid::new_v4().simple().to_string()[..10].to_uppercase());
     let access_token=gen_token();
@@ -579,11 +587,13 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     db.prepare(sql).bind(&args)?.run().await?;
     if let Some(row)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
         .bind(&[d1val(&booking_id)])?.first::<RentalBookingRow>(None).await? {
-        return json_status(&rental_booking_value(&row,true),201);
+        ensure_rental_payment(&db,&row.booking_id,payment_method).await?;
+        return json_status(&rental_booking_public(&db,&row,true).await?,201);
     }
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
-        return json_status(&rental_booking_value(&old,true),200);
+        ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
+        return json_status(&rental_booking_public(&db,&old,true).await?,200);
     }
     error(409,"FULL","Unit kendaraan tidak tersedia pada rentang tanggal tersebut.")
 }
@@ -594,7 +604,7 @@ async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
     let db=env.d1("DB")?;
     let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2 LIMIT 1")
         .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
-    match row {Some(r)=>Response::from_json(&rental_booking_value(&r,false)),
+    match row {Some(r)=>Response::from_json(&rental_booking_public(&db,&r,false).await?),
         None=>error(404,"NOT_FOUND","Reservasi tidak ditemukan atau kode akses salah.")}
 }
 
@@ -852,6 +862,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/staff/inventory/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_stock(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
+        .post_async("/api/v1/staff/bookings/:id/payment",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_mark_paid(req,ctx.env,&id).await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
         .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
             let id=ctx.param("id").map(String::as_str).unwrap_or_default();
@@ -866,6 +877,9 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/rentals/bookings",|req,ctx|async move{rental_create(req,ctx.env).await})
         .get_async("/api/v1/rentals/bookings/:id",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_lookup(req,ctx.env,&id).await
+        })
+        .post_async("/api/v1/rentals/bookings/:id/options",|req,ctx|async move{
+            let id=ctx.param("id").cloned().unwrap_or_default();rental_save_options(req,ctx.env,&id).await
         })
         .run(req,env).await?;
     if path.starts_with("/api/"){
