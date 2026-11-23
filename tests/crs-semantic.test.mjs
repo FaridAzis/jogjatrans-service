@@ -6,7 +6,7 @@ const rust = readFileSync('src/lib.rs','utf8');
 const between=(start,end)=>rust.slice(rust.indexOf(start),rust.indexOf(end,rust.indexOf(start)));
 
 test('CRS tim asli memiliki lima wilayah dan peta status',()=>{
-  assert.equal(schema.version,'0.1.0');
+  assert.equal(schema.version,'0.1.1');
   assert.equal(schema.regions.length,5);
   assert.equal(new Set(schema.regions.map(x=>x.conceptId)).size,5);
   assert.equal(schema.statusMappings.reservationState.transport.recorded,'requested');
@@ -42,6 +42,24 @@ test('Status semua reservasi transport mendapat padanan CRS tanpa mengganti stat
   assert.ok(rust.includes('"status":r.status,"reservationState":reservation_state(&r.status)'));
   assert.ok(rust.includes('"status":b.status,"reservationState":reservation_state(&b.status)'));
   assert.ok(rust.includes('"paymentState":"not_applicable"'));
+});
+
+test('CRS membedakan pembayaran rental dan perjalanan lama secara eksplisit',()=>{
+  const states=schema.statusMappings.paymentState;
+  // Legacy transport alias refers only to transport_trip; do not apply it to rental.
+  assert.equal(states.transport['*'],'not_applicable');
+  assert.equal(states.transportTrip['*'],'not_applicable');
+  assert.equal(states.vehicleRental.unpaid,'unpaid');
+  assert.equal(states.vehicleRental.paid,'paid');
+  assert.ok(schema.fieldConcepts.find(x=>x.conceptId==='common:payment-state').notes.includes('vehicle_rental'));
+  const extras=readFileSync('src/rental_extras.rs','utf8');
+  assert.match(extras,/value\["paymentState"\]=json!\(o\.payment_status\)/);
+  assert.match(extras,/value\["paymentState"\]=json!\("unpaid"\)/);
+  assert.match(extras,/input.status!="paid"/);
+  assert.match(extras,/booking.status=="cancelled"/);
+  // The route still uses a separate, token-authenticated payment/write endpoint.
+  assert.ok(rust.includes('.get_async("/api/v1/transport/bookings/:id"'));
+  assert.ok(rust.includes('.get_async("/api/v1/rentals/bookings/:id"'));
 });
 
 test('Endpoint health dan semantic ada serta mengirim JSON vocabulary yang sama',()=>{
