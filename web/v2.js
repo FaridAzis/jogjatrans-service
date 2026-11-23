@@ -611,7 +611,7 @@
         <section class="panel staff-inventory-panel" id="staffInventory" role="tabpanel" aria-labelledby="staffTabInventory" hidden><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
         <div class="staff-inventory-filters"><label class="field">Mulai<input id="inventoryStart" type="date" min="${safe(dayOffset(0))}" value="${safe(startInit)}"></label><label class="field">Selesai<input id="inventoryEnd" type="date" min="${safe(dayOffset(0))}" value="${safe(endInit)}"></label><label class="field">Jenis<select id="inventoryType"><option value="all">Semua kendaraan</option><option value="mobil">Mobil</option><option value="motor">Motor</option></select></label><label class="field">Cari kendaraan<input id="inventorySearch" placeholder="Nama / kode model" autocomplete="off"></label><button class="btn" type="button" id="inventoryLoad">Tampilkan stok</button></div>
         <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>`;
-      $('#dashboardRoot [data-mark-paid]').forEach(btn=>btn.addEventListener('click',async()=>{
+      $$('#dashboardRoot [data-mark-paid]').forEach(btn=>btn.addEventListener('click',async()=>{
         const id=btn.dataset.markPaid;
         if(!confirm('Apakah pembayaran booking '+id+' benar-benar SUDAH diterima? Jangan menandai lunas hanya karena metode pembayaran dipilih.'))return;
         btn.disabled=true;
@@ -621,7 +621,7 @@
           notice('Pembayaran terverifikasi.');await dashboard();
         }catch(e){$('#staffUpdateMessage').textContent=e.message;btn.disabled=false;}
       }));
-      $('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
+      $$('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
         const id=btn.dataset.save;
         const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
         const feedback=$('#staffUpdateMessage');
