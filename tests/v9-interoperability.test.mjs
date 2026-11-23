@@ -10,8 +10,8 @@ const offers=js.slice(begin,end);
 
 test('Transport rental is primary and bundling belongs to Itinerary',()=>{
   assert.ok(begin>0&&end>begin);
-  assert.match(offers,/Penawaran tambahan/);
-  assert.match(offers,/bukan paket perjalanan/);
+  assert.match(offers,/Temukan hotel dan tempat wisata/);
+  assert.match(offers,/Pemesanan tiap layanan dilakukan di penyedia masing-masing/);
   assert.doesNotMatch(offers,/Salin pilihan layanan|Pilih kendaraan perjalanan|data-interop-tab/);
   assert.doesNotMatch(html,/data-nav="layanan"/);
   assert.match(html,/data-nav="mobil"/);
