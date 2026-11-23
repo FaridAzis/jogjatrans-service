@@ -59,6 +59,12 @@
   const imageCache=new Map();let photoWorkers=0;const photoQueue=[];
   // Nama file, pembuat, dan lisensi telah dicek pada halaman Commons aslinya.
   const VERIFIED={
+    // Curated from the original Wikimedia Commons file pages, with creator and license attribution.
+    HONDA_BEAT:{file:'2021 Honda BeAT Deluxe 110 (20220111).jpg',author:'オーバードライブ83',license:'CC BY-SA 4.0'},
+    DAIHATSU_TERIOS:{file:'2023 Daihatsu Terios X ADS (front).jpg',author:'Alex Neman',license:'CC BY-SA 4.0'},
+    MERCEDES_BENZ_E_CLASS:{file:'2024 Mercedes-Benz E-Class E350e Exclusive.jpg',author:'Chanokchon',license:'CC BY-SA 4.0'},
+    HIACE:{file:'Toyota HiAce Premio in Melasti Beach, Bali (25-03-2026).jpg',author:'Sulthan Naufal',license:'CC BY-SA 4.0'},
+    TOYOTA_HIACE_PREMIO:{file:'Toyota HiAce Premio in Melasti Beach, Bali (25-03-2026).jpg',author:'Sulthan Naufal',license:'CC BY-SA 4.0'},
     AVANZA:{file:'Toyota Avanza 1.5 G 2022.jpg',author:'Ethan Llamas',license:'CC BY-SA 4.0'},
     SCOOPY:{file:'2022 Honda Scoopy 110.jpg',author:'MoCars',license:'CC0 1.0'}
   };
@@ -122,15 +128,28 @@
       return {src:info.thumburl||info.url,source:info.descriptionurl||`https://commons.wikimedia.org/wiki/${encodeURIComponent(match.title.replaceAll(' ','_'))}`,author,license};
     }catch{return null}finally{clearTimeout(timer)}
   }
+  // Always display a neutral illustrative fallback, never a broken image or a wrong model photo.
+  // An illustration is not presented as a verified photograph of the advertised model.
+  function photoIllustration(model){
+    const art=document.createElement('span');art.className='vehicle-photo-art';art.setAttribute('aria-hidden','true');
+    if(model.type==='motor'){
+      art.innerHTML='<svg viewBox="0 0 360 150" xmlns="http://www.w3.org/2000/svg"><g stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="84" cy="111" r="29"/><circle cx="277" cy="111" r="29"/><path d="M84 111L131 57h51l47 54h48M131 57l-12-21h40m70 75 10-60 33-9m-72-1 23-18 20 9m-92 47h-40M155 111l38-43h36"/><path d="M201 40l-13-17h-30"/></g></svg>';
+    }else{
+      art.innerHTML='<svg viewBox="0 0 360 150" xmlns="http://www.w3.org/2000/svg"><g stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M24 101h312V80c0-11-14-20-28-22l-39-6-34-33H126L88 57 40 66c-9 3-16 15-16 24z"/><path d="M106 57l26-28h99l27 28H106m71-28v28"/><circle cx="97" cy="104" r="25"/><circle cx="277" cy="104" r="25"/><path d="M25 87h34m247 0h29"/></g></svg>';
+    }
+    return art;
+  }
+
   function addPhoto(el,model){
     const frame=document.createElement('div');frame.className='vehicle-media';
     const label=document.createElement('span');label.className='photo-label';label.textContent=CAT[model.category]||'JogjaTrans';
     const fallback=document.createElement('span');fallback.className='photo-fallback';fallback.textContent=model.name;
-    frame.append(fallback,label);el.append(frame);
+    const artwork=photoIllustration(model);
+    frame.append(artwork,fallback,label);el.append(frame);
     getImage(model).then(photo=>{
       if(!photo||!frame.isConnected)return;
       const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.alt=`Foto ${model.name}, sumber Wikimedia Commons`;
-      img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;background:#f4eee6;padding:9px;opacity:0;transition:opacity .25s ease';frame.prepend(img);img.onload=()=>{if(!frame.isConnected)return;fallback.remove();img.style.opacity='1';const credit=document.createElement('span');credit.className='photo-credit';const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.title=`${photo.author} — ${photo.license}`;link.textContent=`Foto: ${photo.author.slice(0,24)} · ${photo.license}`;credit.append(link);frame.append(credit)};
+      img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;background:#f4eee6;padding:9px;opacity:0;transition:opacity .25s ease';frame.prepend(img);img.onload=()=>{if(!frame.isConnected)return;fallback.remove();artwork.remove();img.style.opacity='1';const credit=document.createElement('span');credit.className='photo-credit';const link=document.createElement('a');link.href=photo.source;link.target='_blank';link.rel='noopener noreferrer';link.title=`${photo.author} — ${photo.license}`;link.textContent=`Foto: ${photo.author.slice(0,24)} · ${photo.license}`;credit.append(link);frame.append(credit)};
       img.onerror=()=>{img.remove()};img.src=photo.src;
     });
     return frame;
@@ -282,7 +301,7 @@
   }
   async function dashboard(){
     document.title='Dashboard Staf | JogjaTrans';
-    main.innerHTML=pageIntro('Dashboard Staf','Kelola konfirmasi dan komunikasi reservasi dengan pelanggan.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
+    main.innerHTML=pageIntro('Dashboard Staf','Kelola reservasi, ketersediaan kendaraan, dan komunikasi pelanggan.','AREA PENGELOLA')+'<section class="page-body"><div class="container" id="dashboardRoot">Memeriksa akses staf…</div></section>';
     try{
       const data=await api('/api/v1/staff/summary');
       const root=$('#dashboardRoot');
@@ -296,11 +315,17 @@
       };
       const controls=b=>{
         const canEdit=['recorded','contacted','confirmed'].includes(b.status);
-        const link=customerWa(b);
-        const disabled=!canEdit?' disabled':'';
+        const link=customerWa(b),disabled=canEdit?'':' disabled';
         return `<div class="staff-actions">${link?`<a class="staff-wa" href="${safe(link)}" target="_blank" rel="noopener noreferrer">Hubungi via WA ↗</a>`:''}<select aria-label="Status ${safe(b.bookingId)}" data-status="${safe(b.bookingId)}"${disabled}><option value="recorded"${b.status==='recorded'?' selected':''}>Menunggu verifikasi</option><option value="contacted"${b.status==='contacted'?' selected':''}>Sedang dikonfirmasi</option><option value="confirmed"${b.status==='confirmed'?' selected':''}>Dikonfirmasi</option><option value="cancelled"${b.status==='cancelled'?' selected':''}>Dibatalkan</option></select><button type="button" class="btn btn-sm" data-save="${safe(b.bookingId)}"${disabled}>Simpan</button></div>`;
       };
-      root.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:23px"><div><span class="eyebrow">AKUN STAF</span><h2 style="margin:5px 0">Halo, ${safe(data.username)}</h2></div><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div><div class="dashboard-stats"><div class="stat-card"><small>Reservasi rental</small><strong>${safe(data.rentalBookings)}</strong></div><div class="stat-card"><small>Reservasi transport lama</small><strong>${safe(data.transportBookings)}</strong></div><div class="stat-card"><small>Total jenis model</small><strong>${safe(data.vehicleModels)}</strong></div></div><div class="panel"><h2>Verifikasi reservasi</h2><p class="form-hint">Hubungi pelanggan bila perlu, lalu ubah statusnya di sini. Perubahan langsung terbaca lewat Cek Booking menggunakan kode akses pelanggan.</p><p role="status" id="staffUpdateMessage" class="form-status"></p><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE & PEMESAN</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS & TINDAKAN</th><th>TOTAL</th></tr></thead><tbody>${recent.map(b=>`<tr><td><strong>${safe(b.bookingId)}</strong><div>${safe(b.customerName)}</div></td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td><span class="status-tag">${safe(STATUS_LABEL[b.status]||b.status)}</span>${controls(b)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div>`;
+      const stat=(label,value)=>`<div class="stat-card"><small>${safe(label)}</small><strong>${value}</strong></div>`;
+      root.innerHTML=`<div class="staff-header"><div><span class="eyebrow">AKUN STAF</span><h2>Halo, ${safe(data.username)}</h2></div><button class="btn btn-outline btn-sm" id="logoutButton">Keluar</button></div>
+        <div class="dashboard-stats">${stat('Reservasi rental',safe(data.rentalBookings))}${stat('Booking aktif',safe(data.activeBookings))}${stat('Nilai booking aktif',money(data.activeBookingValue))}${stat('Nilai booking dikonfirmasi',money(data.confirmedBookingValue))}${stat('Model kendaraan',safe(data.vehicleModels))}</div>
+        <p class="staff-finance-note">Nilai booking adalah total tagihan yang tercatat, <strong>bukan pembayaran yang sudah diterima</strong>.</p>
+        <div class="panel"><h2>Verifikasi reservasi</h2><p class="form-hint">Hubungi pelanggan jika diperlukan, lalu simpan status. Pelanggan dapat memeriksa status melalui Cek Booking.</p><p role="status" id="staffUpdateMessage" class="form-status"></p><div class="table-wrap"><table class="data-table"><thead><tr><th>KODE & PEMESAN</th><th>KENDARAAN</th><th>PERIODE</th><th>STATUS & TINDAKAN</th><th>TOTAL</th></tr></thead><tbody>${recent.map(b=>`<tr><td><strong>${safe(b.bookingId)}</strong><div>${safe(b.customerName)}</div></td><td>${safe(b.vehicleId)}</td><td>${safe(b.startDate)} – ${safe(b.endDate)}</td><td><span class="status-tag">${safe(STATUS_LABEL[b.status]||b.status)}</span>${controls(b)}</td><td>${money(b.totalPrice)}</td></tr>`).join('')||'<tr><td colspan="5">Belum ada reservasi rental.</td></tr>'}</tbody></table></div></div>
+        <section class="panel staff-inventory-panel"><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
+        <div class="staff-inventory-filters"><label class="field">Mulai<input id="inventoryStart" type="date" min="${safe(dayOffset(0))}" value="${safe(startInit)}"></label><label class="field">Selesai<input id="inventoryEnd" type="date" min="${safe(dayOffset(0))}" value="${safe(endInit)}"></label><label class="field">Jenis<select id="inventoryType"><option value="all">Semua kendaraan</option><option value="mobil">Mobil</option><option value="motor">Motor</option></select></label><label class="field">Cari kendaraan<input id="inventorySearch" placeholder="Nama / kode model" autocomplete="off"></label><button class="btn" type="button" id="inventoryLoad">Tampilkan stok</button></div>
+        <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>`;
       $$('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
         const id=btn.dataset.save;
         const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
@@ -311,6 +336,37 @@
         catch(e){btn.disabled=false;feedback.textContent=e.message}
       }));
       $('#logoutButton').addEventListener('click',async()=>{try{await api('/api/v1/staff/logout',{method:'POST',body:'{}'});location.href='/login'}catch(e){notice(e.message)}});
+      let inventory=[];
+      const renderInventory=()=>{
+        const term=$('#inventorySearch').value.toLowerCase().trim(),type=$('#inventoryType').value;
+        const filtered=inventory.filter(v=>(type==='all'||v.type===type)&&(!term||(v.name+' '+v.id).toLowerCase().includes(term)));
+        $('#inventoryRows').innerHTML=filtered.map(v=>`<tr><td><strong>${safe(v.name)}</strong><small class="staff-model-code">${safe(v.id)}</small></td><td><strong>${money(v.dailyPrice)}</strong>${v.driverDailyPrice?`<small class="staff-model-code">+ Sopir ${money(v.driverDailyPrice)}/hari</small>`:''}</td><td>${safe(v.stock)}</td><td>${safe(v.unitsBooked)}</td><td><strong class="${v.unitsAvailable?'':'staff-out-of-stock'}">${safe(v.unitsAvailable)}</strong></td><td><div class="staff-stock-control"><input aria-label="Stok ${safe(v.name)}" data-stock-input="${safe(v.id)}" type="number" min="0" max="999" step="1" value="${safe(v.stock)}"><button class="btn btn-sm" type="button" data-stock-save="${safe(v.id)}">Simpan</button></div></td></tr>`).join('')||'<tr><td colspan="6">Tidak ada kendaraan sesuai filter.</td></tr>';
+        $$('#inventoryRows [data-stock-save]').forEach(btn=>btn.addEventListener('click',async()=>{
+          const id=btn.dataset.stockSave,input=$$('#inventoryRows [data-stock-input]').find(i=>i.dataset.stockInput===id);
+          const model=inventory.find(v=>v.id===id),next=Number(input?.value);
+          if(!model||!Number.isInteger(next)||next<0||next>999){$('#inventoryInfo').textContent='Masukkan stok bulat 0–999.';return}
+          if(next===model.stock){$('#inventoryInfo').textContent='Stok tidak berubah.';return}
+          if(!confirm(`Ubah stok ${model.name} dari ${model.stock} menjadi ${next} unit?`))return;
+          btn.disabled=true;$('#inventoryInfo').textContent='Menyimpan stok…';
+          try{await api('/api/v1/staff/inventory/'+encodeURIComponent(id),{method:'POST',body:JSON.stringify({stock:next})});notice('Stok berhasil diperbarui');await loadInventory()}
+          catch(e){btn.disabled=false;$('#inventoryInfo').textContent=e.message}
+        }));
+      };
+      const loadInventory=async()=>{
+        const start=$('#inventoryStart').value,end=$('#inventoryEnd').value;
+        $('#inventoryInfo').textContent='Memuat stok kendaraan…';
+        try{
+          const data=await api('/api/v1/staff/inventory?'+new URLSearchParams({startDate:start,endDate:end}));
+          inventory=data.vehicles||[];
+          $('#inventoryInfo').textContent=`${data.totalModels} model • ${data.totalUnits} unit total • ${data.bookedUnits} terbooking • ${data.availableUnits} tersedia pada periode ini`;
+          $('#inventoryTotals').textContent='Sisa unit adalah stok total dikurangi reservasi yang bertabrakan tanggal.';
+          renderInventory();
+        }catch(e){$('#inventoryInfo').textContent=e.message;$('#inventoryRows').innerHTML=''}
+      };
+      $('#inventoryLoad').addEventListener('click',loadInventory);
+      $('#inventorySearch').addEventListener('input',renderInventory);
+      $('#inventoryType').addEventListener('change',renderInventory);
+      await loadInventory();
     }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>Akses staf diperlukan.</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}
   }
 

@@ -395,11 +395,21 @@ fn rental_price(v:RentalVehicle,days:i64,with_driver:bool)->i64{
 struct RentalUsed { used:i64 }
 #[derive(Deserialize)]
 struct RentalUsedRow { vehicle_id:String, used:i64 }
+#[derive(Deserialize)]
+struct RentalStockNumber {stock:i64}
+#[derive(Deserialize)]
+struct RentalStockOverride {vehicle_id:String,stock:i64}
+async fn rental_stock(db:&D1Database,v:RentalVehicle)->Result<i64>{
+    let row=db.prepare("SELECT stock FROM rental_stock_overrides WHERE vehicle_id=?1 LIMIT 1")
+        .bind(&[d1val(v.id)])?.first::<RentalStockNumber>(None).await?;
+    Ok(row.map(|r|r.stock).unwrap_or(v.stock))
+}
+
 async fn rental_remaining(db:&D1Database, v:RentalVehicle, start:&str,end:&str)->Result<i64>{
     let args=[d1val(v.id),d1val(end),d1val(start)];
     let used=db.prepare("SELECT COUNT(*) AS used FROM rental_bookings WHERE vehicle_id=?1 AND status IN ('recorded','contacted','confirmed') AND start_date<=?2 AND end_date>=?3")
         .bind(&args)?.first::<RentalUsed>(None).await?.map(|r|r.used).unwrap_or(0);
-    Ok((v.stock-used).max(0))
+    Ok((rental_stock(db,v).await?-used).max(0))
 }
 fn rental_vehicle_json(v:RentalVehicle, start:&str,end:&str,days:i64,with_driver:bool,remaining:i64)->Value{
     json!({"id":v.id,"name":v.name,"type":v.kind,"category":v.category,
@@ -426,13 +436,15 @@ async fn rental_catalog(req:Request,env:Env)->Result<Response>{
     let args=[d1val(&end),d1val(&start)];
     let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_bookings WHERE status IN ('recorded','contacted','confirmed') AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
         .bind(&args)?.all().await?.results::<RentalUsedRow>()?;
+    let overrides=db.prepare("SELECT vehicle_id,stock FROM rental_stock_overrides").all().await?.results::<RentalStockOverride>()?;
     let mut vehicles=Vec::with_capacity(RENTAL_VEHICLES.len());
     for v in RENTAL_VEHICLES {
         if kind!="all" && v.kind!=kind { continue; }
         if category!="all" && v.category!=category { continue; }
         if with_driver && v.kind!="mobil" { continue; }
         let taken=used.iter().find(|r|r.vehicle_id==v.id).map(|r|r.used).unwrap_or(0);
-        vehicles.push(rental_vehicle_json(v,&start,&end,days,with_driver,(v.stock-taken).max(0)));
+        let stock=overrides.iter().find(|o|o.vehicle_id==v.id).map(|o|o.stock).unwrap_or(v.stock);
+        vehicles.push(rental_vehicle_json(v,&start,&end,days,with_driver,(stock-taken).max(0)));
     }
     Response::from_json(&json!({"vehicles":vehicles,"startDate":start,"endDate":end,"days":days,"currency":"IDR"}))
 }
@@ -534,7 +546,7 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
         (booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,status,created_at)
         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'recorded',?13
         WHERE (SELECT COUNT(*) FROM rental_bookings
-               WHERE vehicle_id=?5 AND status IN ('recorded','contacted','confirmed') AND start_date<=?7 AND end_date>=?6) < ?14
+               WHERE vehicle_id=?5 AND status IN ('recorded','contacted','confirmed') AND start_date<=?7 AND end_date>=?6) < COALESCE((SELECT stock FROM rental_stock_overrides WHERE vehicle_id=?5),?14)
         ON CONFLICT(idempotency_key) DO NOTHING";
     db.prepare(sql).bind(&args)?.run().await?;
     if let Some(row)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
@@ -612,10 +624,12 @@ async fn staff_summary(req:Request,env:Env)->Result<Response>{
     let transport=db.prepare("SELECT COUNT(*) AS total FROM bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
     let recent=db.prepare("SELECT booking_id,vehicle_id,start_date,end_date,status,total_price,customer_name,customer_phone FROM rental_bookings ORDER BY created_at DESC LIMIT 20")
         .all().await?.results::<StaffRecent>()?;
+    let values=db.prepare("SELECT COALESCE(SUM(CASE WHEN status IN ('recorded','contacted','confirmed') AND end_date >= date('now') THEN total_price ELSE 0 END),0) AS active_value, COALESCE(SUM(CASE WHEN status='confirmed' THEN total_price ELSE 0 END),0) AS confirmed_value, COALESCE(SUM(CASE WHEN status IN ('recorded','contacted','confirmed') AND end_date >= date('now') THEN 1 ELSE 0 END),0) AS active_count FROM rental_bookings")
+        .first::<StaffBookingValues>(None).await?.unwrap_or(StaffBookingValues{active_value:0,confirmed_value:0,active_count:0});
     let recent:Vec<Value>=recent.iter().map(|r|json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,
         "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone})).collect();
     Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
-        "vehicleModels":RENTAL_VEHICLES.len(),"recent":recent}))
+        "vehicleModels":RENTAL_VEHICLES.len(),"recent":recent, "activeBookingValue":values.active_value,"confirmedBookingValue":values.confirmed_value,"activeBookings":values.active_count}))
 }
 #[derive(Deserialize)]
 struct StaffStatusInput {status:String}
@@ -651,6 +665,90 @@ async fn staff_update_status(mut req:Request,env:Env,id:&str)->Result<Response>{
         Some(row) if row.status==input.status=>Response::from_json(&json!({"bookingId":id,"status":row.status})),
         Some(_)=>error(409,"INVALID_TRANSITION","Status tidak dapat diubah dari kondisi sekarang. Segarkan halaman.")
     }
+}
+
+
+// Read-only inventory and order values: accessible only after admin authentication.
+#[derive(Deserialize)]
+struct StaffBookingValues {active_value:i64,confirmed_value:i64,active_count:i64}
+async fn staff_inventory(req:Request,env:Env)->Result<Response>{
+    let Some(token)=staff_token(&req)? else {return error(401,"UNAUTHORIZED","Masuk sebagai staf terlebih dahulu.");};
+    let db=env.d1("DB")?;
+    if staff_authorized(&db,&token).await?.is_none(){return error(401,"UNAUTHORIZED","Sesi staf tidak berlaku.");}
+    let start=q(&req,"startDate").unwrap_or_default();
+    let end=q(&req,"endDate").unwrap_or_default();
+    if rental_dates(&start,&end).is_none(){return error(400,"INVALID_DATES","Rentang tanggal inventaris tidak valid.");}
+    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_bookings WHERE status IN ('recorded','contacted','confirmed') AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
+        .bind(&[d1val(&end),d1val(&start)])?.all().await?.results::<RentalUsedRow>()?;
+    let overrides=db.prepare("SELECT vehicle_id,stock FROM rental_stock_overrides")
+        .all().await?.results::<RentalStockOverride>()?;
+    let mut rows=Vec::with_capacity(RENTAL_VEHICLES.len());
+    let mut total_units=0i64;
+    let mut used_units=0i64;
+    for v in RENTAL_VEHICLES {
+        let stock=overrides.iter().find(|o|o.vehicle_id==v.id).map(|o|o.stock).unwrap_or(v.stock);
+        let taken=used.iter().find(|r|r.vehicle_id==v.id).map(|r|r.used).unwrap_or(0);
+        total_units+=stock;
+        used_units+=taken;
+        rows.push(json!({"id":v.id,"name":v.name,"type":v.kind,"category":v.category,
+            "dailyPrice":v.daily_price,"driverDailyPrice":v.driver_daily,
+            "stock":stock,"unitsBooked":taken,"unitsAvailable":(stock-taken).max(0),
+            "available":stock>taken,"currency":"IDR"}));
+    }
+    let model_count=rows.len();
+    Response::from_json(&json!({"startDate":start,"endDate":end,"vehicles":rows,
+        "totalModels":model_count,"totalUnits":total_units,"bookedUnits":used_units,
+        "availableUnits":(total_units-used_units).max(0)}))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StaffStockInput {stock:i64}
+#[derive(Deserialize)]
+struct StockPeak {needed:i64}
+async fn staff_update_stock(mut req:Request,env:Env,id:&str)->Result<Response>{
+    let Some(vehicle)=rental_vehicle(id) else {return error(404,"NOT_FOUND","Model kendaraan tidak dikenal.");};
+    let Some(token)=staff_token(&req)? else {return error(401,"UNAUTHORIZED","Masuk sebagai staf terlebih dahulu.");};
+    let db=env.d1("DB")?;
+    if staff_authorized(&db,&token).await?.is_none(){return error(401,"UNAUTHORIZED","Sesi staf tidak berlaku.");}
+    let origin=req.headers().get("Origin")?.unwrap_or_default();
+    if origin!=req.url()?.origin().ascii_serialization(){return error(403,"INVALID_ORIGIN","Permintaan harus dari situs JogjaTrans.");}
+    if req.headers().get("Content-Type")?.map(|s|!s.to_ascii_lowercase().starts_with("application/json")).unwrap_or(true){
+        return error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");
+    }
+    let bytes=req.bytes().await?;
+    if bytes.len()>128 {return error(413,"TOO_LARGE","Permintaan terlalu besar.");}
+    let Ok(input)=serde_json::from_slice::<StaffStockInput>(&bytes) else {return error(400,"BAD_JSON","Stok tidak valid.");};
+    if !(0..=999).contains(&input.stock){return error(400,"INVALID_STOCK","Stok harus bilangan bulat 0–999.");}
+    let now=now_iso();
+    let today=now.get(..10).unwrap_or("1970-01-01");
+    // Maximum simultaneous bookings across future dates. Inclusive end dates are respected.
+    // The subquery is evaluated at each booking's future start date (or today).
+    let peak_sql="SELECT COALESCE(MAX((
+        SELECT COUNT(*) FROM rental_bookings b2
+        WHERE b2.vehicle_id=?1 AND b2.status IN ('recorded','contacted','confirmed')
+        AND b2.start_date<=CASE WHEN b1.start_date<?2 THEN ?2 ELSE b1.start_date END
+        AND b2.end_date>=CASE WHEN b1.start_date<?2 THEN ?2 ELSE b1.start_date END
+    )),0) AS needed FROM rental_bookings b1
+    WHERE b1.vehicle_id=?1 AND b1.status IN ('recorded','contacted','confirmed') AND b1.end_date>=?2";
+    let needed=db.prepare(peak_sql).bind(&[d1val(id),d1val(today)])?
+        .first::<StockPeak>(None).await?.map(|p|p.needed).unwrap_or(0);
+    if input.stock<needed {return error(409,"STOCK_RESERVED",&format!("Masih ada {} unit terpesan pada tanggal yang bertabrakan. Stok tidak boleh di bawah jumlah tersebut.",needed));}
+    // Write is conditional as an additional safeguard against a concurrent new booking.
+    // Only staff may write; a lower stock than concurrent reservations is rejected.
+    let sql="INSERT INTO rental_stock_overrides(vehicle_id,stock,updated_at)
+        SELECT ?1,?2,?3 WHERE ?2 >= COALESCE((
+            SELECT MAX((SELECT COUNT(*) FROM rental_bookings b2
+                WHERE b2.vehicle_id=?1 AND b2.status IN ('recorded','contacted','confirmed')
+                AND b2.start_date<=CASE WHEN b1.start_date<?4 THEN ?4 ELSE b1.start_date END
+                AND b2.end_date>=CASE WHEN b1.start_date<?4 THEN ?4 ELSE b1.start_date END))
+            FROM rental_bookings b1 WHERE b1.vehicle_id=?1
+            AND b1.status IN ('recorded','contacted','confirmed') AND b1.end_date>=?4
+        ),0)
+        ON CONFLICT(vehicle_id) DO UPDATE SET stock=excluded.stock,updated_at=excluded.updated_at";
+    db.prepare(sql).bind(&[d1val(id),d1num(input.stock),d1val(&now),d1val(today)])?.run().await?;
+    let current=rental_stock(&db,vehicle).await?;
+    if current!=input.stock{return error(409,"STOCK_CHANGED","Stok tidak dapat diperbarui. Segarkan halaman dan periksa pesanan terbaru.");}
+    Response::from_json(&json!({"id":id,"stock":current,"reservedPeak":needed,"updatedAt":now}))
 }
 
 async fn staff_logout(req:Request,env:Env)->Result<Response>{
@@ -716,6 +814,8 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/integrations/wisata",|req,ctx|async move{live_wisata(req,ctx.env).await})
         .post_async("/api/v1/staff/login",|req,ctx|async move{staff_login(req,ctx.env).await})
         .get_async("/api/v1/staff/summary",|req,ctx|async move{staff_summary(req,ctx.env).await})
+        .get_async("/api/v1/staff/inventory",|req,ctx|async move{staff_inventory(req,ctx.env).await})
+        .post_async("/api/v1/staff/inventory/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_stock(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})

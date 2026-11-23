@@ -50,3 +50,20 @@ test('Admin menangani konfirmasi rental secara aman dan Hotel terhubung internal
   assert.match(js,/STATUS_LABEL/);
   assert.match(js,/customerWa/);
 });
+
+
+test('Inventory staf aman, stok booking dihitung, foto semua kartu punya fallback',()=>{
+  const css=read('web/v2.css');
+  const db=read('db/schema.sql');
+  assert.ok(db.includes('CREATE TABLE IF NOT EXISTS rental_stock_overrides'));
+  assert.ok(rust.includes('async fn staff_inventory'));
+  assert.ok(rust.includes('async fn staff_update_stock'));
+  assert.ok(rust.includes('staff_authorized(&db,&token)'));
+  assert.ok(rust.includes('STOCK_RESERVED'));
+  assert.ok(rust.includes('COALESCE((SELECT stock FROM rental_stock_overrides WHERE vehicle_id=?5),?14)'));
+  assert.ok(js.includes('photoIllustration(model)'));
+  assert.ok(js.includes('img.onerror=()=>{img.remove()}'));
+  assert.ok(js.includes('data-stock-save'));
+  assert.ok(css.includes('vehicle-photo-art'));
+  assert.equal(vehicles.length,100);
+});

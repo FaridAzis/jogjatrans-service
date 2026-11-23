@@ -39,6 +39,13 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
 CREATE INDEX IF NOT EXISTS idx_rental_inventory
 ON rental_bookings(vehicle_id, status, start_date, end_date);
 
+-- Override jumlah stok dapat diubah staf; reservasi historis tetap terpisah.
+CREATE TABLE IF NOT EXISTS rental_stock_overrides (
+    vehicle_id TEXT PRIMARY KEY,
+    stock INTEGER NOT NULL CHECK(stock BETWEEN 0 AND 999),
+    updated_at TEXT NOT NULL
+);
+
 -- Sesi staff; tidak menyimpan kata sandi maupun token mentah.
 CREATE TABLE IF NOT EXISTS staff_sessions (
     session_hash TEXT PRIMARY KEY,
