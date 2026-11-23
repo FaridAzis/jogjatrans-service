@@ -922,4 +922,18 @@ mod tests {
     #[test]fn fares_match_original_go_mvp(){let car=vehicle("CAR").unwrap();assert_eq!(fare(car,"Sleman","Sleman",2),180000);assert_eq!(fare(car,"Sleman","Bantul",2),205000);}
     #[test]fn dates_validate_gregorian(){assert!(parsed_day("2028-02-29").is_some());assert!(parsed_day("2027-02-29").is_none());assert!(parsed_day("2026-13-01").is_none());}
     #[test]fn three_vehicle_modes(){assert_eq!(VEHICLES.len(),3);assert_eq!(VEHICLES[0].quota,8);}
+    #[test]fn hotel_catalog_rejects_mismatched_regions(){
+        let sample=json!([
+            {"hotelId":"H01","name":"Hotel Kota","city":"Kota Yogyakarta","area":"Malioboro"},
+            {"hotelId":"H02","name":"Hotel Sleman","city":"Sleman","area":"Seturan"},
+            {"hotelId":"","name":"Invalid Hotel","city":"Kota Yogyakarta"}
+        ]);
+        let kota=normalized_hotel_rows(&sample,"Kota Yogyakarta").unwrap();
+        let sleman=normalized_hotel_rows(&sample,"Sleman").unwrap();
+        assert_eq!(kota.len(),1);
+        assert_eq!(kota[0]["hotelId"],"H01");
+        assert_eq!(sleman.len(),1);
+        assert_eq!(sleman[0]["hotelId"],"H02");
+        assert!(normalized_hotel_rows(&json!({"hotels":[]}),"Sleman").is_none());
+    }
 }
