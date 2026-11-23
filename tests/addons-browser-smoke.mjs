@@ -1,0 +1,88 @@
+// Browser behavior test with a live JogjaTrans shell and mocked API writes.
+// No real reservations, payment captures, customer data, or external provider transactions.
+import {chromium} from 'playwright';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+
+const base=process.env.BASE_URL||'https://jogjatrans-service.jogjawisata.workers.dev';
+const code='CODE-private-22chars-x'; // test-only token, never persisted
+const bookingId='RT-AAAAAAAAAA';
+const browser=await chromium.launch({headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+const page=await browser.newPage({viewport:{width:1280,height:860},locale:'id-ID',timezoneId:'Asia/Jakarta'});
+const errors=[];
+page.on('pageerror',e=>errors.push(e.message));
+let saved=null,bookingCount=0,optionCount=0;
+const json=(data,status=200)=>({status,contentType:'application/json',body:JSON.stringify(data)});
+const vehicle={id:'BRIO',name:'Honda Brio',type:'mobil',category:'city-car',seats:5,
+  transmission:'Automatic',description:'City car harian',
+  dailyPrice:300000,driverDailyPrice:150000,
+  available:true,unitsAvailable:5,days:2,totalPrice:600000};
+
+await page.route('**/static/v2.js*',route=>route.fulfill({
+  status:200,contentType:'application/javascript; charset=utf-8',
+  body:readFileSync('web/v2.js','utf8')
+}));
+await page.route('**/api/v1/rentals/vehicles*',route=>{
+  const path=new URL(route.request().url()).pathname;
+  return route.fulfill(json(path.endsWith('/BRIO')?vehicle:{vehicles:[vehicle]}));
+});
+await page.route('**/api/v1/rentals/bookings*',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()!=='POST')throw Error('Unexpected booking API request');
+  if(url.pathname.endsWith('/options')){
+    optionCount++;
+    assert.equal(req.headers()['x-booking-token'],code);
+    saved=JSON.parse(req.postData());
+    assert.equal(saved.region,'Sleman');
+    assert.equal(saved.hotelId,'HOTEL-1');
+    assert.deepEqual(saved.wisataIds,[101]);
+    return route.fulfill(json({
+      bookingId,paymentMethod:saved.paymentMethod,paymentState:'unpaid',
+      addonInterests:{region:'Sleman',hotelId:'HOTEL-1',hotelName:'Hotel Contoh Seturan',
+        wisata:[{id:101,name:'Wisata Contoh Sleman'}]}
+    }));
+  }
+  bookingCount++;
+  const input=JSON.parse(req.postData());
+  assert.equal(input.paymentMethod,'transfer_on_pickup');
+  return route.fulfill(json({bookingId,accessToken:code,vehicleName:'Honda Brio',
+    vehicleId:'BRIO',days:2,totalPrice:600000,
+    startDate:input.startDate,endDate:input.endDate,
+    paymentMethod:input.paymentMethod,paymentState:'unpaid'},201));
+});
+await page.route('**/api/v1/integrations/hotels*',route=>
+  route.fulfill(json({city:'Sleman',total:1,hotels:[
+    {hotelId:'HOTEL-1',name:'Hotel Contoh Seturan',city:'Sleman',area:'Seturan'}]})));
+await page.route('**/api/v1/integrations/wisata*',route=>
+  route.fulfill(json({city:'Sleman',total:1,destinations:[
+    {destinationId:101,name:'Wisata Contoh Sleman',city:'Sleman'}]})));
+
+try{
+  await page.goto(base+'/reservasi?vehicle=BRIO',{waitUntil:'domcontentloaded',timeout:30000});
+  await page.locator('#bookingForm [name=customerName]').fill('Penguji Antarmuka');
+  await page.locator('#bookingForm [name=customerPhone]').fill('081234567890');
+  await page.locator('#bookingForm [name=paymentMethod]').selectOption('transfer_on_pickup');
+  await page.locator('#submitBooking').click();
+  await page.locator('#rentalPartnerOffers').waitFor({timeout:15000});
+  await page.locator('#partnerOfferRegion').selectOption({label:'Sleman'});
+  const hotelAdd=page.locator('#partnerOfferHotelList .rental-offer-pick');
+  const wisataAdd=page.locator('#partnerOfferWisataList .rental-offer-pick');
+  await hotelAdd.waitFor({timeout:15000});
+  await wisataAdd.waitFor({timeout:15000});
+  await hotelAdd.click();
+  await wisataAdd.click();
+  assert.match(await page.locator('#partnerOfferSelected').innerText(),/Hotel Contoh Seturan/);
+  assert.match(await page.locator('#partnerOfferSelected').innerText(),/Wisata Contoh Sleman/);
+  await page.locator('#partnerOfferSave').click();
+  await page.waitForFunction(()=>document.querySelector('#partnerOfferSaveFeedback')?.textContent?.includes('Tersimpan'),null,{timeout:15000});
+  assert.equal(bookingCount,1,'Only one mocked rental booking');
+  assert.equal(optionCount,1,'Only one authenticated add-on save');
+  assert.deepEqual(saved.wisataIds,[101]);
+  assert.deepEqual(errors,[],'No runtime JavaScript errors');
+  console.log('LULUS Browser: booking rental (mock), pilih Hotel dan Wisata, simpan add-on ke booking (mock), metode pembayaran tercatat.');
+  console.log('LULUS Browser: tidak ada transaksi ke provider atau database produksi.');
+}catch(e){
+  console.error('GAGAL Browser:',e.stack||e.message,'runtime errors:',errors);
+  await page.screenshot({path:'addons-browser-failure.png',fullPage:true}).catch(()=>{});
+  process.exitCode=1;
+}finally{await browser.close();}
