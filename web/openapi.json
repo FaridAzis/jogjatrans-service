@@ -402,7 +402,7 @@
             "description": "Idempotent retry"
           },
           "201": {
-            "description": "Booking created with private token"
+            "description": "Booking created with an internal booking access token for immediate add-on writes; customer-facing status requires booking ID and phone instead."
           },
           "409": {
             "description": "Conflict or inventory unavailable"
@@ -441,7 +441,8 @@
           "404": {
             "description": "Not found"
           }
-        }
+        },
+        "description": "Legacy private-token lookup retained for existing clients; new customer-facing rental status page uses POST /api/v1/rentals/lookup."
       }
     },
     "/api/v1/rentals/bookings/{id}/options": {
@@ -576,6 +577,57 @@
           },
           "409": {
             "description": "Booking not confirmed or payment not initialized"
+          }
+        }
+      }
+    },
+    "/api/v1/rentals/lookup": {
+      "post": {
+        "summary": "Read rental status using booking ID and the phone number provided at booking",
+        "description": "Read-only customer lookup. Requires BOTH a rental booking ID and matching customer phone. Accepts phone in POST JSON (not query string), normalizes Indonesian mobile formats, limits attempts by client IP, and deliberately omits private token, name and contact details. Cannot change booking, partner interests, or payment state. Historical TR transport bookings retain the legacy private-token endpoint.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bookingId",
+                  "customerPhone"
+                ],
+                "properties": {
+                  "bookingId": {
+                    "type": "string",
+                    "pattern": "^RT-[A-Z0-9]{10}$"
+                  },
+                  "customerPhone": {
+                    "type": "string",
+                    "description": "The customer's Indonesian mobile number, e.g. 08... or +628..."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Limited status, rental details, payment state and saved partner interests; excludes private credentials or personal data."
+          },
+          "400": {
+            "description": "Invalid booking ID or phone format"
+          },
+          "404": {
+            "description": "Generic not found: booking ID and phone do not match"
+          },
+          "413": {
+            "description": "Body size over 256 bytes"
+          },
+          "415": {
+            "description": "Expected JSON"
+          },
+          "429": {
+            "description": "Too many attempts within a ten-minute window"
           }
         }
       }
