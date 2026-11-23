@@ -74,7 +74,13 @@ try{
   assert.match(await page.locator('#partnerOfferSelected').innerText(),/Hotel Contoh Seturan/);
   assert.match(await page.locator('#partnerOfferSelected').innerText(),/Wisata Contoh Sleman/);
   await page.locator('#partnerOfferSave').click();
-  await page.waitForFunction(()=>document.querySelector('#partnerOfferSaveFeedback')?.textContent?.includes('Tersimpan'),null,{timeout:15000});
+  await page.waitForFunction(()=>{
+    const status=document.querySelector('#partnerOfferSaveFeedback')?.textContent||'';
+    return status.includes('Tersimpan')||status.includes('Tidak tersimpan');
+  },null,{timeout:15000});
+  const savedFeedback=await page.locator('#partnerOfferSaveFeedback').innerText();
+  console.log('DEBUG Add-on save feedback:',savedFeedback,'POST count:',optionCount,'selected:',saved);
+  assert.match(savedFeedback,/Tersimpan/,savedFeedback);
   assert.equal(bookingCount,1,'Only one mocked rental booking');
   assert.equal(optionCount,1,'Only one authenticated add-on save');
   assert.deepEqual(saved.wisataIds,[101]);
