@@ -7,24 +7,27 @@ const start=js.indexOf('  // PARTNER_OFFERS_V10');
 const end=js.indexOf('\n  function login(){',start);
 const page=js.slice(start,end);
 
-test('after rental booking, optional Hotel and Wisata offer panels are shown',()=>{
-  assert.match(js,/function loadPostRentalOffers\(root\)/);
-  assert.match(js,/loadPostRentalOffers\(root\);/);
+test('after rental booking, selectable Hotel and Wisata cards appear',()=>{
+  assert.match(js,/function loadPostRentalOffers\(root,bookingId,accessToken,initialPayment\)/);
+  assert.match(js,/loadPostRentalOffers\(root,result\.bookingId,result\.accessToken,result\.paymentMethod\)/);
   assert.match(js,/id="rentalPartnerOffers"/);
   assert.match(js,/id="partnerOfferRegion"/);
+  assert.match(js,/id="partnerOfferSave"/);
   assert.match(js,/api\('\/api\/v1\/rentals\/bookings',\{method:'POST'/);
 });
-test('post-booking partner offers are read-only, without personal data sent to partners',()=>{
-  const begin=js.indexOf('  function loadPostRentalOffers(root){');
+test('partner APIs are GET only; selected interests are stored in own authenticated API',()=>{
+  const begin=js.indexOf('  function loadPostRentalOffers(root,bookingId,accessToken,initialPayment){');
   const finish=js.indexOf('  async function booking(){',begin);
-  const offers=js.slice(begin,finish);
+  const code=js.slice(begin,finish);
   assert.ok(begin>0&&finish>begin);
-  assert.doesNotMatch(offers,/accessToken|customerPhone|bookingId|method:'POST'/);
-  assert.match(offers,/Promise\.allSettled\(urls\.map/);
-  assert.match(offers,/\/api\/v1\/integrations\/hotels\?city=/);
-  assert.match(offers,/\/api\/v1\/integrations\/wisata\?region=/);
+  assert.match(code,/Promise\.allSettled\(links\.map/);
+  assert.match(code,/\/api\/v1\/integrations\/hotels\?city=/);
+  assert.match(code,/\/api\/v1\/integrations\/wisata\?region=/);
+  assert.match(code,/\/api\/v1\/rentals\/bookings\/'\+encodeURIComponent\(bookingId\)\+'\/options'/);
+  assert.match(code,/headers:\{'X-Booking-Token':accessToken\}/);
+  assert.doesNotMatch(code,/localStorage|sessionStorage|customerPhone/);
 });
-test('direct /layanan is simplified to service offers, with no itinerary composition',()=>{
+test('standalone offers page is not an itinerary builder',()=>{
   assert.match(page,/Penawaran tambahan/);
   assert.doesNotMatch(page,/interopCopy|interopPlanItems|selectedWisata/);
   assert.doesNotMatch(html,/data-nav="layanan"/);
