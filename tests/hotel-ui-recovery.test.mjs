@@ -34,7 +34,7 @@ test('Hotel respons 502 sementara dipulihkan tanpa merusak Wisata/Rental',async(
  const fn=make(async()=>{if(++n===1){const e=new Error('HTTP 502');e.status=502;throw e;}return sample('Sleman')});
  assert.equal((await fn(url,'Sleman')).total,1);
  assert.equal(n,2);
- assert.match(js,/spec.type==='hotel'\?await loadHotelWithRecovery\(spec.url,region\):await api\(spec.url,\{cache:'no-store'\}\)/);
+ assert.match(js,/loadHotelWithRecovery\('\/api\/v1\/integrations\/hotels\?city=/);
 });
 
 test('Hotel seluruh retry kosong menimbulkan error; tidak dianggap daftar 0 yang sukses',async()=>{
@@ -42,7 +42,7 @@ test('Hotel seluruh retry kosong menimbulkan error; tidak dianggap daftar 0 yang
  const fn=make(async()=>{calls++;return {city:'Sleman',hotels:[],total:0}});
  await assert.rejects(fn(url,'Sleman'),/mengembalikan 0 hotel/);
  assert.equal(calls,3);
- assert.match(js,/Muat ulang dari API/);
+ assert.match(js,/Coba muat ulang/);
 });
 
 test('Hotel salah wilayah dan format rusak ditolak',async()=>{
@@ -60,9 +60,10 @@ test('HTTP 400 tidak dicoba ulang tanpa alasan',async()=>{
  assert.equal(n,1);
 });
 
-test('Hotel tetap satu spesifikasi API, tidak ada booking lintas layanan palsu',()=>{
- const area=js.slice(js.indexOf('// INTEROP_V8:'),js.indexOf('\n  function login(){'));
- assert.equal((area.match(/\{type:'hotel',url:/g)||[]).length,1);
+test('Hotel offers are read-only and do not duplicate itinerary',()=>{
+ const area=js.slice(js.indexOf('// PARTNER_OFFERS_V10'),js.indexOf('\n  function login(){'));
+ assert.match(area,/\/api\/v1\/integrations\/hotels\?city=/);
+ assert.match(area,/loadHotelWithRecovery/);
  assert.doesNotMatch(area,/method:'POST'/);
- assert.match(area,/selectTab\(relatedVehicleId\?'hotel':'transport'\)/);
+ assert.doesNotMatch(area,/interopCopy|selectedHotel/);
 });

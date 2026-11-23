@@ -121,3 +121,23 @@
 .interop-followup-note{padding:15px 18px;margin:0 0 18px;background:#fffaf3;border:1px solid #e6c8b0;border-radius:12px;color:#664c3b;font-size:13px;line-height:1.7}
 
 .interop-after-booking{margin:20px auto;max-width:590px;border:1px solid #e6d7c6;border-radius:12px;background:#fffaf3;padding:20px;text-align:center}.interop-after-booking strong{display:block;margin-bottom:8px}.interop-after-booking p{font-size:12px;color:#735e52;margin-bottom:15px;line-height:1.7}
+
+
+/* Contextual partner offers after a successfully recorded rental.
+   No payment or partner booking is performed in the transport frontend. */
+.rental-partner-offers{margin:24px 0;padding:20px;border:1px solid var(--line,#e4d5c8);border-radius:18px;background:#fbf7f1;text-align:left}
+.rental-partner-head h2{font-size:clamp(1.25rem,2.3vw,1.75rem);margin:7px 0 8px}
+.rental-partner-head p{max-width:60ch;color:var(--muted,#6e645e);line-height:1.6;margin:0 0 16px}
+.rental-partner-region{max-width:420px;margin:0 0 18px}
+.rental-partner-region select{width:100%;min-height:44px}
+.rental-partner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:16px}
+.rental-partner-grid article{min-width:0;background:#fff;border:1px solid #e7dcd2;border-radius:14px;padding:17px}
+.rental-partner-grid h3{margin:5px 0 12px;font-size:1.16rem}
+.rental-partner-grid article>a{display:inline-flex;margin-top:14px;font-weight:700;color:#933e2d;text-underline-offset:3px}
+.rental-offer-list{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.rental-offer-list li{padding:9px 0;border-bottom:1px solid #f0e9e1}
+.rental-offer-list strong,.rental-offer-list small{display:block;overflow-wrap:anywhere}
+.rental-offer-list strong{font-size:.96rem}
+.rental-offer-list small{margin-top:3px;color:#756e67;font-size:.83rem}
+.rental-offer-note{margin:12px 0 0;color:#685e59;font-size:.86rem;line-height:1.5}
+@media(max-width:660px){.rental-partner-offers{padding:15px}.rental-partner-grid{grid-template-columns:1fr}}
