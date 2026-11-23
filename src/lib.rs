@@ -29,19 +29,37 @@ const VEHICLES: [Vehicle; 3] = [
     Vehicle {id:"VAN",name:"Minibus Privat",capacity:8,quota:2,base:300000,step:40000,per_person:false,description:"Tarif simulasi per kendaraan, maksimal 8 penumpang."},
 ];
 
+// CRS_PR01_COMMIT — pemetaan canonical dari kamus bersama versi 0.1.0.
 fn region(s: &str) -> Option<&'static str> {
-    let v = s.trim().to_lowercase().replace('-', " ");
+    let v=s.trim().to_lowercase().replace('-', " ").replace('_', " ");
     match v.trim() {
-        "kota yogyakarta" => Some("Kota Yogyakarta"),
-        "sleman" | "kabupaten sleman" => Some("Sleman"),
-        "bantul" | "kabupaten bantul" => Some("Bantul"),
-        "gunungkidul" | "kabupaten gunungkidul" | "gunung kidul" | "kabupaten gunung kidul" => Some("Gunungkidul"),
-        "kulon progo" | "kulonprogo" | "kabupaten kulon progo" | "kabupaten kulonprogo" => Some("Kulon Progo"),
+        "kota yogyakarta" | "kota jogja" | "kota yogya" | "yogyakarta city" => Some("Kota Yogyakarta"),
+        "sleman" | "kabupaten sleman" | "kab sleman" | "kab. sleman" => Some("Sleman"),
+        "bantul" | "kabupaten bantul" | "kab bantul" | "kab. bantul" => Some("Bantul"),
+        "gunungkidul" | "kabupaten gunung kidul" | "kabupaten gunungkidul" | "gunung kidul" | "kab. gunung kidul" => Some("Gunungkidul"),
+        "kulon progo" | "kabupaten kulon progo" | "kabupaten kulonprogo" | "kulonprogo" | "kab. kulon progo" => Some("Kulon Progo"),
+        _ => None,
+    }
+}
+fn region_concept_id(s: &str) -> Option<&'static str> {
+    match s {
+        "Kota Yogyakarta" => Some("diy:kota-yogyakarta"),
+        "Sleman" => Some("diy:kabupaten-sleman"),
+        "Bantul" => Some("diy:kabupaten-bantul"),
+        "Gunungkidul" => Some("diy:kabupaten-gunungkidul"),
+        "Kulon Progo" => Some("diy:kabupaten-kulon-progo"),
         _ => None,
     }
 }
 fn region_slug(s: &str) -> &'static str {
-    match s {"Kota Yogyakarta"=>"kota-yogyakarta","Sleman"=>"kabupaten-sleman","Bantul"=>"kabupaten-bantul","Gunungkidul"=>"kabupaten-gunungkidul","Kulon Progo"=>"kabupaten-kulon-progo",_=>""}
+    match s {
+        "Kota Yogyakarta" => "kota-yogyakarta",
+        "Sleman" => "kabupaten-sleman",
+        "Bantul" => "kabupaten-bantul",
+        "Gunungkidul" => "kabupaten-gunungkidul",
+        "Kulon Progo" => "kabupaten-kulon-progo",
+        _ => "",
+    }
 }
 fn vehicle(id: &str) -> Option<Vehicle> { VEHICLES.iter().copied().find(|v| v.id == id) }
 fn route_steps(a: &str, b: &str) -> i64 {
@@ -104,7 +122,7 @@ async fn remaining(db:&D1Database,v:Vehicle,origin:&str,dest:&str,date:&str)->Re
 }
 fn option_json(v:Vehicle,orig:&str,dest:&str,date:&str,pax:i64,quota:i64)->Value{
     let available = pax<=v.capacity && if v.per_person {pax<=quota} else {quota>0};
-    json!({"id":v.id,"name":v.name,"capacity":v.capacity,"price":fare(v,orig,dest,pax),"currency":"IDR","perPerson":v.per_person,"quotaAvailable":quota,"available":available,"description":v.description,"origin":orig,"destination":dest,"travelDate":date,"passengers":pax,"priceType":"SIMULATED"})
+    json!({"id":v.id,"provider":"transport","entityType":"transport_trip","resourceId":v.id,"originRegionId":region_concept_id(orig),"destinationRegionId":region_concept_id(dest),"imageUrl":null,"name":v.name,"capacity":v.capacity,"price":fare(v,orig,dest,pax),"unitPrice":fare(v,orig,dest,1),"priceUnit":if v.per_person {"person"}else{"trip"},"currency":"IDR","perPerson":v.per_person,"quotaAvailable":quota,"available":available,"description":v.description,"origin":orig,"destination":dest,"travelDate":date,"passengers":pax,"priceType":"SIMULATED"})
 }
 
 #[derive(Deserialize,Serialize)]
@@ -133,8 +151,18 @@ struct BookingRow {
     status:String,
     created_at:String,
 }
+// Field CRS tambahan; status lama tetap dipertahankan untuk kompatibilitas.
+fn reservation_state(status: &str) -> &'static str {
+    match status {
+        "recorded" => "requested",
+        "contacted" => "in_review",
+        "confirmed" => "reserved",
+        "cancelled" => "cancelled",
+        _ => "unknown",
+    }
+}
 fn booking_value(b:&BookingRow,include_token:bool)->Value {
-    let mut v=json!({"bookingId":b.booking_id,"optionId":b.option_id,"origin":b.origin,"destination":b.destination,"travelDate":b.travel_date,"passengers":b.passengers,"customerName":b.customer_name,"totalPrice":b.total_price,"currency":"IDR","status":b.status,"createdAt":b.created_at,"simulation":true});
+    let mut v=json!({"bookingId":b.booking_id,"optionId":b.option_id,"origin":b.origin,"destination":b.destination,"travelDate":b.travel_date,"passengers":b.passengers,"customerName":b.customer_name,"totalPrice":b.total_price,"currency":"IDR","status":b.status,"reservationState":reservation_state(&b.status),"paymentState":"not_applicable","createdAt":b.created_at,"simulation":true});
     if include_token { v["accessToken"]=json!(b.access_token); }
     v
 }
@@ -412,7 +440,7 @@ async fn rental_remaining(db:&D1Database, v:RentalVehicle, start:&str,end:&str)-
     Ok((rental_stock(db,v).await?-used).max(0))
 }
 fn rental_vehicle_json(v:RentalVehicle, start:&str,end:&str,days:i64,with_driver:bool,remaining:i64)->Value{
-    json!({"id":v.id,"name":v.name,"type":v.kind,"category":v.category,
+    json!({"id":v.id,"provider":"transport","entityType":"vehicle_rental","resourceId":v.id,"regionId":null,"price":v.daily_price,"priceUnit":"day","imageUrl":null,"name":v.name,"type":v.kind,"category":v.category,
         "transmission":v.transmission,"seats":v.seats,"dailyPrice":v.daily_price,
         "driverDailyPrice":v.driver_daily,"withDriver":with_driver,
         "driverAvailable":v.kind=="mobil","days":days,"totalPrice":rental_price(v,days,with_driver),
@@ -495,7 +523,7 @@ fn rental_booking_value(r:&RentalBookingRow, include_token:bool)->Value{
     let mut data=json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,"vehicleName":name,
         "startDate":r.start_date,"endDate":r.end_date,"days":r.rental_days,
         "withDriver":r.with_driver==1,"customerName":r.customer_name,
-        "totalPrice":r.total_price,"currency":"IDR","status":r.status,"createdAt":r.created_at});
+        "totalPrice":r.total_price,"currency":"IDR","status":r.status,"reservationState":reservation_state(&r.status),"paymentState":"not_applicable","createdAt":r.created_at});
     if include_token {data["accessToken"]=json!(r.access_token);}
     data
 }
@@ -800,6 +828,12 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get("/static/v2.js",|_,_|text_response(include_str!("../web/v2.js"),"application/javascript; charset=utf-8"))
         .get("/api/openapi.json",|_,_|text_response(include_str!("../web/openapi.json"),"application/json; charset=utf-8"))
         .get("/health",|_,_|Response::from_json(&json!({"status":"ok","service":"JogjaTrans","backend":"Rust","simulation":true})))
+        .get("/api/v1/health",|_,_|Response::from_json(&json!({"status":"ok","service":"JogjaTrans","backend":"Rust","simulation":true})))
+        .get("/api/v1/semantic",|_,_|{
+            let vocabulary:Value=serde_json::from_str(include_str!("../crs-vocabulary.json"))
+                .expect("CRS vocabulary is validated by tests");
+            Response::from_json(&vocabulary)
+        })
         .get("/api/v1/regions",|_,_|Response::from_json(&json!({"regions":REGIONS})))
         .get_async("/api/v1/transport/options",|req,ctx|async move{search_options(req,ctx.env).await})
         .get("/api/v1/transport/options/:id",|_,ctx|{
