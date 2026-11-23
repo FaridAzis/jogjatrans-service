@@ -18,7 +18,7 @@ test('partner offers preserve REST API integration and Rust backend',()=>{
 test('no itinerary composer, booking or credentials in provider offer page',()=>{
   assert.doesNotMatch(offers,/interopCopy|selectedHotel|selectedTransport|selectedWisata/);
   assert.doesNotMatch(offers,/method:'POST'|accessToken|customerPhone|localStorage|sessionStorage/);
-  assert.match(offers,/tidak ada pembayaran, pemesanan Hotel\/Wisata, penjumlahan paket/);
+  assert.match(offers,/Hotel dan wisata memiliki pemesanan serta pembayaran masing-masing/);
   assert.match(offers,/href="\/mobil"/);
 });
 test('provider data is rendered as DOM text, not as untrusted HTML',()=>{
