@@ -366,7 +366,7 @@
     const getRows=type=>type==='hotel'?state.hotels:type==='wisata'?state.wisata:state.transport;
     const itemId=(type,item)=>String(type==='hotel'?item.hotelId:type==='wisata'?item.destinationId:item.id);
     const chosen=(type,id)=>type==='hotel'?String(state.selectedHotel)===String(id):type==='wisata'?state.selectedWisata.includes(String(id)):String(state.selectedTransport)===String(id);
-    const statusText=type=>state.status[type]==='loading'?'Memuat…':state.status[type]==='error'?'Tidak terhubung':state.status[type]==='empty'?`0 ${nouns[type]} · data kosong`:`${getRows(type).length} ${nouns[type]}`;
+    const statusText=type=>state.status[type]==='loading'?'Memuat…':state.status[type]==='error'?'Tidak terhubung':state.status[type]==='empty'?`${labels[type]} · data kosong`:`${getRows(type).length} ${nouns[type]}`;
     const statusClass=type=>`interop-source-${state.status[type]}`;
     function renderSources(){
       for(const type of ['hotel','wisata','transport']){
@@ -434,6 +434,39 @@
       }
       renderResults();
     }
+    // HOTEL_UI_RECOVERY_BEGIN — validated, bounded retry; never invent catalog rows.
+    async function loadHotelWithRecovery(url,expectedRegion){
+      let lastError=null;
+      for(let attempt=0;attempt<3;attempt++){
+        try{
+          // Query-string retry and no-store prevent stale, transient empty responses.
+          const target=attempt?url+'&jt_refresh='+Date.now()+'-'+attempt:url;
+          const result=await api(target,{cache:'no-store'});
+          if(!Array.isArray(result?.hotels)||typeof result.city!=='string'){
+            throw new Error('Respons Hotel tidak sesuai kontrak API JogjaTrans.');
+          }
+          if(result.city!==expectedRegion){
+            throw new Error('API Hotel mengembalikan wilayah berbeda dari '+expectedRegion+'.');
+          }
+          if(result.total!==undefined&&Number(result.total)!==result.hotels.length){
+            throw new Error('Jumlah hotel tidak konsisten dengan isi respons API.');
+          }
+          if(result.hotels.some(h=>!h||typeof h.hotelId!=='string'||!h.hotelId||
+            typeof h.name!=='string'||!h.name||h.city!==expectedRegion)){
+            throw new Error('Ada data hotel yang tidak valid atau salah wilayah.');
+          }
+          if(result.hotels.length)return result;
+          lastError=new Error('API JogjaStay mengembalikan 0 hotel untuk '+expectedRegion+
+            '. Data tidak ditampilkan agar tidak menyesatkan; gunakan Muat ulang dari API.');
+        }catch(e){
+          lastError=e;
+          if(e.status>=400&&e.status<500&&e.status!==408&&e.status!==429)throw e;
+        }
+        if(attempt<2)await new Promise(resolve=>setTimeout(resolve,150*(attempt+1)));
+      }
+      throw lastError||new Error('Katalog Hotel belum tersedia.');
+    }
+    // HOTEL_UI_RECOVERY_END
     async function refresh(){
       const region=$('#interopRegion').value,from=$('#interopFrom').value,to=$('#interopTo').value,type=$('#interopType').value;
       const days=Math.round((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000)+1;
@@ -455,7 +488,7 @@
       ];
       await Promise.all(specs.map(async spec=>{
         try{
-          const result=await api(spec.url);
+          const result=spec.type==='hotel'?await loadHotelWithRecovery(spec.url,region):await api(spec.url,{cache:'no-store'});
           if(thisSeq!==sequence)return;
           if(!Array.isArray(result[spec.field]))throw new Error('Format respons layanan tidak sesuai.');
           const values=result[spec.field];
