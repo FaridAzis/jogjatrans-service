@@ -22,3 +22,12 @@ test('Hotel frontend validates API counts, uses no-store and offers retry',()=>{
   assert.match(part,/result\.city!==expectedRegion/);
   assert.match(ui,/id="interopRetry"/);
 });
+
+test('Hotel API responses populate the exact array consumed by rendering',()=>{
+  assert.match(ui,/if\(spec\.type==='hotel'\)state\.hotels=values;/);
+  assert.match(ui,/state\.status\[spec\.type\]=getRows\(spec\.type\)\.length\?'ready':'empty'/);
+  assert.match(ui,/if\(spec\.type==='hotel'\)state\.hotels=\[\];else state\[spec\.type\]=\[\]/);
+  const part=ui.slice(ui.indexOf('const specs=[',ui.indexOf('// INTEROP_V8:')),
+                      ui.indexOf("$('#interopForm').addEventListener",ui.indexOf('// INTEROP_V8:')));
+  assert.doesNotMatch(part,/state\[spec\.type\]\.length/);
+});
