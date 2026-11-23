@@ -248,6 +248,32 @@
   // This function only calls public read-only partner APIs; booking stays with each provider.
   // Saved add-on interests are optional, scoped to this already-created rental.
   // Hotel and Wisata bookings/payments remain on their own provider services.
+  // One safe handoff contract for both the confirmation page and later booking lookup.
+  // Never include customer identity, booking credential, or payment data in partner URLs.
+  function providerOfferUrl(kind,id,from,to,region){
+    const validDay=day=>typeof day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      !Number.isNaN(Date.parse(day+'T00:00:00Z')) &&
+      new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
+    if(kind!=='hotel'&&kind!=='wisata')return null;
+    const resource=String(id??'').trim();
+    if(kind==='hotel'?!/^[A-Za-z0-9_-]{1,60}$/.test(resource):!/^[1-9]\d{0,8}$/.test(resource))return null;
+    const target=new URL(kind==='hotel'
+      ?'https://jogjastay-hotel-service.jogjawisata.workers.dev/'
+      :'https://wisata-jogja-ten.vercel.app/');
+    if(kind==='hotel'){
+      target.searchParams.set('hotelId',resource);
+      if(validDay(from)&&validDay(to)&&to>=from){
+        const checkout=new Date(Date.parse(to+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+        target.searchParams.set('checkIn',from);target.searchParams.set('checkOut',checkout);
+      }
+    }else{
+      target.searchParams.set('destinationId',resource);
+      if(validDay(from))target.searchParams.set('visitDate',from);
+    }
+    const allowed=['Kota Yogyakarta','Sleman','Bantul','Gunungkidul','Kulon Progo'];
+    if(allowed.includes(region))target.searchParams.set('region',region);
+    return target.href;
+  }
   function loadPostRentalOffers(root,bookingId,accessToken,initialPayment,rentalStart,rentalEnd){
     const panel=root.querySelector('#rentalPartnerOffers');if(!panel)return;
     const region=panel.querySelector('#partnerOfferRegion');
@@ -261,30 +287,7 @@
     const feedback=panel.querySelector('#partnerOfferSaveFeedback');
     const hotelContinue=panel.querySelector('#partnerOfferHotelContinue');
     const wisataContinue=panel.querySelector('#partnerOfferWisataContinue');
-    // Rental end date is inclusive; Hotel checkout is the following day.
-    // Only public provider resource IDs, dates and region are passed to partners.
-    const validDay=day=>typeof day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
-      !Number.isNaN(Date.parse(day+'T00:00:00Z')) &&
-      new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
-    const startDay=validDay(rentalStart)?rentalStart:null;
-    const checkoutDay=validDay(rentalEnd)?new Date(Date.parse(rentalEnd+'T00:00:00Z')+86400000).toISOString().slice(0,10):null;
-    const deepLink=(kind,id)=>{
-      const dest=new URL(kind==='hotel'
-        ? 'https://jogjastay-hotel-service.jogjawisata.workers.dev/'
-        : 'https://wisata-jogja-ten.vercel.app/');
-      if(kind==='hotel'){
-        dest.searchParams.set('hotelId',String(id));
-        if(startDay&&checkoutDay&&checkoutDay>startDay){
-          dest.searchParams.set('checkIn',startDay);
-          dest.searchParams.set('checkOut',checkoutDay);
-        }
-      }else{
-        dest.searchParams.set('destinationId',String(id));
-        if(startDay)dest.searchParams.set('visitDate',startDay);
-      }
-      if(region.value)dest.searchParams.set('region',region.value);
-      return dest.href;
-    };
+    const deepLink=(kind,id)=>providerOfferUrl(kind,id,rentalStart,rentalEnd,region.value);
     const updatePartnerLinks=()=>{
       hotelContinue.hidden=!selectedHotel;
       if(selectedHotel){
@@ -348,7 +351,7 @@
             if(selectedWisata.length>=3){setText(feedback,'Maksimal tiga destinasi wisata. Hapus satu sebelum menambah.');return;}
             selectedWisata.push({id,name:String(entry.name)});
           }
-          feedback.textContent='Pilihan berubah. Tekan Simpan add-on agar tercatat pada reservasi.';
+          feedback.textContent='Belum tersimpan. Tekan Simpan pilihan agar bisa kamu lihat lagi lewat Cek Booking.';
           drawSummary();for(const update of updates)update();
         });
         const updates=buttonUpdates[kind];
@@ -389,7 +392,7 @@
         drawList(wisataList,rows,'wisata');
       }else setText(wisataList,'Wisata belum dapat dimuat. Kamu masih bisa menyewa kendaraan.');
       catalogReady=true;save.disabled=false;reload.disabled=false;
-      note.textContent='Pilih maksimal satu hotel dan tiga destinasi, lalu simpan. Ini bukan booking di aplikasi mitra.';
+      note.textContent='Pilih hingga satu hotel dan tiga wisata. Simpan minat agar muncul di Cek Booking, lalu selesaikan pemesanan di aplikasi mitra.';
     }
     async function saveInterests(){
       if(working||!catalogReady)return;
@@ -403,10 +406,10 @@
           body:JSON.stringify(payload)
         });
         const confirmed=result.addonInterests||{};
-        feedback.textContent='Tersimpan. '+(confirmed.hotelName?'Hotel: '+confirmed.hotelName+'. ':'')+
+        feedback.textContent='Tersimpan pada reservasi. '+(confirmed.hotelName?'Hotel: '+confirmed.hotelName+'. ':'')+
           ((confirmed.wisata||[]).length?(confirmed.wisata.length+' wisata. '):'')+
           'Metode pembayaran: '+payment.options[payment.selectedIndex].text+'.';
-        note.textContent='Pembayaran kendaraan belum diterima. Status lunas hanya dapat dikonfirmasi oleh staf.';
+        note.textContent='Pilihan tercatat, belum menjadi reservasi hotel/tiket. Pembayaran rental hanya diverifikasi staf setelah dana diterima.';
       }catch(e){feedback.textContent='Tidak tersimpan: '+e.message;}
       finally{working=false;save.disabled=false;}
     }
