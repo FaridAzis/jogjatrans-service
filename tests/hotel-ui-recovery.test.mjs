@@ -6,7 +6,7 @@ const js=readFileSync('web/v2.js','utf8');
 const a=js.indexOf('// HOTEL_UI_RECOVERY_BEGIN');
 const b=js.indexOf('// HOTEL_UI_RECOVERY_END',a);
 assert.ok(a>0&&b>a,'Hotel UI recovery helper harus ada');
-const body=js.slice(a,b).replace('// HOTEL_UI_RECOVERY_BEGIN','');
+const body=js.slice(a,b).split('\n').slice(1).join('\n');
 const make=api=>new Function('api',body+'\nreturn loadHotelWithRecovery;')(api);
 const hotel=(city,id='H11')=>({hotelId:id,name:'Hotel Contoh',city,area:'Area'});
 const sample=city=>({city,hotels:[hotel(city)],total:1});
