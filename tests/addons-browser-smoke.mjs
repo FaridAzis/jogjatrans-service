@@ -95,8 +95,8 @@ try{
   const hotelURL=new URL(hotelHref),wisataURL=new URL(wisataHref);
   assert.equal(hotelURL.hostname,'jogjastay-hotel-service.jogjawisata.workers.dev');
   assert.equal(hotelURL.searchParams.get('hotelId'),'HOTEL-1');
-  assert.match(hotelURL.searchParams.get('checkIn')||'',/^\\d{4}-\\d{2}-\\d{2}$/);
-  assert.match(hotelURL.searchParams.get('checkOut')||'',/^\\d{4}-\\d{2}-\\d{2}$/);
+  assert.match(hotelURL.searchParams.get('checkIn')||'',/^\d{4}-\d{2}-\d{2}$/);
+  assert.match(hotelURL.searchParams.get('checkOut')||'',/^\d{4}-\d{2}-\d{2}$/);
   assert.ok(hotelURL.searchParams.get('checkOut')>hotelURL.searchParams.get('checkIn'));
   assert.equal(wisataURL.hostname,'wisata-jogja-ten.vercel.app');
   assert.equal(wisataURL.searchParams.get('destinationId'),'101');
