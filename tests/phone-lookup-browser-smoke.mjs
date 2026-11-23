@@ -49,7 +49,7 @@ try{
  assert.match(summary,/Honda Brio/);
  assert.match(summary,/Hotel Contoh/);
  assert.match(summary,/Wisata Contoh/);
- assert.match(summary,/Belum dipesan/);
+ assert.match(summary,/Pilihan tersimpan/);
  assert.doesNotMatch(summary,/\+62 812|private-token|Penguji/i);
  const links=await page.locator('#lookupResult a.saved-partner-link').evaluateAll(els=>els.map(x=>x.href));
  assert.equal(links.length,2,'Saved hotel and wisata each have a clear next action');
