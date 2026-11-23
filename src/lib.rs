@@ -685,7 +685,7 @@ async fn staff_summary(req:Request,env:Env)->Result<Response>{
         "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone,
         "paymentMethod":r.payment_method,"paymentState":r.payment_status,"addonHotelName":r.addon_hotel_name,
         "addonRegion":r.addon_region,
-        "addonWisata":r.addon_wisata.as_ref().and_then(|x|serde_json::from_str::<Value>(x).ok()).unwrap_or(json!([])))).collect();
+        "addonWisata":r.addon_wisata.as_ref().and_then(|x|serde_json::from_str::<Value>(x).ok()).unwrap_or(json!([]))})).collect();
     Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
         "vehicleModels":RENTAL_VEHICLES.len(),"recent":recent, "activeBookingValue":values.active_value,"confirmedBookingValue":values.confirmed_value,"activeBookings":values.active_count}))
 }
