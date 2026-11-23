@@ -289,15 +289,234 @@
     });
   }
 
+  // INTEROP_V8: Read-only trip builder across JogjaStay, Wisata Jogja, and JogjaTrans.
+  // Partner APIs determine what we display; this page does not create partner bookings.
   async function services(){
-    document.title='Jelajah Jogja | JogjaTrans';
-    main.innerHTML=pageIntro('Jelajah Yogyakarta','Jelajahi hotel dan tempat wisata dari dua layanan yang terhubung langsung dengan JogjaTrans.','INTEROPERABILITAS ANTARLAYANAN')+`<section class="page-body"><div class="container"><div class="section-heading"><div><span class="eyebrow">HOTEL × WISATA × TRANSPORT</span><h2 class="section-title">Satu perjalanan, layanan terhubung.</h2></div><p>Daftar hotel dan destinasi berasal dari API layanan partner, tanpa data statis yang digandakan.</p></div><div class="integration-grid"><section class="integration-card"><span class="eyebrow">01 / JOGJASTAY</span><h2>Temukan penginapan</h2><label class="field">Wilayah<select id="hotelRegion"></select></label><div id="hotelList" class="results-list" aria-live="polite"></div></section><section class="integration-card"><span class="eyebrow">02 / WISATA JOGJA</span><h2>Tempat yang ingin dituju</h2><label class="field">Wilayah<select id="wisataRegion"></select></label><div id="wisataList" class="results-list" aria-live="polite"></div></section></div><div class="notice" style="margin-top:23px">Daftar ini membantu menyusun rencana perjalanan. Memilih hotel atau destinasi di sini tidak otomatis memesan layanan mitra. Untuk fitur transport antarwilayah versi sebelumnya, <a href="/versi-lama" class="text-link">buka halaman transport lama ↗</a>.</div></div></section>`;
+    document.title='Rencanakan Jelajah Jogja | JogjaTrans';
     const regions=['Kota Yogyakarta','Sleman','Bantul','Gunungkidul','Kulon Progo'];
-    for(const id of ['hotelRegion','wisataRegion']){const el=$('#'+id);el.replaceChildren(...regions.map(city=>new Option(city,city)));el.value='Sleman'}
-    let hotelSeq=0,wisataSeq=0;
-    async function hotels(){const seq=++hotelSeq,city=$('#hotelRegion').value,out=$('#hotelList');out.textContent='Memuat hotel…';try{const v=await api('/api/v1/integrations/hotels?city='+encodeURIComponent(city));if(seq!==hotelSeq)return;out.replaceChildren();if(!v.hotels?.length){out.textContent='Belum ada hotel pada pilihan ini.';return}for(const h of v.hotels.slice(0,35)){const d=document.createElement('div');const title=document.createElement('strong');title.textContent=h.name;const meta=document.createElement('small');meta.textContent=[h.area,h.city].filter(Boolean).join(' · ');d.append(title,meta);out.append(d)}}catch(e){if(seq===hotelSeq)out.textContent='Hotel belum dapat dimuat: '+e.message}}
-    async function wisata(){const seq=++wisataSeq,city=$('#wisataRegion').value,out=$('#wisataList');out.textContent='Memuat destinasi…';try{const v=await api('/api/v1/integrations/wisata?region='+encodeURIComponent(city));if(seq!==wisataSeq)return;out.replaceChildren();if(!v.destinations?.length){out.textContent='Belum ada destinasi pada pilihan ini.';return}for(const h of v.destinations.slice(0,35)){const d=document.createElement('div');const title=document.createElement('strong');title.textContent=h.name;const meta=document.createElement('small');meta.textContent=h.city;d.append(title,meta);out.append(d)}}catch(e){if(seq===wisataSeq)out.textContent='Destinasi belum dapat dimuat: '+e.message}}
-    $('#hotelRegion').addEventListener('change',hotels);$('#wisataRegion').addEventListener('change',wisata);hotels();wisata();
+    main.innerHTML=`
+      <section class="interop-hero"><div class="container interop-hero-inner">
+        <div class="interop-hero-copy"><span class="eyebrow">JOGJATRANS / LAYANAN TERHUBUNG</span>
+          <h1>Satu rencana.<br><em>Banyak cerita di Jogja.</em></h1>
+          <p>Pilih penginapan, tempat wisata, dan kendaraan dalam satu alur. Katalog diambil dari layanan Hotel JogjaStay, Wisata Jogja, dan JogjaTrans.</p>
+        </div>
+        <div class="interop-flow" aria-label="Tiga layanan terintegrasi">
+          <div><span>01</span><strong>Penginapan</strong><small>JogjaStay</small></div>
+          <i aria-hidden="true">→</i>
+          <div><span>02</span><strong>Destinasi</strong><small>Wisata Jogja</small></div>
+          <i aria-hidden="true">→</i>
+          <div><span>03</span><strong>Kendaraan</strong><small>JogjaTrans</small></div>
+        </div>
+      </div></section>
+      <section class="page-body interop-body"><div class="container">
+        <form id="interopForm" class="interop-toolbar">
+          <div class="interop-toolbar-heading"><span class="eyebrow">MULAI DARI SINI</span><strong>Atur perjalanan</strong><p>Wilayah yang sama digunakan untuk mencari hotel dan wisata.</p></div>
+          <label class="field">Wilayah<select name="region" id="interopRegion">${regions.map(x=>`<option value="${safe(x)}"${x==='Sleman'?' selected':''}>${safe(x)}</option>`).join('')}</select></label>
+          <label class="field">Mulai sewa<input type="date" id="interopFrom" name="startDate" required min="${safe(dayOffset(0))}" value="${safe(startInit)}"></label>
+          <label class="field">Selesai sewa<input type="date" id="interopTo" name="endDate" required min="${safe(dayOffset(0))}" value="${safe(endInit)}"></label>
+          <label class="field">Kendaraan<select id="interopType" name="type"><option value="mobil">Mobil</option><option value="motor">Motor</option></select></label>
+          <button type="submit" class="btn interop-submit">Perbarui pilihan <span aria-hidden="true">↗</span></button>
+          <p id="interopFormMessage" class="interop-form-message" role="status"></p>
+        </form>
+        <div class="interop-sources" aria-label="Kondisi sumber data">
+          <span>DATA DARI API</span>
+          <div id="interopSourceHotel"><b>JogjaStay</b><small>Menyiapkan…</small></div>
+          <div id="interopSourceWisata"><b>Wisata Jogja</b><small>Menyiapkan…</small></div>
+          <div id="interopSourceTransport"><b>JogjaTrans</b><small>Menyiapkan…</small></div>
+        </div>
+        <div class="interop-workspace">
+          <section class="interop-explore" aria-label="Pilihan perjalanan">
+            <div class="interop-step-heading"><div><span class="eyebrow">JELAJAHI PILIHAN</span><h2 id="interopHeading">Pilih penginapan</h2><p id="interopSubheading">Mulai dari tempat menginap, lalu tambahkan destinasi dan kendaraan.</p></div><span id="interopResultCount" class="interop-count">—</span></div>
+            <div class="interop-tabs" role="tablist" aria-label="Jenis layanan">
+              <button type="button" role="tab" aria-selected="true" id="interopTabHotel" aria-controls="interopResults" class="is-active" data-interop-tab="hotel"><span>01</span> Hotel</button>
+              <button type="button" role="tab" aria-selected="false" id="interopTabWisata" aria-controls="interopResults" data-interop-tab="wisata"><span>02</span> Wisata</button>
+              <button type="button" role="tab" aria-selected="false" id="interopTabTransport" aria-controls="interopResults" data-interop-tab="transport"><span>03</span> Rental</button>
+            </div>
+            <div class="interop-search"><label for="interopSearch">Cari dalam daftar</label><input id="interopSearch" type="search" placeholder="Cari nama atau wilayah..." autocomplete="off"></div>
+            <div id="interopResults" class="interop-results" role="tabpanel" aria-labelledby="interopTabHotel" aria-live="polite">Mengambil data layanan…</div>
+            <div id="interopMoreWrap" class="interop-more-wrap" hidden><button type="button" class="btn btn-outline" id="interopMore">Tampilkan pilihan lainnya</button></div>
+          </section>
+          <aside class="interop-plan" aria-label="Ringkasan pilihan">
+            <div class="interop-plan-top"><span class="eyebrow">RENCANA PERJALANAN</span><h2>Pilihanmu, satu tempat.</h2><p>Susun kombinasi hotel, wisata, dan rental sebelum melanjutkan ke masing-masing layanan.</p></div>
+            <div class="interop-plan-region"><span>WILAYAH</span><strong id="interopPlanRegion">Sleman</strong><small id="interopPlanDates"></small></div>
+            <div id="interopPlanItems" class="interop-plan-items"></div>
+            <div class="interop-plan-actions"><button class="btn btn-block" type="button" id="interopCopy" disabled>Salin rencana <span aria-hidden="true">↗</span></button><button type="button" class="interop-clear" id="interopClear">Hapus pilihan</button><p id="interopCopyInfo" role="status"></p><textarea id="interopCopyFallback" readonly hidden aria-label="Teks rencana untuk disalin"></textarea></div>
+            <div class="interop-partner-links"><span>LANJUTKAN DI LAYANAN RESMI</span><a href="https://jogjastay-hotel-service.jogjawisata.workers.dev" target="_blank" rel="noopener noreferrer">JogjaStay <span aria-hidden="true">↗</span></a><a href="https://wisata-jogja-ten.vercel.app" target="_blank" rel="noopener noreferrer">Wisata Jogja <span aria-hidden="true">↗</span></a><a href="/mobil" id="interopRentalLink">Katalog rental JogjaTrans <span aria-hidden="true">↗</span></a></div>
+          </aside>
+        </div>
+        <div class="interop-disclaimer"><strong>Bagaimana interoperabilitasnya bekerja?</strong><p>Hotel dan wisata dicocokkan berdasarkan <strong>kabupaten/kota</strong>, bukan jarak atau waktu tempuh. Harga dan ketersediaan kamar atau tiket harus diperiksa pada layanan penyedianya. Hanya stok serta tarif rental yang dibaca berdasarkan tanggal dari JogjaTrans. Menyusun rencana di sini <strong>tidak membuat reservasi</strong>.</p></div>
+      </div></section>`;
+
+    const state={
+      region:'Sleman',from:startInit,to:endInit,type:'mobil',tab:'hotel',
+      hotels:[],wisata:[],transport:[],selectedHotel:null,selectedWisata:[],selectedTransport:null,
+      status:{hotel:'loading',wisata:'loading',transport:'loading'},errors:{},showAll:false
+    };
+    let sequence=0;
+    const sourceIds={hotel:'interopSourceHotel',wisata:'interopSourceWisata',transport:'interopSourceTransport'};
+    const labels={hotel:'Hotel JogjaStay',wisata:'Destinasi Wisata Jogja',transport:'Kendaraan JogjaTrans'};
+    const nouns={hotel:'hotel',wisata:'destinasi',transport:'kendaraan'};
+    const getRows=type=>type==='hotel'?state.hotels:type==='wisata'?state.wisata:state.transport;
+    const itemId=(type,item)=>String(type==='hotel'?item.hotelId:type==='wisata'?item.destinationId:item.id);
+    const chosen=(type,id)=>type==='hotel'?String(state.selectedHotel)===String(id):type==='wisata'?state.selectedWisata.includes(String(id)):String(state.selectedTransport)===String(id);
+    const statusText=type=>state.status[type]==='loading'?'Memuat…':state.status[type]==='error'?'Tidak terhubung':`${getRows(type).length} ${nouns[type]}`;
+    const statusClass=type=>`interop-source-${state.status[type]}`;
+    function renderSources(){
+      for(const type of ['hotel','wisata','transport']){
+        const el=$('#'+sourceIds[type]);el.className=statusClass(type);
+        const small=el.querySelector('small');small.textContent=statusText(type);
+      }
+    }
+    const feeLabel=raw=>{
+      if(raw===null||raw===undefined||String(raw).trim()==='')return '';
+      const n=Number(raw);return Number.isFinite(n)&&n>=0?money(n):'';
+    };
+    const stringVal=(val,fallback='')=>String(val===null||val===undefined?fallback:val);
+    function renderResults(){
+      const type=state.tab,term=$('#interopSearch').value.trim().toLocaleLowerCase('id-ID');
+      const list=getRows(type).filter(x=>(stringVal(x.name)+' '+stringVal(x.area)+' '+stringVal(x.city)+' '+stringVal(x.category)).toLocaleLowerCase('id-ID').includes(term));
+      const shown=state.showAll?list:list.slice(0,12);
+      $('#interopHeading').textContent=type==='hotel'?'Temukan tempat menginap':type==='wisata'?'Tempat yang ingin kamu kunjungi':'Pilih kendaraan perjalanan';
+      $('#interopSubheading').textContent=type==='hotel'?'Penginapan dari JogjaStay, sesuai wilayah yang dipilih.':type==='wisata'?'Pilih hingga tiga tempat wisata untuk satu rencana.':'Stok dan tarif dari JogjaTrans sesuai periode sewa.';
+      $('#interopResultCount').textContent=state.status[type]==='ready'?`${list.length} pilihan`:'—';
+      $('#interopResults').setAttribute('aria-labelledby','interopTab'+type[0].toUpperCase()+type.slice(1));
+      renderSources();
+      if(state.status[type]==='loading'){$('#interopResults').innerHTML='<div class="interop-placeholder">Memuat data dari layanan terkait…</div>';}
+      else if(state.status[type]==='error'){$('#interopResults').innerHTML=`<div class="interop-placeholder interop-error"><strong>Data ${safe(labels[type])} belum bisa dimuat.</strong><p>${safe(state.errors[type]||'Layanan tidak dapat dihubungi.')}</p><button type="button" class="btn btn-outline" id="interopRetry">Coba lagi</button></div>`;}
+      else if(!shown.length){$('#interopResults').innerHTML=`<div class="interop-placeholder">${term?'Tidak ada hasil untuk pencarian ini.':'Belum ada pilihan yang tersedia untuk wilayah dan periode tersebut.'}</div>`;}
+      else {
+        $('#interopResults').innerHTML=shown.map((item,index)=>{
+          const id=itemId(type,item),active=chosen(type,id);
+          const meta=type==='hotel'?[item.area,item.city].filter(Boolean).join(' · '):type==='wisata'?stringVal(item.city):`${stringVal(item.unitsAvailable,'0')} unit tersedia · ${item.type==='motor'?'Motor':'Mobil'}`;
+          const price=type==='transport'?`${money(item.dailyPrice)} / hari`:type==='wisata'?(feeLabel(item.price)?`Tarif API: ${feeLabel(item.price)}`:''):'';
+          const subtitle=type==='wisata'&&item.description?String(item.description).slice(0,155):'';
+          return `<button type="button" class="interop-option${active?' is-selected':''}" data-interop-pick="${safe(id)}" aria-pressed="${active}">
+            <span class="interop-option-number">${String(index+1).padStart(2,'0')}</span>
+            <span class="interop-option-detail"><strong>${safe(item.name)}</strong><small>${safe(meta)}</small>${subtitle?`<span class="interop-option-subtitle">${safe(subtitle)}</span>`:''}</span>
+            <span class="interop-option-aside">${price?`<b>${safe(price)}</b>`:''}<em>${active?'Dipilih':'Pilih +'}</em></span>
+          </button>`;
+        }).join('');
+      }
+      $('#interopMoreWrap').hidden=state.status[type]!=='ready'||list.length<=12||state.showAll;
+      $('#interopMore').textContent=`Tampilkan semua ${list.length} pilihan`;
+    }
+    function renderPlan(){
+      $('#interopPlanRegion').textContent=state.region;
+      $('#interopPlanDates').textContent=`${state.from} s.d. ${state.to}`;
+      const hotel=state.hotels.find(x=>String(x.hotelId)===state.selectedHotel);
+      const places=state.selectedWisata.map(id=>state.wisata.find(x=>String(x.destinationId)===id)).filter(Boolean);
+      const vehicle=state.transport.find(x=>String(x.id)===state.selectedTransport);
+      const sections=[
+        {step:'01',name:'Hotel',value:hotel?.name,detail:hotel?[hotel.area,hotel.city].filter(Boolean).join(' · '):'Belum dipilih',type:'hotel'},
+        {step:'02',name:'Wisata',value:places.map(x=>x.name).join(', '),detail:places.length?`${places.length} destinasi dipilih`:'Belum dipilih',type:'wisata'},
+        {step:'03',name:'Rental',value:vehicle?.name,detail:vehicle?`${money(vehicle.dailyPrice)} / hari · ${vehicle.unitsAvailable} unit tersedia`:'Belum dipilih',type:'transport'}
+      ];
+      $('#interopPlanItems').innerHTML=sections.map(x=>`<div class="interop-plan-entry"><span class="interop-entry-number">${x.step}</span><div><small>${safe(x.name)}</small><strong>${safe(x.value||'Belum dipilih')}</strong><p>${safe(x.detail)}</p></div><button type="button" data-interop-go="${x.type}" aria-label="Ubah pilihan ${safe(x.name)}">Ubah</button></div>`).join('');
+      const count=(hotel?1:0)+places.length+(vehicle?1:0);
+      $('#interopCopy').disabled=count===0;
+      $('#interopRentalLink').href=vehicle?itemHref(vehicle,state.from,state.to,false):(state.type==='motor'?'/motor':'/mobil');
+      $('#interopCopyInfo').textContent='';
+    }
+    function selectTab(type){
+      if(!['hotel','wisata','transport'].includes(type))return;
+      state.tab=type;state.showAll=false;
+      $('#interopSearch').value='';
+      for(const button of $$('[data-interop-tab]')){
+        const active=button.dataset.interopTab===type;
+        button.classList.toggle('is-active',active);button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;
+      }
+      renderResults();
+    }
+    async function refresh(){
+      const region=$('#interopRegion').value,from=$('#interopFrom').value,to=$('#interopTo').value,type=$('#interopType').value;
+      const days=Math.round((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000)+1;
+      if(!regions.includes(region)||!from||!to||!Number.isInteger(days)||days<1||days>30||from<dayOffset(0)){
+        $('#interopFormMessage').textContent='Pilih wilayah dan rentang tanggal yang valid (1–30 hari, tidak di masa lalu).';return;
+      }
+      $('#interopFormMessage').textContent='';
+      if(region!==state.region){state.selectedHotel=null;state.selectedWisata=[];}
+      if(from!==state.from||to!==state.to||type!==state.type){state.selectedTransport=null;}
+      state.region=region;state.from=from;state.to=to;state.type=type;
+      state.status={hotel:'loading',wisata:'loading',transport:'loading'};
+      state.hotels=[];state.wisata=[];state.transport=[];state.errors={};state.showAll=false;
+      const thisSeq=++sequence;
+      renderResults();renderPlan();
+      const specs=[
+        {type:'hotel',url:'/api/v1/integrations/hotels?city='+encodeURIComponent(region),field:'hotels'},
+        {type:'wisata',url:'/api/v1/integrations/wisata?region='+encodeURIComponent(region),field:'destinations'},
+        {type:'transport',url:'/api/v1/rentals/vehicles?'+new URLSearchParams({startDate:from,endDate:to,type,withDriver:'false'}),field:'vehicles'}
+      ];
+      await Promise.all(specs.map(async spec=>{
+        try{
+          const result=await api(spec.url);
+          if(thisSeq!==sequence)return;
+          if(!Array.isArray(result[spec.field]))throw new Error('Format respons layanan tidak sesuai.');
+          const values=result[spec.field];
+          state[spec.type]=spec.type==='transport'?values.filter(v=>v.available&&Number(v.unitsAvailable)>0).sort((a,b)=>a.dailyPrice-b.dailyPrice):values;
+          state.status[spec.type]='ready';
+          if(spec.type==='hotel'&&!state.hotels.some(x=>String(x.hotelId)===state.selectedHotel))state.selectedHotel=null;
+          if(spec.type==='wisata')state.selectedWisata=state.selectedWisata.filter(id=>state.wisata.some(x=>String(x.destinationId)===id));
+          if(spec.type==='transport'&&!state.transport.some(x=>String(x.id)===state.selectedTransport))state.selectedTransport=null;
+        }catch(e){
+          if(thisSeq!==sequence)return;
+          state[spec.type]=[];state.status[spec.type]='error';state.errors[spec.type]=e.message||'Layanan tidak tersedia.';
+        }
+        renderResults();renderPlan();
+      }));
+    }
+    $('#interopForm').addEventListener('submit',e=>{e.preventDefault();void refresh()});
+    $$('#interopRegion, #interopType').forEach(el=>el.addEventListener('change',()=>{void refresh()}));
+    $('#interopSearch').addEventListener('input',()=>{state.showAll=false;renderResults()});
+    $('#interopResults').addEventListener('click',e=>{
+      if(e.target.closest('#interopRetry')){void refresh();return;}
+      const button=e.target.closest('[data-interop-pick]');if(!button)return;
+      const type=state.tab,id=button.dataset.interopPick;
+      if(!getRows(type).some(item=>itemId(type,item)===id))return;
+      if(type==='hotel')state.selectedHotel=state.selectedHotel===id?null:id;
+      if(type==='wisata'){
+        if(state.selectedWisata.includes(id))state.selectedWisata=state.selectedWisata.filter(x=>x!==id);
+        else if(state.selectedWisata.length<3)state.selectedWisata=[...state.selectedWisata,id];
+        else{$('#interopFormMessage').textContent='Maksimal tiga destinasi dalam satu rencana. Hapus satu pilihan sebelum menambah.';return;}
+      }
+      if(type==='transport')state.selectedTransport=state.selectedTransport===id?null:id;
+      $('#interopFormMessage').textContent='';renderResults();renderPlan();
+    });
+    const tabButtons=$$('[data-interop-tab]');
+    tabButtons.forEach((button,index)=>{
+      button.addEventListener('click',()=>selectTab(button.dataset.interopTab));
+      button.addEventListener('keydown',event=>{
+        if(!['ArrowRight','ArrowLeft','Home','End'].includes(event.key))return;
+        event.preventDefault();
+        const next=event.key==='Home'?0:event.key==='End'?tabButtons.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabButtons.length)%tabButtons.length;
+        tabButtons[next].focus();selectTab(tabButtons[next].dataset.interopTab);
+      });
+    });
+    $('#interopMore').addEventListener('click',()=>{state.showAll=true;renderResults()});
+    $('#interopPlanItems').addEventListener('click',e=>{
+      const btn=e.target.closest('[data-interop-go]');if(!btn)return;
+      selectTab(btn.dataset.interopGo);document.querySelector('.interop-explore')?.scrollIntoView({behavior:'smooth',block:'start'});
+    });
+    $('#interopClear').addEventListener('click',()=>{
+      state.selectedHotel=null;state.selectedWisata=[];state.selectedTransport=null;
+      $('#interopCopyFallback').hidden=true;renderResults();renderPlan();
+    });
+    $('#interopCopy').addEventListener('click',async()=>{
+      const hotel=state.hotels.find(x=>String(x.hotelId)===state.selectedHotel);
+      const spots=state.selectedWisata.map(id=>state.wisata.find(x=>String(x.destinationId)===id)).filter(Boolean);
+      const vehicle=state.transport.find(x=>String(x.id)===state.selectedTransport);
+      const lines=[
+        'RENCANA JELAJAH JOGJA',`Wilayah: ${state.region}`,`Periode rental: ${state.from} s.d. ${state.to}`,
+        `Hotel (JogjaStay): ${hotel?hotel.name+' ['+hotel.hotelId+']':'Belum dipilih'}`,
+        `Destinasi (Wisata Jogja): ${spots.map(x=>x.name+' ['+x.destinationId+']').join(', ')||'Belum dipilih'}`,
+        `Kendaraan (JogjaTrans): ${vehicle?vehicle.name+' ['+vehicle.id+']':'Belum dipilih'}`,
+        ...(vehicle?[`Tarif rental: ${money(vehicle.dailyPrice)} per hari`,`Perkiraan total rental: ${money(vehicle.totalPrice)}`]:[]),
+        'Catatan: Rencana ini bukan reservasi. Periksa ketersediaan dan tarif akhir pada masing-masing layanan.'
+      ];
+      const text=lines.join('\n');
+      try{await navigator.clipboard.writeText(text);$('#interopCopyInfo').textContent='Rencana tersalin. Kamu bisa membagikannya atau menyimpannya.';$('#interopCopyFallback').hidden=true;}
+      catch{const area=$('#interopCopyFallback');area.hidden=false;area.value=text;area.focus();area.select();$('#interopCopyInfo').textContent='Salin teks rencana dari kotak di bawah.';}
+    });
+    selectTab('hotel');renderPlan();void refresh();
   }
 
   function login(){
