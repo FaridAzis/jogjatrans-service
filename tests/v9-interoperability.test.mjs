@@ -28,7 +28,7 @@ test('Three real service APIs, add-ons linked without fabricated transactions',(
 });
 
 test('Empty hotel API response is visible and retryable, not disguised as no hotels in the region',()=>{
-  assert.match(app,/state\.status\[spec\.type\]=state\[spec\.type\]\.length\?'ready':'empty'/);
+  assert.match(app,/state\.status\[spec\.type\]=state\[collectionKey\]\.length\?'ready':'empty'/);
   assert.match(app,/berhasil dihubungi, tetapi tidak mengembalikan pilihan/);
   assert.match(app,/state\.status\[type\]==='empty'/);
   assert.match(app,/id="interopRetry"/);
