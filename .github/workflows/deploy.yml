@@ -52,6 +52,8 @@ jobs:
         run: BASE_URL=https://jogjatrans-service.jogjawisata.workers.dev node tests/crs-smoke.mjs
       - name: Verify rental add-on UI after deployment (API writes mocked)
         run: node tests/addons-browser-smoke.mjs
+      - name: Verify staff dashboard in Chromium (mock writes)
+        run: node tests/staff-dashboard-browser-smoke.mjs
       - name: Upload browser failure screenshot
         if: failure()
         uses: actions/upload-artifact@v4
