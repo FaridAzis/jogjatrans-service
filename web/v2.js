@@ -487,21 +487,23 @@
         {type:'transport',url:'/api/v1/rentals/vehicles?'+new URLSearchParams({startDate:from,endDate:to,type,withDriver:'false'}),field:'vehicles'}
       ];
       await Promise.all(specs.map(async spec=>{
+        // Hotel uses state.hotels (plural), unlike state.wisata/state.transport.
+        const collectionKey=spec.type==='hotel'?'hotels':spec.type;
         try{
           const result=spec.type==='hotel'?await loadHotelWithRecovery(spec.url,region):await api(spec.url,{cache:'no-store'});
           if(thisSeq!==sequence)return;
           if(!Array.isArray(result[spec.field]))throw new Error('Format respons layanan tidak sesuai.');
           const values=result[spec.field];
-          state[spec.type]=spec.type==='transport'?values.filter(v=>v.available&&Number(v.unitsAvailable)>0).sort((a,b)=>a.dailyPrice-b.dailyPrice):values;
+          state[collectionKey]=spec.type==='transport'?values.filter(v=>v.available&&Number(v.unitsAvailable)>0).sort((a,b)=>a.dailyPrice-b.dailyPrice):values;
           if(spec.type==='transport'&&relatedVehicleId&&!state.selectedTransport&&state.transport.some(v=>String(v.id)===relatedVehicleId))state.selectedTransport=relatedVehicleId;
-          state.status[spec.type]=state[spec.type].length?'ready':'empty';
+          state.status[spec.type]=state[collectionKey].length?'ready':'empty';
           if(!values.length)state.errors[spec.type]=`${labels[spec.type]} berhasil dihubungi, tetapi tidak mengembalikan pilihan untuk ${region}. Ini bukan berarti layanan tidak memiliki data; periksa filter atau coba muat ulang.`;
           if(spec.type==='hotel'&&!state.hotels.some(x=>String(x.hotelId)===state.selectedHotel))state.selectedHotel=null;
           if(spec.type==='wisata')state.selectedWisata=state.selectedWisata.filter(id=>state.wisata.some(x=>String(x.destinationId)===id));
           if(spec.type==='transport'&&!state.transport.some(x=>String(x.id)===state.selectedTransport))state.selectedTransport=null;
         }catch(e){
           if(thisSeq!==sequence)return;
-          state[spec.type]=[];state.status[spec.type]='error';state.errors[spec.type]=e.message||'Layanan tidak tersedia.';
+          state[collectionKey]=[];state.status[spec.type]='error';state.errors[spec.type]=e.message||'Layanan tidak tersedia.';
         }
         renderResults();renderPlan();
       }));
