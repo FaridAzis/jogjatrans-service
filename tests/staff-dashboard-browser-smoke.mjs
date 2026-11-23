@@ -60,9 +60,23 @@ try{
   await page.locator('#dashboardRoot [data-mark-paid]').waitFor({timeout:15000});
   assert.equal(await page.locator('#dashboardRoot [data-save]').count(),1);
   await page.locator('#dashboardRoot [data-save]').click();
-  await page.getByText('Pilih status yang berbeda dari status saat ini.').waitFor();
+  await page.getByText('Pilih status baru sebelum menyimpan perubahan.').waitFor();
   await page.locator('#dashboardRoot [data-mark-paid]').click();
-  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent?.includes('Pembayaran terverifikasi'),null,{timeout:10000});
+  assert.equal(paymentCalls,0,'Opening a payment review must never write');
+  assert.equal(await page.locator('.staff-payment-review').isVisible(),true);
+  assert.equal(await page.locator('[data-payment-confirm]').isDisabled(),true);
+  const review=await page.locator('.staff-payment-review').innerText();
+  assert.match(review,/600.000/);
+  assert.match(review,/Transfer/);
+  // Cancelling must not write to the real API either.
+  await page.locator('[data-payment-cancel]').click();
+  assert.equal(paymentCalls,0);
+  assert.equal(await page.locator('.staff-payment-review').isVisible(),false);
+  await page.locator('#dashboardRoot [data-mark-paid]').click();
+  await page.locator('[data-payment-checked]').check();
+  assert.equal(await page.locator('[data-payment-confirm]').isEnabled(),true);
+  await page.locator('[data-payment-confirm]').click();
+  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent?.includes('Pembayaran berhasil diverifikasi'),null,{timeout:10000});
   assert.equal(paymentCalls,1,'Payment write must be mocked and invoked once');
   assert.equal(statusCalls,0,'No unwanted status changes');
   assert.deepEqual(errors,[],'No uncaught browser JavaScript errors');

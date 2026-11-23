@@ -40,18 +40,18 @@ test('Hotel respons 502 sementara dipulihkan tanpa merusak Wisata/Rental',async(
 test('Hotel seluruh retry kosong menimbulkan error; tidak dianggap daftar 0 yang sukses',async()=>{
  let calls=0;
  const fn=make(async()=>{calls++;return {city:'Sleman',hotels:[],total:0}});
- await assert.rejects(fn(url,'Sleman'),/mengembalikan 0 hotel/);
+ await assert.rejects(fn(url,'Sleman'),/Belum ada daftar hotel/);
  assert.equal(calls,3);
- assert.match(js,/Coba muat ulang/);
+ assert.match(js,/Silakan muat ulang pilihan/);
 });
 
 test('Hotel salah wilayah dan format rusak ditolak',async()=>{
  const mismatch=make(async()=>({city:'Bantul',hotels:[hotel('Bantul')],total:1}));
- await assert.rejects(mismatch(url,'Sleman'),/wilayah berbeda/);
+ await assert.rejects(mismatch(url,'Sleman'),/Informasi hotel untuk Sleman belum sesuai/);
  const corrupt=make(async()=>({city:'Sleman',hotels:[{hotelId:'',name:'x',city:'Sleman'}],total:1}));
- await assert.rejects(corrupt(url,'Sleman'),/tidak valid/);
+ await assert.rejects(corrupt(url,'Sleman'),/Sebagian informasi hotel belum sesuai/);
  const count=make(async()=>({city:'Sleman',hotels:[hotel('Sleman')],total:0}));
- await assert.rejects(count(url,'Sleman'),/Jumlah hotel tidak konsisten/);
+ await assert.rejects(count(url,'Sleman'),/Daftar hotel belum dapat ditampilkan/);
 });
 
 test('HTTP 400 tidak dicoba ulang tanpa alasan',async()=>{

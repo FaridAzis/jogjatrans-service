@@ -174,11 +174,11 @@
     document.title='JogjaTrans — Jelajah Jogja, Sesukamu';
     main.innerHTML=`<section class="home-hero"><div class="container hero-grid"><div class="hero-copy"><span class="eyebrow light">DARI JOGJA, UNTUK SETIAP PERJALANAN</span><h1>Jelajah Jogja,<br><em>sesukamu.</em></h1><p>Sudut kota, jalanan heritage, hingga bentang alam istimewa. Temukan kendaraan yang tepat untuk setiap rencana perjalananmu.</p><div class="hero-actions">${buttonLink('Jelajahi Rental Mobil','/mobil','btn btn-ivory')}${buttonLink('Cari Rental Motor','/motor','btn btn-outline btn-ivory')}</div></div><div class="hero-visual"><div class="hero-arch"></div><div class="hero-photo" id="heroPhoto"><span class="photo-fallback">JogjaTrans</span></div><div class="hero-stamp"><small>YOGYAKARTA, INDONESIA</small><strong>Temukan ceritamu.</strong></div><span class="hero-kicker">A DIFFERENT WAY TO EXPLORE</span></div></div></section>
     <div class="container search-overlap"><div class="search-panel"><div class="search-panel-head"><strong>Cari kendaraan untuk perjalananmu</strong><small>Atur tanggal dan langsung jelajahi pilihan.</small></div><form class="search-bar" id="quickSearch"><label class="field">Kendaraan<select name="type"><option value="mobil">Rental Mobil</option><option value="motor">Rental Motor</option></select></label><label class="field">Kategori<select name="category" id="quickCategory"><option value="all">Semua kategori</option></select></label><label class="field">Mulai sewa<input name="startDate" type="date" required value="${safe(startInit)}" min="${dayOffset(0)}"></label><label class="field">Selesai sewa<input name="endDate" type="date" required value="${safe(endInit)}" min="${dayOffset(0)}"></label><button class="btn" type="submit">Cari Kendaraan ↗</button></form></div></div>
-    <section class="section"><div class="container"><div class="section-heading"><div><span class="eyebrow">SESUAI RENCANA PERJALANAN</span><h2 class="section-title">Satu kota, banyak cara menjelajah.</h2></div><p>Pilih mulai dari motor praktis untuk berkeliling kota sampai mobil keluarga untuk berangkat bersama.</p></div><div class="category-grid"><a class="category-card" href="/motor?category=matic"><span class="category-icon">◇</span><span class="arrow">↗</span><div><h3>Motor Matic</h3><p>10 model · untuk keliling kota</p></div></a><a class="category-card" href="/motor?category=maxi"><span class="category-icon">◉</span><span class="arrow">↗</span><div><h3>Motor Maxi</h3><p>10 model · lebih leluasa</p></div></a><a class="category-card" href="/mobil?category=mpv"><span class="category-icon">▣</span><span class="arrow">↗</span><div><h3>Mobil Keluarga</h3><p>10 model · pergi bersama</p></div></a><a class="category-card" href="/mobil?category=premium"><span class="category-icon">✧</span><span class="arrow">↗</span><div><h3>Mobil Premium</h3><p>10 model · perjalanan istimewa</p></div></a></div></div></section>
+    <section class="section"><div class="container"><div class="section-heading"><div><span class="eyebrow">SESUAI RENCANA PERJALANAN</span><h2 class="section-title">Satu kota, banyak cara menjelajah.</h2></div><p>Pilih mulai dari motor praktis untuk berkeliling kota sampai mobil keluarga untuk berangkat bersama.</p></div><div class="category-grid"><a class="category-card" href="/motor?category=matic"><span class="category-icon">◇</span><span class="arrow">↗</span><div><h3>Motor Matic</h3><p>Praktis untuk berkeliling kota</p></div></a><a class="category-card" href="/motor?category=maxi"><span class="category-icon">◉</span><span class="arrow">↗</span><div><h3>Motor Maxi</h3><p>Nyaman untuk perjalanan lebih jauh</p></div></a><a class="category-card" href="/mobil?category=mpv"><span class="category-icon">▣</span><span class="arrow">↗</span><div><h3>Mobil Keluarga</h3><p>Ruang lega untuk keluarga</p></div></a><a class="category-card" href="/mobil?category=premium"><span class="category-icon">✧</span><span class="arrow">↗</span><div><h3>Mobil Premium</h3><p>Kenyamanan untuk berbagai agenda</p></div></a></div></div></section>
     <section class="section paper-section"><div class="container"><div class="section-heading"><div><span class="eyebrow">PILIHAN ARMADA</span><h2 class="section-title">Temukan kendaraan favoritmu.</h2></div>${buttonLink('Lihat Semua Mobil','/mobil','btn btn-outline btn-sm')}</div><div class="vehicle-grid" id="featuredVehicles"><div class="empty-state"><p>Memuat armada pilihan…</p></div></div></div></section>
-    <section class="section"><div class="container editorial"><div class="editorial-visual"><span class="watermark">JT</span><span class="caption-box">Dari Malioboro,<br>sampai ke mana pun.</span></div><div class="editorial-copy"><span class="eyebrow">DIBUAT UNTUK JOGJA</span><h2 class="section-title">Perjalanan yang terasa lebih personal.</h2><p>Jogja punya banyak cara untuk dikenang. Katalog kami membantu memilih kendaraan berdasarkan kebutuhan, periode sewa, dan gaya perjalanan, dengan proses reservasi yang mudah dipahami.</p><div class="feature-list"><div class="feature-line"><span class="feature-number">01</span><div><strong>Pilihan sesuai kebutuhan</strong><small>Motor harian, mobil keluarga, SUV, hingga rombongan.</small></div></div><div class="feature-line"><span class="feature-number">02</span><div><strong>Harga dan durasi jelas</strong><small>Perhitungan berdasarkan hari sewa dan opsi sopir untuk mobil.</small></div></div><div class="feature-line"><span class="feature-number">03</span><div><strong>Pemesanan mudah dicek</strong><small>Simpan kode reservasi dan akses privat untuk melihat status.</small></div></div></div>${buttonLink('Mulai Jelajah','/mobil')}</div></div></section>
+    <section class="section"><div class="container editorial"><div class="editorial-visual"><span class="watermark">JT</span><span class="caption-box">Dari Malioboro,<br>sampai ke mana pun.</span></div><div class="editorial-copy"><span class="eyebrow">DIBUAT UNTUK JOGJA</span><h2 class="section-title">Perjalanan yang terasa lebih personal.</h2><p>Jogja punya banyak cara untuk dikenang. Katalog kami membantu memilih kendaraan berdasarkan kebutuhan, periode sewa, dan gaya perjalanan, dengan proses reservasi yang mudah dipahami.</p><div class="feature-list"><div class="feature-line"><span class="feature-number">01</span><div><strong>Pilihan sesuai kebutuhan</strong><small>Motor harian, mobil keluarga, SUV, hingga rombongan.</small></div></div><div class="feature-line"><span class="feature-number">02</span><div><strong>Harga dan durasi jelas</strong><small>Perhitungan berdasarkan hari sewa dan opsi sopir untuk mobil.</small></div></div><div class="feature-line"><span class="feature-number">03</span><div><strong>Pemesanan mudah dicek</strong><small>Cek status kapan saja dengan kode booking dan nomor HP pemesan.</small></div></div></div>${buttonLink('Mulai Jelajah','/mobil')}</div></div></section>
     <section class="section paper-section"><div class="container"><div class="section-heading"><div><span class="eyebrow">TIGA LANGKAH MUDAH</span><h2 class="section-title">Dari rencana ke perjalanan.</h2></div></div><div class="steps-grid"><div class="step-card"><span class="step-num">01</span><h3>Pilih kendaraan</h3><p>Jelajahi kategori mobil atau motor dan tentukan kendaraan yang paling cocok.</p></div><div class="step-card"><span class="step-num">02</span><h3>Tentukan periode</h3><p>Isi tanggal sewa, periksa harga, dan pilih lepas kunci atau sopir untuk mobil.</p></div><div class="step-card"><span class="step-num">03</span><h3>Simpan reservasi</h3><p>Dapatkan kode booking, lalu cek status reservasi memakai nomor HP pemesan.</p></div></div></div></section>
-    <section class="section-tight"><div class="container"><div class="cta-banner"><div><span class="eyebrow light">PENAWARAN SETELAH RENTAL</span><h2>Sewa kendaraan dulu, opsi tambahan belakangan.</h2><p>Setelah reservasi rental tercatat, kamu bisa melihat rekomendasi Hotel JogjaStay dan Wisata Jogja langsung pada halaman konfirmasi.</p></div>${buttonLink('Pilih Rental Mobil','/mobil','btn btn-ivory')}</div></div></section>`;
+    <section class="section-tight"><div class="container"><div class="cta-banner"><div><span class="eyebrow light">PENAWARAN SETELAH RENTAL</span><h2>Sewa kendaraan, lalu lengkapi perjalananmu.</h2><p>Sesudah memesan kendaraan, temukan hotel dan tempat wisata sesuai wilayah tujuan. Lanjutkan pemesanan langsung di aplikasi mitra.</p></div>${buttonLink('Pilih Rental Mobil','/mobil','btn btn-ivory')}</div></div></section>`;
     const quick=$('#quickSearch');
     function updateQuick(){const select=$('#quickCategory');select.replaceChildren(new Option('Semua kategori','all'),...CATEGORY[quick.elements.type.value].map(([v,label])=>new Option(label,v)))}
     quick.elements.type.addEventListener('change',updateQuick);updateQuick();
@@ -248,6 +248,32 @@
   // This function only calls public read-only partner APIs; booking stays with each provider.
   // Saved add-on interests are optional, scoped to this already-created rental.
   // Hotel and Wisata bookings/payments remain on their own provider services.
+  // One safe handoff contract for both the confirmation page and later booking lookup.
+  // Never include customer identity, booking credential, or payment data in partner URLs.
+  function providerOfferUrl(kind,id,from,to,region){
+    const validDay=day=>typeof day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+      !Number.isNaN(Date.parse(day+'T00:00:00Z')) &&
+      new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
+    if(kind!=='hotel'&&kind!=='wisata')return null;
+    const resource=String(id??'').trim();
+    if(kind==='hotel'?!/^[A-Za-z0-9_-]{1,60}$/.test(resource):!/^[1-9]\d{0,14}$/.test(resource))return null;
+    const target=new URL(kind==='hotel'
+      ?'https://jogjastay-hotel-service.jogjawisata.workers.dev/'
+      :'https://wisata-jogja-ten.vercel.app/');
+    if(kind==='hotel'){
+      target.searchParams.set('hotelId',resource);
+      if(validDay(from)&&validDay(to)&&to>=from){
+        const checkout=new Date(Date.parse(to+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+        target.searchParams.set('checkIn',from);target.searchParams.set('checkOut',checkout);
+      }
+    }else{
+      target.searchParams.set('destinationId',resource);
+      if(validDay(from))target.searchParams.set('visitDate',from);
+    }
+    const allowed=['Kota Yogyakarta','Sleman','Bantul','Gunungkidul','Kulon Progo'];
+    if(allowed.includes(region))target.searchParams.set('region',region);
+    return target.href;
+  }
   function loadPostRentalOffers(root,bookingId,accessToken,initialPayment,rentalStart,rentalEnd){
     const panel=root.querySelector('#rentalPartnerOffers');if(!panel)return;
     const region=panel.querySelector('#partnerOfferRegion');
@@ -261,40 +287,20 @@
     const feedback=panel.querySelector('#partnerOfferSaveFeedback');
     const hotelContinue=panel.querySelector('#partnerOfferHotelContinue');
     const wisataContinue=panel.querySelector('#partnerOfferWisataContinue');
-    // Rental end date is inclusive; Hotel checkout is the following day.
-    // Only public provider resource IDs, dates and region are passed to partners.
-    const validDay=day=>typeof day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
-      !Number.isNaN(Date.parse(day+'T00:00:00Z')) &&
-      new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
-    const startDay=validDay(rentalStart)?rentalStart:null;
-    const checkoutDay=validDay(rentalEnd)?new Date(Date.parse(rentalEnd+'T00:00:00Z')+86400000).toISOString().slice(0,10):null;
-    const deepLink=(kind,id)=>{
-      const dest=new URL(kind==='hotel'
-        ? 'https://jogjastay-hotel-service.jogjawisata.workers.dev/'
-        : 'https://wisata-jogja-ten.vercel.app/');
-      if(kind==='hotel'){
-        dest.searchParams.set('hotelId',String(id));
-        if(startDay&&checkoutDay&&checkoutDay>startDay){
-          dest.searchParams.set('checkIn',startDay);
-          dest.searchParams.set('checkOut',checkoutDay);
-        }
-      }else{
-        dest.searchParams.set('destinationId',String(id));
-        if(startDay)dest.searchParams.set('visitDate',startDay);
-      }
-      if(region.value)dest.searchParams.set('region',region.value);
-      return dest.href;
-    };
+    const deepLink=(kind,id)=>providerOfferUrl(kind,id,rentalStart,rentalEnd,region.value);
     const updatePartnerLinks=()=>{
-      hotelContinue.hidden=!selectedHotel;
-      if(selectedHotel){
-        hotelContinue.href=deepLink('hotel',selectedHotel.id);
+      const hotelHref=selectedHotel?deepLink('hotel',selectedHotel.id):null;
+      hotelContinue.hidden=!hotelHref;
+      if(hotelHref){
+        hotelContinue.href=hotelHref;
         hotelContinue.setAttribute('aria-label','Lanjut ke hotel '+selectedHotel.name+' di JogjaStay');
       }else hotelContinue.removeAttribute('href');
       wisataContinue.replaceChildren();
       for(const item of selectedWisata){
+        const href=deepLink('wisata',item.id);
+        if(!href)continue;
         const a=document.createElement('a');
-        a.href=deepLink('wisata',item.id);
+        a.href=href;
         a.target='_blank';a.rel='noopener noreferrer';
         a.textContent='Lanjut ke tiket '+item.name+' ↗';
         wisataContinue.append(a);
@@ -311,9 +317,9 @@
       if(selectedWisata.length)choices.push('Wisata: '+selectedWisata.map(x=>x.name).join(', '));
       summary.replaceChildren();
       updatePartnerLinks();
-      if(!choices.length){summary.textContent='Belum ada add-on yang dipilih. Boleh dilewati.';return;}
+      if(!choices.length){summary.textContent='Belum ada hotel atau wisata yang dipilih. Bagian ini boleh dilewati.';return;}
       const heading=document.createElement('strong');
-      heading.textContent='Pilihan tambahan kamu';
+      heading.textContent='Hotel dan wisata pilihanmu';
       const list=document.createElement('ul');
       for(const choice of choices){const li=document.createElement('li');li.textContent=choice;list.append(li);}
       summary.append(heading,list);
@@ -348,7 +354,7 @@
             if(selectedWisata.length>=3){setText(feedback,'Maksimal tiga destinasi wisata. Hapus satu sebelum menambah.');return;}
             selectedWisata.push({id,name:String(entry.name)});
           }
-          feedback.textContent='Pilihan berubah. Tekan Simpan add-on agar tercatat pada reservasi.';
+          feedback.textContent='Belum tersimpan. Tekan Simpan pilihan agar bisa kamu lihat lagi lewat Cek Booking.';
           drawSummary();for(const update of updates)update();
         });
         const updates=buttonUpdates[kind];
@@ -366,7 +372,7 @@
       feedback.textContent='';save.disabled=true;
       if(!city){
         setText(hotelList,'Pilih wilayah tujuan.');setText(wisataList,'Pilih wilayah tujuan.');
-        note.textContent='Pilih kabupaten/kota untuk melihat add-on.';return;
+        note.textContent='Pilih wilayah tujuan untuk melihat hotel dan wisata.';return;
       }
       note.textContent='Mengambil rekomendasi dari layanan mitra…';
       setText(hotelList,'Memuat hotel…');setText(wisataList,'Memuat wisata…');
@@ -389,7 +395,7 @@
         drawList(wisataList,rows,'wisata');
       }else setText(wisataList,'Wisata belum dapat dimuat. Kamu masih bisa menyewa kendaraan.');
       catalogReady=true;save.disabled=false;reload.disabled=false;
-      note.textContent='Pilih maksimal satu hotel dan tiga destinasi, lalu simpan. Ini bukan booking di aplikasi mitra.';
+      note.textContent='Pilih hingga satu hotel dan tiga wisata. Simpan minat agar muncul di Cek Booking, lalu selesaikan pemesanan di aplikasi mitra.';
     }
     async function saveInterests(){
       if(working||!catalogReady)return;
@@ -403,11 +409,11 @@
           body:JSON.stringify(payload)
         });
         const confirmed=result.addonInterests||{};
-        feedback.textContent='Tersimpan. '+(confirmed.hotelName?'Hotel: '+confirmed.hotelName+'. ':'')+
+        feedback.textContent='Tersimpan pada reservasi. '+(confirmed.hotelName?'Hotel: '+confirmed.hotelName+'. ':'')+
           ((confirmed.wisata||[]).length?(confirmed.wisata.length+' wisata. '):'')+
           'Metode pembayaran: '+payment.options[payment.selectedIndex].text+'.';
-        note.textContent='Pembayaran kendaraan belum diterima. Status lunas hanya dapat dikonfirmasi oleh staf.';
-      }catch(e){feedback.textContent='Tidak tersimpan: '+e.message;}
+        note.textContent='Pilihan tercatat, belum menjadi reservasi hotel/tiket. Pembayaran rental hanya diverifikasi staf setelah dana diterima.';
+      }catch(e){feedback.textContent='Gagal menyimpan pilihan: '+e.message;}
       finally{working=false;save.disabled=false;}
     }
     region.addEventListener('change',()=>{void refresh()});
@@ -441,8 +447,8 @@
         try{
           const result=await api('/api/v1/rentals/bookings',{method:'POST',headers:{'Idempotency-Key':bookingKey},body:JSON.stringify({vehicleId:vehicle.id,startDate:values.startDate,endDate:values.endDate,withDriver:values.withDriver==='true',customerName:values.customerName.trim(),customerPhone:values.customerPhone.trim(),paymentMethod:values.paymentMethod})});
           const wa=whatsappUrl(result);
-          const waPanel=wa?`<div class="wa-confirm"><a class="btn wa-btn" id="confirmWA" href="${safe(wa)}" target="_blank" rel="noopener noreferrer">Konfirmasi ke Admin via WhatsApp ↗</a><small>WhatsApp dibuka dengan pesan siap kirim. Tekan Kirim untuk menghubungi admin; reservasi tetap tercatat di JogjaTrans.</small></div>`:'';
-          root.innerHTML=`<div class="success-pane"><span class="success-mark">✓</span><span class="eyebrow">RESERVASI TERCATAT</span><h1>Terima kasih, reservasi diterima.</h1><p>Simpan kode booking ini. Untuk cek status nanti, cukup masukkan kode booking dan nomor HP pemesan.</p><div class="codes"><div class="code-card"><small>Kode booking</small><code id="resultBookingId">${safe(result.bookingId)}</code><button type="button" data-copy="resultBookingId">Salin kode</button></div></div><p><strong>${safe(result.vehicleName)}</strong> · ${safe(result.days)} hari · ${money(result.totalPrice)}</p><p class="rental-offer-note">Pembayaran kendaraan: <strong>belum dibayar</strong> · metode ${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[result.paymentMethod]||'Tunai')} saat serah terima.</p><div class="notice">Cek reservasi memakai kode booking dan nomor HP yang didaftarkan. Jangan bagikan data pemesanan kepada orang lain.</div>${waPanel}<section class="rental-partner-offers" id="rentalPartnerOffers" aria-label="Penawaran setelah rental"><div class="rental-partner-head"><span class="eyebrow">PENAWARAN TAMBAHAN</span><h2>Lengkapi perjalanan dengan penawaran mitra</h2><p>Reservasi rental kamu sudah tercatat. Pilih hotel atau wisata yang menarik, lalu simpan pilihan ke reservasi. Pemesanan dan pembayaran layanan mitra dilakukan terpisah.</p></div><label class="field rental-partner-region">Wilayah tujuan<select id="partnerOfferRegion"><option value="">Pilih wilayah untuk melihat penawaran</option><option>Kota Yogyakarta</option><option>Sleman</option><option>Bantul</option><option>Gunungkidul</option><option>Kulon Progo</option></select></label><div class="rental-partner-grid"><article><span class="eyebrow">JOGJASTAY</span><h3>Butuh penginapan?</h3><div id="partnerOfferHotelList" aria-live="polite">Pilih wilayah tujuan terlebih dahulu.</div><a id="partnerOfferHotelContinue" target="_blank" rel="noopener noreferrer" hidden>Lanjut ke hotel pilihan di JogjaStay ↗</a><p class="rental-offer-note">Pilih hotel untuk melanjutkan ke kamar dan tanggal yang sesuai.</p></article><article><span class="eyebrow">WISATA JOGJA</span><h3>Punya tempat yang ingin dikunjungi?</h3><div id="partnerOfferWisataList" aria-live="polite">Pilih wilayah tujuan terlebih dahulu.</div><div id="partnerOfferWisataContinue" class="partner-offer-deep-links" hidden></div><p class="rental-offer-note">Pilih destinasi untuk meneruskan ID dan tanggal kunjungan ke aplikasi Wisata.</p></article></div><div class="rental-offer-selected" id="partnerOfferSelected" aria-live="polite">Belum ada add-on yang dipilih.</div><label class="field rental-partner-region">Metode pembayaran rental<select id="partnerOfferPaymentMethod"><option value="cash_on_pickup">Tunai saat serah terima</option><option value="transfer_on_pickup">Transfer saat serah terima (konfirmasi staf)</option><option value="qris_on_pickup">QRIS resmi saat serah terima</option></select></label><div class="rental-offer-actions"><button type="button" class="btn" id="partnerOfferSave" disabled>Simpan add-on ke reservasi</button><button type="button" class="btn btn-outline btn-sm" id="partnerOfferReload">Muat ulang pilihan</button></div><p class="rental-offer-note" id="partnerOfferSaveFeedback" role="status"></p><p class="rental-offer-note" id="partnerOfferFeedback" role="status">Menambahkan add-on berarti menyimpan minat, bukan memesan atau membayar layanan mitra.</p></section>${buttonLink('Cek Reservasi','/cek-booking')} ${buttonLink('Kembali ke beranda','/','btn btn-outline')}</div>`;
+          const waPanel=wa?`<div class="wa-confirm"><a class="btn wa-btn" id="confirmWA" href="${safe(wa)}" target="_blank" rel="noopener noreferrer">Hubungi staf lewat WhatsApp ↗</a><small>Pesan WhatsApp sudah disiapkan. Kirim untuk menanyakan konfirmasi reservasi kepada staf.</small></div>`:'';
+          root.innerHTML=`<div class="success-pane"><header class="booking-success-header"><div class="booking-success-kicker"><span class="success-mark" aria-hidden="true">✓</span><span class="eyebrow">RESERVASI BERHASIL DICATAT</span></div><h1>Reservasimu sudah tercatat.</h1><p>Kami akan memeriksa pesananmu. Simpan kode booking dan nomor HP pemesan untuk mengecek status kapan saja.</p></header><div class="booking-receipt-grid"><div class="booking-reference"><span class="eyebrow">KODE RESERVASI</span><p>Simpan kode ini untuk melihat perkembangan pesanan.</p><div class="codes"><div class="code-card"><small>Kode booking</small><code id="resultBookingId">${safe(result.bookingId)}</code><button type="button" data-copy="resultBookingId">Salin kode</button></div></div></div><div class="booking-receipt-details"><span class="eyebrow">RINGKASAN RENTAL</span><h2>${safe(result.vehicleName)}</h2><div class="booking-receipt-fact"><span>Durasi sewa</span><strong>${safe(result.days)} hari</strong></div><div class="booking-receipt-fact"><span>Total biaya rental</span><strong>${money(result.totalPrice)}</strong></div><div class="booking-receipt-fact"><span>Metode pembayaran</span><strong>${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[result.paymentMethod]||'Tunai')} saat serah terima</strong></div><span class="booking-payment-pending">Belum dibayar · menunggu verifikasi staf</span></div></div><div class="booking-next-step"><div><span class="eyebrow">LANGKAH BERIKUTNYA</span><h2>Tunggu konfirmasi dari staf</h2><p>Reservasi sudah tercatat, tetapi belum dikonfirmasi. Kamu bisa menghubungi staf atau memeriksa status secara berkala.</p></div><div class="booking-next-actions">${waPanel}${buttonLink('Cek status reservasi','/cek-booking','btn btn-outline')}</div></div><section class="rental-partner-offers" id="rentalPartnerOffers" aria-label="Penawaran setelah rental"><div class="rental-partner-head"><span class="eyebrow">PILIHAN UNTUK PERJALANANMU</span><h2>Tambahkan hotel atau wisata sesuai rencanamu</h2><p>Pilih hotel atau tempat wisata yang kamu inginkan. Simpan agar pilihannya muncul saat kamu mengecek reservasi. Kamar dan tiket dipesan langsung di aplikasi mitra.</p></div><label class="field rental-partner-region">Wilayah tujuan<select id="partnerOfferRegion"><option value="">Pilih wilayah untuk melihat penawaran</option><option>Kota Yogyakarta</option><option>Sleman</option><option>Bantul</option><option>Gunungkidul</option><option>Kulon Progo</option></select></label><div class="rental-partner-grid"><article><span class="eyebrow">JOGJASTAY</span><h3>Cari tempat menginap</h3><div id="partnerOfferHotelList" aria-live="polite">Pilih wilayah tujuan terlebih dahulu.</div><a id="partnerOfferHotelContinue" target="_blank" rel="noopener noreferrer" hidden>Lanjut ke hotel pilihan di JogjaStay ↗</a><p class="rental-offer-note">Lanjutkan ke JogjaStay untuk memilih kamar dan memeriksa ketersediaan.</p></article><article><span class="eyebrow">WISATA JOGJA</span><h3>Temukan tempat wisata</h3><div id="partnerOfferWisataList" aria-live="polite">Pilih wilayah tujuan terlebih dahulu.</div><div id="partnerOfferWisataContinue" class="partner-offer-deep-links" hidden></div><p class="rental-offer-note">Lanjutkan ke Wisata Jogja untuk memilih tiket dan tanggal kunjungan.</p></article></div><div class="rental-offer-selected" id="partnerOfferSelected" aria-live="polite">Belum ada hotel atau wisata yang dipilih.</div><details class="booking-payment-edit"><summary>Ubah metode pembayaran rental</summary><label class="field rental-partner-region">Metode pembayaran<select id="partnerOfferPaymentMethod"><option value="cash_on_pickup">Tunai saat serah terima</option><option value="transfer_on_pickup">Transfer saat serah terima (konfirmasi staf)</option><option value="qris_on_pickup">QRIS resmi saat serah terima</option></select></label><p class="form-hint">Perubahan cara bayar disimpan bersama pilihan hotel dan wisata. Pembayaran tetap dilakukan saat serah terima.</p></details><div class="rental-offer-actions"><button type="button" class="btn" id="partnerOfferSave" disabled>Simpan pilihan</button><button type="button" class="btn btn-outline btn-sm" id="partnerOfferReload">Perbarui daftar</button></div><p class="rental-offer-note" id="partnerOfferSaveFeedback" role="status"></p><p class="rental-offer-note" id="partnerOfferFeedback" role="status">Pilihan yang disimpan belum menjadi pesanan hotel atau tiket wisata.</p></section><div class="booking-bottom-actions">${buttonLink('Lihat kendaraan lain','/mobil','btn btn-outline')} ${buttonLink('Kembali ke beranda','/','btn btn-outline')}</div></div>`;
           $$('[data-copy]',root).forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#'+b.dataset.copy).textContent);notice('Kode tersalin')}catch{notice('Pilih dan salin kode secara manual')}}));
           loadPostRentalOffers(root,result.bookingId,result.accessToken,result.paymentMethod,result.startDate,result.endDate);
         }catch(e){btn.disabled=false;$('#bookingMessage').textContent=e.message}
@@ -451,9 +457,48 @@
     }catch(e){$('#bookingRoot').innerHTML=`<div class="empty-state"><h3>Belum bisa membuka reservasi</h3><p>${safe(e.message)}</p>${buttonLink('Pilih Kendaraan','/mobil')}</div>`}
   }
 
+  // Read-only booking lookup shows saved interests as follow-up actions, not completed purchases.
+  function renderSavedPartnerOffers(root,booking){
+    const interests=booking.addonInterests||{};
+    const hotel=interests.hotelName?{name:String(interests.hotelName),id:interests.hotelId}:null;
+    const trips=Array.isArray(interests.wisata)?interests.wisata.filter(x=>x&&x.name).slice(0,3):[];
+    if(!hotel&&!trips.length)return;
+    const section=document.createElement('section');section.className='saved-partner-offers';
+    section.setAttribute('aria-label','Pilihan Hotel dan Wisata yang tersimpan');
+    const title=document.createElement('h3');title.textContent='Lanjutkan pilihan perjalanan';
+    const detail=document.createElement('p');detail.className='saved-partner-note';
+    detail.textContent='Hotel dan wisata ini tersimpan sebagai pilihan. Pemesanan kamar dan tiket dikelola oleh aplikasi mitra masing-masing.';
+    section.append(title,detail);
+    const cards=document.createElement('div');cards.className='saved-partner-grid';
+    const cancelled=booking.status==='cancelled';
+    const add=(kind,id,name)=>{
+      const card=document.createElement('article');card.className='saved-partner-card';
+      const provider=document.createElement('small');provider.className='saved-partner-provider';
+      provider.textContent=kind==='hotel'?'HOTEL · JOGJASTAY':'TIKET · WISATA JOGJA';
+      const heading=document.createElement('strong');heading.textContent=name;
+      const label=document.createElement('span');label.className='saved-partner-state';label.textContent='Pilihan tersimpan';
+      card.append(provider,heading,label);
+      const url=!cancelled&&providerOfferUrl(kind,id,booking.startDate,booking.endDate,interests.region);
+      if(url){
+        const link=document.createElement('a');link.className='saved-partner-link';
+        link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+        link.textContent=kind==='hotel'?'Lihat hotel & pilih kamar ↗':'Lihat tiket di Wisata Jogja ↗';
+        link.setAttribute('aria-label','Lanjutkan '+name+' di '+(kind==='hotel'?'JogjaStay':'Wisata Jogja'));
+        card.append(link);
+      }else{
+        const hint=document.createElement('small');hint.className='saved-partner-fallback';
+        hint.textContent=cancelled?'Rental dibatalkan. Periksa kembali rencana perjalanan.':'Tautan pilihan belum tersedia. Buka katalog mitra untuk memilih ulang.';
+        card.append(hint);
+      }
+      cards.append(card);
+    };
+    if(hotel)add('hotel',hotel.id,hotel.name);
+    for(const trip of trips)add('wisata',trip.id??trip.destinationId,String(trip.name));
+    section.append(cards);root.append(section);
+  }
   function lookup(){
     document.title='Cek Booking | JogjaTrans';
-    main.innerHTML=pageIntro('Cek Reservasi','Cek status rental dengan kode booking dan nomor HP pemesan.')+`<section class="page-body"><div class="container"><div class="panel lookup-panel"><span class="eyebrow">STATUS RESERVASI</span><h2>Masukkan kode reservasi</h2><form id="lookupForm" class="form-grid"><label class="field span-2">Kode booking<input name="bookingId" required placeholder="RT-XXXXXXXXXX (rental)" autocomplete="off"></label><label class="field span-2" id="lookupPhoneField">Nomor HP pemesan<input name="customerPhone" type="tel" inputmode="tel" required autocomplete="tel" placeholder="08xxxxxxxxxx atau +628xxxxxxxxxx"></label><label class="field span-2" id="lookupLegacyField" hidden>Kode akses transaksi lama (TR-)<input name="accessToken" type="password" autocomplete="off" placeholder="Kode akses perjalanan terdahulu"></label><p class="form-hint span-2">Reservasi rental hanya perlu kode booking dan nomor HP. Transaksi perjalanan lama (TR-) masih memakai kode akses sebelumnya.</p><div class="span-2"><button class="btn btn-block" type="submit">Periksa Booking ↗</button><p id="lookupMessage" class="form-status" role="status"></p></div></form><div class="lookup-result" id="lookupResult"></div></div></div></section>`;
+    main.innerHTML=pageIntro('Cek Reservasi','Cek status rental dengan kode booking dan nomor HP pemesan.')+`<section class="page-body"><div class="container"><div class="panel lookup-panel"><span class="eyebrow">STATUS RESERVASI</span><h2>Masukkan kode reservasi</h2><form id="lookupForm" class="form-grid"><label class="field span-2">Kode booking<input name="bookingId" required placeholder="RT-XXXXXXXXXX (rental)" autocomplete="off"></label><label class="field span-2" id="lookupPhoneField">Nomor HP pemesan<input name="customerPhone" type="tel" inputmode="tel" required autocomplete="tel" placeholder="08xxxxxxxxxx atau +628xxxxxxxxxx"></label><label class="field span-2" id="lookupLegacyField" hidden>Kode akses transaksi lama (TR-)<input name="accessToken" type="password" autocomplete="off" placeholder="Kode akses perjalanan terdahulu"></label><p class="form-hint span-2">Untuk rental kendaraan, gunakan kode booking dan nomor HP pemesan. Jika kamu punya reservasi perjalanan lama, masukkan kode akses yang diterima sebelumnya.</p><div class="span-2"><button class="btn btn-block" type="submit">Periksa Booking ↗</button><p id="lookupMessage" class="form-status" role="status"></p></div></form><div class="lookup-result" id="lookupResult"></div></div></div></section>`;
     const updateLookupFields=()=>{
       const oldTrip=$('#lookupForm [name=bookingId]').value.trim().toUpperCase().startsWith('TR-');
       $('#lookupPhoneField').hidden=oldTrip;
@@ -471,7 +516,8 @@
       $('#lookupMessage').textContent='Memeriksa reservasi…';$('#lookupResult').replaceChildren();
       try{const result=code.startsWith('RT-')?
         await api('/api/v1/rentals/lookup',{method:'POST',body:JSON.stringify({bookingId:code,customerPhone:proof})}):
-        await api('/api/v1/transport/bookings/'+encodeURIComponent(code),{headers:{'X-Booking-Token':proof}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',STATUS_LABEL[result.status]||result.status]];if(code.startsWith('RT-')){const methods={cash_on_pickup:'Tunai saat serah terima',transfer_on_pickup:'Transfer saat serah terima',qris_on_pickup:'QRIS saat serah terima'};const state=result.paymentState==='paid'?'Lunas (diverifikasi staf)':'Belum lunas';rows.push(['Metode bayar',methods[result.paymentMethod]||'Belum ditentukan'],['Pembayaran',state]);const addon=result.addonInterests||{};if(addon.hotelName)rows.push(['Hotel diminati',addon.hotelName]);if(Array.isArray(addon.wisata)&&addon.wisata.length)rows.push(['Wisata diminati',addon.wisata.map(x=>x.name).join(', ')]);}$('#lookupResult').innerHTML=`<span class="status-tag">${safe(STATUS_LABEL[result.status]||result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
+        await api('/api/v1/transport/bookings/'+encodeURIComponent(code),{headers:{'X-Booking-Token':proof}});$('#lookupMessage').textContent='Reservasi ditemukan.';const rows=[['Kode',result.bookingId],['Kendaraan',result.vehicleName||result.optionId],['Periode',result.startDate?result.startDate+' – '+result.endDate:result.travelDate],['Total',money(result.totalPrice)],['Status',STATUS_LABEL[result.status]||result.status]];if(code.startsWith('RT-')){const methods={cash_on_pickup:'Tunai saat serah terima',transfer_on_pickup:'Transfer saat serah terima',qris_on_pickup:'QRIS saat serah terima'};const state=result.paymentState==='paid'?'Lunas (diverifikasi staf)':'Belum lunas';rows.push(['Metode bayar',methods[result.paymentMethod]||'Belum ditentukan'],['Pembayaran',state]);}$('#lookupResult').innerHTML=`<span class="status-tag">${safe(STATUS_LABEL[result.status]||result.status)}</span>${rows.map(([label,value])=>`<div class="summary-row"><span>${safe(label)}</span><strong>${safe(value)}</strong></div>`).join('')}`;
+        if(code.startsWith('RT-'))renderSavedPartnerOffers($('#lookupResult'),result);
       }catch(e){$('#lookupMessage').textContent=e.status===404?'Kode booking atau data pemesan tidak cocok.':e.message}
     });
   }
@@ -479,21 +525,21 @@
   // PARTNER_OFFERS_V10 — optional provider offers, not an itinerary builder.
   // The team Itinerary app handles full bundling. JogjaTrans owns rental bookings only.
   async function services(){
-    document.title='Penawaran Hotel & Wisata | JogjaTrans';
+    document.title='Pilihan Hotel & Wisata | JogjaTrans';
     const regions=['Kota Yogyakarta','Sleman','Bantul','Gunungkidul','Kulon Progo'];
     const opts='<option value="">Pilih wilayah tujuan</option>'+
       regions.map(city=>'<option value="'+safe(city)+'">'+safe(city)+'</option>').join('');
     main.innerHTML='<section class="interop-hero"><div class="container interop-hero-inner">'+
       '<div class="interop-hero-copy"><span class="eyebrow">MITRA JOGJATRANS</span>'+
-      '<h1>Penawaran tambahan,<br><em>bukan paket perjalanan.</em></h1>'+
+      '<h1>Temukan hotel dan tempat wisata<br><em>untuk perjalananmu.</em></h1>'+
       '<p>Butuh penginapan atau tempat wisata setelah memilih rental? Lihat rekomendasi dari JogjaStay dan Wisata Jogja. Kamu bebas melanjutkan di aplikasi mitra masing-masing.</p></div>'+
       '</div></section>'+
       '<section class="page-body interop-body"><div class="container partner-offers-page">'+
       '<div class="interop-toolbar"><div class="interop-toolbar-heading"><span class="eyebrow">LOKASI REKOMENDASI</span><strong>Pilih wilayah tujuan</strong>'+
-      '<p>Rekomendasi berdasarkan kabupaten/kota, bukan jarak tempuh atau paket bundling.</p></div>'+
+      '<p>Temukan hotel dan destinasi wisata berdasarkan wilayah tujuanmu.</p></div>'+
       '<label class="field">Wilayah<select id="interopRegion">'+opts+'</select></label>'+
-      '<button type="button" class="btn interop-submit" id="interopReload">Muat penawaran ↗</button></div>'+
-      '<p id="interopOfferFeedback" class="rental-offer-note" role="status">Pilih wilayah untuk melihat penawaran.</p>'+
+      '<button type="button" class="btn interop-submit" id="interopReload">Tampilkan rekomendasi ↗</button></div>'+
+      '<p id="interopOfferFeedback" class="rental-offer-note" role="status">Pilih wilayah untuk melihat hotel dan wisata yang tersedia.</p>'+
       '<div class="rental-partner-grid partner-offers-grid">'+
       '<article><span class="eyebrow">HOTEL JOGJASTAY</span><h2>Penginapan di wilayah ini</h2>'+
       '<div id="interopSourceHotel" class="interop-offer-status"><small>Belum memilih wilayah</small></div>'+
@@ -504,7 +550,7 @@
       '<div id="interopWisataResults" aria-live="polite">Pilih wilayah terlebih dahulu.</div>'+
       '<a href="https://wisata-jogja-ten.vercel.app" target="_blank" rel="noopener noreferrer">Lanjut ke Wisata Jogja ↗</a></article>'+
       '</div>'+
-      '<div class="interop-disclaimer"><strong>Penawaran opsional</strong><p>Data diperoleh lewat API penyedia. Di halaman ini tidak ada pembayaran, pemesanan Hotel/Wisata, penjumlahan paket, atau penyimpanan itinerary. Reservasi rental tetap milik JogjaTrans. Ketersediaan akhir diperiksa pada layanan penyedia.</p></div>'+
+      '<div class="interop-disclaimer"><strong>Penawaran opsional</strong><p>Hotel dan wisata memiliki pemesanan serta pembayaran masing-masing. Pilih layanan di aplikasi mitra untuk melihat harga, ketersediaan, dan menyelesaikan pesanan.</p></div>'+
       '<div class="hero-actions"><a class="btn" href="/mobil">Lihat Rental Mobil ↗</a> <a class="btn btn-outline" href="/motor">Lihat Rental Motor ↗</a></div>'+
       '</div></section>';
     const select=$('#interopRegion');
@@ -534,21 +580,21 @@
           const target=attempt?url+'&jt_refresh='+Date.now()+'-'+attempt:url;
           const result=await api(target,{cache:'no-store'});
           if(!Array.isArray(result?.hotels)||typeof result.city!=='string'){
-            throw new Error('Respons Hotel tidak sesuai kontrak API JogjaTrans.');
+            throw new Error('Informasi hotel belum dapat ditampilkan. Coba lagi.');
           }
           if(result.city!==expectedRegion){
-            throw new Error('API Hotel mengembalikan wilayah berbeda dari '+expectedRegion+'.');
+            throw new Error('Informasi hotel untuk '+expectedRegion+' belum sesuai. Coba lagi.');
           }
           if(result.total!==undefined&&Number(result.total)!==result.hotels.length){
-            throw new Error('Jumlah hotel tidak konsisten dengan isi respons API.');
+            throw new Error('Daftar hotel belum dapat ditampilkan. Coba lagi.');
           }
           if(result.hotels.some(h=>!h||typeof h.hotelId!=='string'||!h.hotelId||
             typeof h.name!=='string'||!h.name||h.city!==expectedRegion)){
-            throw new Error('Ada data hotel yang tidak valid atau salah wilayah.');
+            throw new Error('Sebagian informasi hotel belum sesuai. Coba lagi.');
           }
           if(result.hotels.length)return result;
-          lastError=new Error('API JogjaStay mengembalikan 0 hotel untuk '+expectedRegion+
-            '. Data tidak ditampilkan agar tidak menyesatkan; gunakan Muat ulang dari API.');
+          lastError=new Error('Belum ada daftar hotel untuk '+expectedRegion+
+            '. Silakan muat ulang pilihan.');
         }catch(e){
           lastError=e;
           if(e.status>=400&&e.status<500&&e.status!==408&&e.status!==429)throw e;
@@ -565,7 +611,7 @@
         hotelStatus.textContent=wisataStatus.textContent='Belum memilih wilayah';
         feedback.textContent='Pilih kabupaten/kota untuk melihat penawaran.';return;
       }
-      feedback.textContent='Mengambil penawaran dari API mitra…';
+      feedback.textContent='Mencari rekomendasi hotel dan wisata…';
       showText(hotelList,'Memuat hotel…');showText(wisataList,'Memuat wisata…');
       hotelStatus.textContent=wisataStatus.textContent='Memuat…';
       reload.disabled=true;
@@ -590,7 +636,7 @@
         wisataStatus.textContent='Tidak terhubung';
         showText(wisataList,'Rekomendasi wisata belum tersedia. Coba muat ulang.');
       }
-      feedback.textContent='Penawaran ini hanya referensi; transaksi dilakukan melalui aplikasi penyedia.';
+      feedback.textContent='Untuk memesan kamar atau tiket, lanjutkan di aplikasi penyedia masing-masing.';
       reload.disabled=false;
     }
     select.addEventListener('change',()=>{void refresh()});
@@ -600,7 +646,7 @@
 
   function login(){
     document.title='Masuk Staf | JogjaTrans';
-    main.innerHTML=`<section class="page-body"><div class="container"><div class="login-layout"><div class="login-art"><span class="eyebrow light">AREA PENGELOLA</span><h2>Satu tempat untuk mengelola perjalanan yang lebih tertata.</h2><p>Halaman internal JogjaTrans. Akses hanya untuk staf yang memiliki kredensial sah.</p></div><div class="login-form"><span class="eyebrow">JOGJATRANS STAFF</span><h1>Masuk ke akun staf</h1><p class="form-hint">Akses dashboard memerlukan kata sandi staf yang telah diatur secara aman pada Cloudflare.</p><form id="loginForm"><label class="field">Nama pengguna<input required name="username" autocomplete="username" placeholder="Nama pengguna"></label><label class="field">Kata sandi<input required type="password" name="password" minlength="12" autocomplete="current-password" placeholder="Kata sandi staf"></label><button class="btn btn-block" type="submit">Masuk Dashboard ↗</button><p id="loginMessage" role="status" class="form-status"></p></form><p class="form-hint" style="margin-top:20px">Belum memiliki akses? Hubungi pengelola aplikasi. Tidak ada akun demo dengan kata sandi bawaan.</p></div></div></div></section>`;
+    main.innerHTML=`<section class="page-body"><div class="container"><div class="login-layout"><div class="login-art"><span class="eyebrow light">AREA PENGELOLA</span><h2>Kelola reservasi kendaraan dengan lebih mudah.</h2><p>Halaman internal JogjaTrans. Akses hanya untuk staf yang memiliki kredensial sah.</p></div><div class="login-form"><span class="eyebrow">JOGJATRANS STAFF</span><h1>Masuk ke akun staf</h1><p class="form-hint">Akses dashboard memerlukan kata sandi staf yang telah diatur secara aman pada Cloudflare.</p><form id="loginForm"><label class="field">Nama pengguna<input required name="username" autocomplete="username" placeholder="Nama pengguna"></label><label class="field">Kata sandi<input required type="password" name="password" minlength="12" autocomplete="current-password" placeholder="Kata sandi staf"></label><button class="btn btn-block" type="submit">Masuk Dashboard ↗</button><p id="loginMessage" role="status" class="form-status"></p></form><p class="form-hint" style="margin-top:20px">Belum memiliki akses? Hubungi pengelola aplikasi. Tidak ada akun demo dengan kata sandi bawaan.</p></div></div></div></section>`;
     $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.currentTarget).entries()),btn=$('#loginForm button');btn.disabled=true;$('#loginMessage').textContent='Memeriksa akun…';try{await api('/api/v1/staff/login',{method:'POST',body:JSON.stringify(f)});location.href='/staff'}catch(err){btn.disabled=false;$('#loginMessage').textContent=err.message}});
   }
   async function dashboard(){
@@ -633,7 +679,7 @@
           ${link?`<a class="staff-wa staff-contact-button" href="${safe(link)}" target="_blank" rel="noopener noreferrer">Hubungi WhatsApp ↗</a>`:'<span class="staff-contact-unavailable">Nomor WhatsApp tidak valid</span>'}
           <div class="staff-status-edit"><label for="status-${safe(b.bookingId)}">Status reservasi
           <select id="status-${safe(b.bookingId)}" aria-label="Status ${safe(b.bookingId)}" data-status="${safe(b.bookingId)}"${disabled}>${options}</select></label>
-          <button type="button" class="btn btn-sm" data-save="${safe(b.bookingId)}"${disabled}>Simpan status</button></div>
+          <button type="button" class="btn btn-sm" data-save="${safe(b.bookingId)}"${disabled}>Simpan perubahan</button></div>
         </div>`;
       };
       const stat=(label,value)=>`<div class="stat-card"><small>${safe(label)}</small><strong>${value}</strong></div>`;
@@ -646,8 +692,8 @@
         </div>
         <section class="panel staff-reservations-panel" id="staffReservations" role="tabpanel" aria-labelledby="staffTabBookings">
           <div class="staff-bookings-head">
-            <div><span class="eyebrow">RESERVASI RENTAL</span><h2>Verifikasi reservasi</h2><p class="form-hint">Periksa pesanan, hubungi pelanggan lewat WhatsApp bila perlu, lalu tetapkan status. Perubahan dapat dilihat pelanggan di Cek Booking.</p></div>
-            <label class="field staff-booking-filter">Tampilkan status<select id="staffBookingFilter"><option value="all">Semua status</option><option value="recorded">Menunggu verifikasi</option><option value="contacted">Sedang dikonfirmasi</option><option value="confirmed">Dikonfirmasi</option><option value="cancelled">Dibatalkan</option></select></label>
+            <div><span class="eyebrow">RESERVASI RENTAL</span><h2>Verifikasi reservasi</h2><p class="form-hint">Periksa detail reservasi, hubungi pelanggan bila perlu, lalu perbarui status. Setiap perubahan langsung terlihat saat pelanggan mengecek booking.</p></div>
+            <div class="staff-reservation-filters"><label class="field staff-booking-search">Cari reservasi<input id="staffBookingSearch" type="search" placeholder="Kode booking, nama, atau kendaraan" autocomplete="off"></label><label class="field staff-booking-filter">Filter status<select id="staffBookingFilter"><option value="all">Semua status</option><option value="recorded">Menunggu verifikasi</option><option value="contacted">Sedang dikonfirmasi</option><option value="confirmed">Dikonfirmasi</option><option value="cancelled">Dibatalkan</option></select></label></div>
           </div>
           <p id="staffUpdateMessage" role="status" class="form-status"></p>
           <p id="staffBookingsVisible" class="staff-bookings-count" role="status"></p>
@@ -660,7 +706,7 @@
               <div><small>PERIODE SEWA</small><strong>${safe(b.startDate)} – ${safe(b.endDate)}</strong></div>
               <div><small>TOTAL TAGIHAN</small><strong>${money(b.totalPrice)}</strong></div>
             </div>
-            <div class="staff-payment-detail"><strong>Pembayaran: ${b.paymentState==='paid'?'Lunas (diverifikasi)':'Belum lunas'}</strong><small>${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod]||'Belum dipilih')} saat serah terima</small>${b.addonHotelName?'<small>Hotel diminati: '+safe(b.addonHotelName)+'</small>':''}${Array.isArray(b.addonWisata)&&b.addonWisata.length?'<small>Wisata diminati: '+safe(b.addonWisata.map(x=>x.name).join(', '))+'</small>':''}${b.status==='confirmed'&&b.paymentMethod&&b.paymentState!=='paid'?'<button type="button" class="btn btn-sm" data-mark-paid="'+safe(b.bookingId)+'">Tandai lunas setelah dana diterima</button>':''}</div>
+            <div class="staff-payment-detail"><strong>Status pembayaran: ${b.paymentState==='paid'?'Lunas · sudah diverifikasi staf':'Belum lunas'}</strong><small>${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod]||'Belum dipilih')} saat serah terima</small>${b.addonHotelName?'<small>Hotel pilihan: '+safe(b.addonHotelName)+'</small>':''}${Array.isArray(b.addonWisata)&&b.addonWisata.length?'<small>Wisata pilihan: '+safe(b.addonWisata.map(x=>x.name).join(', '))+'</small>':''}${b.status==='confirmed'&&b.paymentMethod&&b.paymentState!=='paid'?'<div class="staff-payment-action"><button type="button" class="btn btn-sm staff-payment-open" data-mark-paid="'+safe(b.bookingId)+'">Verifikasi pembayaran</button><div class="staff-payment-review" id="payment-review-'+safe(b.bookingId)+'" hidden><div class="staff-payment-review-title"><strong>Konfirmasi penerimaan pembayaran</strong><small>Pastikan dana sudah diterima sebelum mengubah status menjadi lunas.</small></div><dl class="staff-payment-review-facts"><div><dt>Kode booking</dt><dd>'+safe(b.bookingId)+'</dd></div><div><dt>Nominal</dt><dd>'+money(b.totalPrice)+'</dd></div><div><dt>Metode</dt><dd>'+safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[b.paymentMethod])+'</dd></div></dl><label class="staff-payment-check"><input type="checkbox" data-payment-checked="'+safe(b.bookingId)+'"><span>Saya sudah memastikan pembayaran rental ini diterima.</span></label><div class="staff-payment-review-actions"><button type="button" class="btn btn-sm" data-payment-confirm="'+safe(b.bookingId)+'" disabled>Konfirmasi lunas</button><button type="button" class="btn btn-outline btn-sm" data-payment-cancel="'+safe(b.bookingId)+'">Batal</button></div></div></div>':b.paymentState==='paid'?'<span class="staff-payment-verified">Pembayaran telah diverifikasi dan tercatat.</span>':b.status!=='cancelled'?'<span class="staff-payment-awaiting">Konfirmasi reservasi terlebih dahulu sebelum memverifikasi pembayaran.</span>':''}</div>
             ${controls(b)}
           </article>`).join('')||'<div class="staff-booking-empty">Belum ada reservasi rental.</div>'}
           </div>
@@ -669,21 +715,46 @@
         <section class="panel staff-inventory-panel" id="staffInventory" role="tabpanel" aria-labelledby="staffTabInventory" hidden><div class="staff-inventory-head"><div><span class="eyebrow">INVENTARIS</span><h2>Stok & harga kendaraan</h2><p class="form-hint">Stok tersedia dihitung berdasarkan tanggal yang dipilih. Perubahan stok berlaku untuk seluruh tanggal berikutnya.</p></div></div>
         <div class="staff-inventory-filters"><label class="field">Mulai<input id="inventoryStart" type="date" min="${safe(dayOffset(0))}" value="${safe(startInit)}"></label><label class="field">Selesai<input id="inventoryEnd" type="date" min="${safe(dayOffset(0))}" value="${safe(endInit)}"></label><label class="field">Jenis<select id="inventoryType"><option value="all">Semua kendaraan</option><option value="mobil">Mobil</option><option value="motor">Motor</option></select></label><label class="field">Cari kendaraan<input id="inventorySearch" placeholder="Nama / kode model" autocomplete="off"></label><button class="btn" type="button" id="inventoryLoad">Tampilkan stok</button></div>
         <p id="inventoryInfo" role="status" class="form-status">Memuat inventaris…</p><div id="inventoryTotals" class="staff-inventory-totals"></div><div class="table-wrap"><table class="data-table staff-inventory-table"><thead><tr><th>MODEL</th><th>HARGA / HARI</th><th>STOK</th><th>TERBOOKING</th><th>SISA</th><th>UBAH STOK</th></tr></thead><tbody id="inventoryRows"></tbody></table></div></section>`;
-      $$('#dashboardRoot [data-mark-paid]').forEach(btn=>btn.addEventListener('click',async()=>{
-        const id=btn.dataset.markPaid;
-        if(!confirm('Apakah pembayaran booking '+id+' benar-benar SUDAH diterima? Jangan menandai lunas hanya karena metode pembayaran dipilih.'))return;
-        btn.disabled=true;
-        $('#staffUpdateMessage').textContent='Mencatat verifikasi pembayaran…';
-        try{
-          await api('/api/v1/staff/bookings/'+encodeURIComponent(id)+'/payment',{method:'POST',body:JSON.stringify({status:'paid'})});
-          notice('Pembayaran terverifikasi.');await dashboard();
-        }catch(e){$('#staffUpdateMessage').textContent=e.message;btn.disabled=false;}
-      }));
+      // Require explicit review and acknowledgement before the real payment verification request.
+      $$('#dashboardRoot [data-mark-paid]').forEach(open=>{
+        const id=open.dataset.markPaid;
+        const panel=document.getElementById('payment-review-'+id);
+        if(!panel)return;
+        const check=panel.querySelector('[data-payment-checked]');
+        const confirmButton=panel.querySelector('[data-payment-confirm]');
+        const cancelButton=panel.querySelector('[data-payment-cancel]');
+        const reset=()=>{
+          check.checked=false;confirmButton.disabled=true;panel.hidden=true;
+          open.setAttribute('aria-expanded','false');open.focus();
+        };
+        open.setAttribute('aria-controls',panel.id);open.setAttribute('aria-expanded','false');
+        open.addEventListener('click',()=>{
+          const next=panel.hidden;
+          $$('#dashboardRoot .staff-payment-review').forEach(x=>{x.hidden=true;});
+          $$('#dashboardRoot [data-mark-paid]').forEach(x=>x.setAttribute('aria-expanded','false'));
+          panel.hidden=!next;open.setAttribute('aria-expanded',String(next));
+          if(next){check.checked=false;confirmButton.disabled=true;check.focus();}
+        });
+        check.addEventListener('change',()=>{confirmButton.disabled=!check.checked;});
+        cancelButton.addEventListener('click',reset);
+        confirmButton.addEventListener('click',async()=>{
+          if(!check.checked||confirmButton.disabled)return;
+          confirmButton.disabled=true;cancelButton.disabled=true;open.disabled=true;
+          $('#staffUpdateMessage').textContent='Menyimpan verifikasi pembayaran…';
+          try{
+            await api('/api/v1/staff/bookings/'+encodeURIComponent(id)+'/payment',{method:'POST',body:JSON.stringify({status:'paid'})});
+            notice('Pembayaran berhasil diverifikasi.');await dashboard();
+          }catch(e){
+            $('#staffUpdateMessage').textContent=e.message;
+            cancelButton.disabled=false;open.disabled=false;confirmButton.disabled=!check.checked;
+          }
+        });
+      });
       $$('#dashboardRoot [data-save]').forEach(btn=>btn.addEventListener('click',async()=>{
         const id=btn.dataset.save;
         const chosen=$$('#dashboardRoot [data-status]').find(s=>s.dataset.status===id)?.value;
         const feedback=$('#staffUpdateMessage');
-        if(!chosen||chosen===recent.find(b=>b.bookingId===id)?.status){feedback.textContent='Pilih status yang berbeda dari status saat ini.';return}
+        if(!chosen||chosen===recent.find(b=>b.bookingId===id)?.status){feedback.textContent='Pilih status baru sebelum menyimpan perubahan.';return}
         if(chosen==='cancelled'&&!confirm('Batalkan reservasi '+id+'? Unit pada tanggal terkait akan dilepaskan.'))return;
         btn.disabled=true;feedback.textContent='Menyimpan status…';
         try{await api('/api/v1/staff/bookings/'+encodeURIComponent(id)+'/status',{method:'POST',body:JSON.stringify({status:chosen})});notice('Status booking diperbarui');await dashboard()}
@@ -745,15 +816,17 @@
       });
       const filterBookings=()=>{
         const filter=$('#staffBookingFilter').value;
+        const term=$('#staffBookingSearch').value.toLocaleLowerCase('id').trim();
         let visible=0;
         $$('#staffBookingsList [data-booking-status]').forEach(card=>{
-          const match=filter==='all'||card.dataset.bookingStatus===filter;
+          const match=(filter==='all'||card.dataset.bookingStatus===filter)&&(!term||card.textContent.toLocaleLowerCase('id').includes(term));
           card.hidden=!match;
           if(match)visible++;
         });
         $('#staffBookingsVisible').textContent=visible+' reservasi ditampilkan';
       };
       $('#staffBookingFilter').addEventListener('change',filterBookings);
+      $('#staffBookingSearch').addEventListener('input',filterBookings);
       filterBookings();
       activateStaffTab('bookings');
     }catch(e){$('#dashboardRoot').innerHTML=`<div class="empty-state"><h3>${e.status===401?'Akses staf diperlukan.':'Dashboard gagal dimuat.'}</h3><p>${safe(e.message)}</p>${buttonLink('Masuk Staf','/login')}</div>`}

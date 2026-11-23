@@ -169,3 +169,98 @@
 #partnerOfferHotelContinue,.partner-offer-deep-links a{display:inline-block;margin-top:10px;color:#794131;font-weight:700;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .partner-offer-deep-links{display:grid;gap:6px;margin-top:8px}
 #partnerOfferHotelContinue:focus-visible,.partner-offer-deep-links a:focus-visible{outline:2px solid #794131;outline-offset:3px;border-radius:4px}
+
+/* Final customer journey: booking receipt, clear next step and optional partner handoff. */
+#bookingRoot .success-pane{max-width:1120px;padding:clamp(22px,4vw,46px);text-align:left;border-radius:22px;box-shadow:0 18px 55px rgba(54,31,27,.055)}
+.booking-success-header{max-width:730px;margin-bottom:26px}
+.booking-success-kicker{display:flex;align-items:center;gap:11px;margin-bottom:12px}
+.booking-success-kicker .success-mark{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border-radius:50%;background:#e9f2e8;color:#2e6b42;font-size:24px;font-weight:800}
+.booking-success-header h1{font-family:'Playfair Display',serif;font-size:clamp(29px,3.2vw,43px);line-height:1.18;margin:0 0 13px;color:#36221f}
+.booking-success-header p{font-size:1rem;color:#695c55;line-height:1.7;margin:0}
+.booking-receipt-grid{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:14px;align-items:stretch;margin:22px 0}
+.booking-reference,.booking-receipt-details{min-width:0;padding:22px;border:1px solid #e7dacd;border-radius:16px;background:#fcfaf6}
+.booking-reference p{font-size:.88rem;color:#6c5d56;line-height:1.6;margin:8px 0 12px}
+.booking-reference .codes{display:block;margin:10px 0}
+.booking-reference .code-card{padding:18px;border:1px solid #e9d8c8;background:#fff;border-radius:12px}
+.booking-reference .code-card code{display:block;font-size:clamp(1.15rem,2.2vw,1.5rem);font-weight:800;letter-spacing:.035em;color:#36211d}
+.booking-reference .code-card button{font-size:.88rem;padding-top:12px;color:#923c2c;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.booking-receipt-details h2{font-family:'DM Sans',sans-serif;font-size:1.32rem;margin:8px 0 15px;line-height:1.3}
+.booking-receipt-fact{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:10px 0;border-top:1px solid #ebdfd5;font-size:.86rem}
+.booking-receipt-fact span{color:#73655e}
+.booking-receipt-fact strong{text-align:right;color:#35221c;max-width:57%;overflow-wrap:anywhere}
+.booking-payment-pending{display:inline-block;margin-top:12px;padding:8px 12px;background:#f9ecd9;border-radius:9px;color:#76501f;font-size:.78rem;font-weight:700}
+.booking-next-step{display:flex;align-items:center;justify-content:space-between;gap:20px;border:1px solid #e4d2be;background:#fff9f0;border-radius:16px;padding:20px 24px;margin:18px 0 30px}
+.booking-next-step h2{font-size:1.2rem;margin:7px 0 6px}
+.booking-next-step p{font-size:.88rem;color:#726158;line-height:1.6;margin:0;max-width:53ch}
+.booking-next-actions{display:flex;flex-direction:column;gap:9px;min-width:min(260px,100%)}
+.booking-next-actions .btn{width:100%;white-space:normal;text-align:center}
+.booking-next-actions .wa-confirm{margin:0;padding:0;background:transparent;border:0}
+.booking-next-actions .wa-confirm small{display:block;margin-top:7px;font-size:.73rem;color:#726158;line-height:1.45}
+#bookingRoot .rental-partner-offers{padding:clamp(18px,3vw,28px);background:#f9f5ee;margin-top:26px}
+#bookingRoot .rental-partner-head h2{font-family:'Playfair Display',serif;line-height:1.3}
+#bookingRoot .rental-partner-grid article{border-radius:14px;padding:19px}
+#bookingRoot #partnerOfferHotelContinue,#bookingRoot .partner-offer-deep-links a{display:inline-flex;align-items:center;justify-content:center;min-height:40px;border-radius:9px;border:1px solid #b58a75;background:#fff7f2;text-decoration:none;padding:8px 12px;font-size:.82rem}
+#bookingRoot #partnerOfferHotelContinue[hidden],#bookingRoot #partnerOfferWisataContinue[hidden]{display:none!important}
+#bookingRoot .rental-offer-selected{background:#fff}
+.booking-payment-edit{margin:14px 0;padding:14px 16px;background:#fff;border-radius:11px;border:1px solid #e5d7c7}
+.booking-payment-edit summary{cursor:pointer;font-size:.85rem;font-weight:750;color:#583c31}
+.booking-payment-edit[open] summary{margin-bottom:13px}
+.booking-payment-edit .rental-partner-region{margin:0 0 10px}
+.booking-payment-edit .form-hint{margin:3px 0 0}
+.booking-bottom-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:20px}
+.booking-bottom-actions .btn{min-width:175px}
+
+/* Read-only customer lookup: make the saved choices actionable and distinguish intent from orders. */
+.lookup-panel{max-width:800px}
+.saved-partner-offers{margin-top:26px;padding-top:24px;border-top:1px solid #e8dad0}
+.saved-partner-offers h3{font-size:1.25rem;color:#35201c;margin:0 0 6px}
+.saved-partner-note{font-size:.88rem;line-height:1.6;color:#75625a;margin:0 0 16px}
+.saved-partner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.saved-partner-card{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px;border:1px solid #e5d7c9;background:#fbf8f3;border-radius:13px;padding:18px}
+.saved-partner-provider{font-size:.7rem;font-weight:800;letter-spacing:.075em;color:#8c4c35}
+.saved-partner-card strong{font-size:1rem;color:#35201c;overflow-wrap:anywhere;line-height:1.4}
+.saved-partner-state{font-size:.78rem;font-weight:700;color:#8a623d;background:#f5ebdf;border-radius:7px;padding:5px 9px}
+.saved-partner-link{display:inline-flex;align-items:center;justify-content:center;min-height:41px;margin-top:auto;border-radius:9px;background:#8f3e2d;color:#fff!important;padding:10px 13px;font-weight:800;font-size:.81rem;text-decoration:none}
+.saved-partner-link:hover,.saved-partner-link:focus-visible{background:#703123}
+.saved-partner-fallback{line-height:1.5;color:#76675f}
+
+/* Staff operations: searchable reservations and an explicit payment receipt verification panel. */
+.staff-reservation-filters{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+.staff-reservation-filters .field{min-width:200px;margin:0}
+.staff-reservation-filters .staff-booking-search{min-width:min(280px,100%);flex:1}
+.staff-reservation-filters input,.staff-reservation-filters select{min-height:43px;width:100%;border:1px solid #ddc9bc;border-radius:9px;padding:10px 12px;background:#fff;color:#36231f;font:inherit;font-size:.84rem}
+#staffBookingsList .staff-booking-card[hidden],#staffInventory[hidden],#staffReservations[hidden],.staff-payment-review[hidden]{display:none!important}
+.staff-payment-detail{align-items:stretch;gap:7px;padding:16px 18px;border-color:#e9dccb;background:#fcf8f2}
+.staff-payment-detail>strong{font-size:.94rem;color:#372622}
+.staff-payment-action{margin-top:8px;width:100%}
+.staff-payment-open{min-height:42px}
+.staff-payment-review{padding:19px;margin-top:13px;width:100%;border:1px solid #ddc9b5;background:#fff;border-radius:13px;box-shadow:0 9px 28px rgba(56,32,20,.07)}
+.staff-payment-review-title{display:grid;gap:5px}
+.staff-payment-review-title strong{font-size:.99rem}
+.staff-payment-review-title small{font-size:.82rem;line-height:1.55}
+.staff-payment-review-facts{margin:14px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.staff-payment-review-facts>div{padding:11px;background:#f8f2eb;border-radius:9px;min-width:0}
+.staff-payment-review-facts dt{font-size:.7rem;color:#76645a;margin-bottom:5px}
+.staff-payment-review-facts dd{font-size:.87rem;font-weight:800;margin:0;overflow-wrap:anywhere}
+.staff-payment-check{display:flex;gap:11px;align-items:flex-start;border:1px solid #e6d4bd;background:#fdf7ed;padding:12px;border-radius:9px;font-size:.86rem;line-height:1.5;font-weight:700;cursor:pointer}
+.staff-payment-check input{margin:4px 0 0;accent-color:#8f3e2d;width:17px;height:17px;flex:0 0 17px}
+.staff-payment-review-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:13px}
+.staff-payment-review-actions .btn{min-height:41px;white-space:normal}
+.staff-payment-review-actions .btn:disabled{opacity:.45;cursor:not-allowed}
+.staff-payment-verified{color:#336847;font-size:.82rem;font-weight:750}
+.staff-payment-awaiting{color:#886637;font-size:.8rem}
+@media(max-width:780px){
+  .booking-receipt-grid,.saved-partner-grid{grid-template-columns:1fr}
+  .booking-next-step{flex-direction:column;align-items:stretch}
+  .booking-next-actions{width:100%;max-width:460px}
+  .staff-payment-review-facts{grid-template-columns:1fr}
+}
+@media(max-width:540px){
+  #bookingRoot .success-pane{padding:18px;border-radius:16px}
+  .booking-reference,.booking-receipt-details{padding:17px}
+  .booking-next-step{padding:17px}
+  .staff-payment-review{padding:13px}
+  .staff-reservation-filters,.staff-reservation-filters .field{width:100%;min-width:0}
+  .staff-payment-review-actions .btn{flex:1}
+  .booking-bottom-actions .btn{width:100%}
+}
