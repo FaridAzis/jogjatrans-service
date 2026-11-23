@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS rental_booking_options (
     payment_status TEXT NOT NULL DEFAULT 'unpaid'
        CHECK(payment_status IN ('unpaid','paid')),
     paid_at TEXT,
+    paid_by TEXT,
     addon_region TEXT,
     addon_hotel_id TEXT,
     addon_hotel_name TEXT,
