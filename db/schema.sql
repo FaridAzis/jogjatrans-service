@@ -58,6 +58,15 @@ CREATE TABLE IF NOT EXISTS rental_booking_options (
     updated_at TEXT NOT NULL
 );
 
+-- Batasi percobaan cek booking dengan nomor HP, tanpa menyimpan nomor HP/IP mentah.
+-- Tidak memodifikasi reservasi lama. Key SHA-256 hanya digunakan per jendela 10 menit.
+CREATE TABLE IF NOT EXISTS rental_lookup_limits (
+    request_key TEXT NOT NULL,
+    window_id INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1 CHECK(attempts > 0),
+    PRIMARY KEY (request_key, window_id)
+);
+
 -- Override jumlah stok dapat diubah staf; reservasi historis tetap terpisah.
 CREATE TABLE IF NOT EXISTS rental_stock_overrides (
     vehicle_id TEXT PRIMARY KEY,
