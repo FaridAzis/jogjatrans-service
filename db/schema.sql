@@ -39,6 +39,24 @@ CREATE TABLE IF NOT EXISTS rental_bookings (
 CREATE INDEX IF NOT EXISTS idx_rental_inventory
 ON rental_bookings(vehicle_id, status, start_date, end_date);
 
+-- Add-on berikut hanyalah MINAT terhadap layanan mitra, bukan booking Hotel/Wisata.
+-- Pilihan pembayaran dilakukan pada saat penyerahan kendaraan. Status paid
+-- hanya dapat dicatat staf setelah memeriksa penerimaan dana secara nyata.
+-- Tabel tambahan menjaga data reservasi lama aman tanpa ALTER TABLE.
+CREATE TABLE IF NOT EXISTS rental_booking_options (
+    booking_id TEXT PRIMARY KEY REFERENCES rental_bookings(booking_id),
+    payment_method TEXT NOT NULL DEFAULT 'cash_on_pickup'
+       CHECK(payment_method IN ('cash_on_pickup','transfer_on_pickup','qris_on_pickup')),
+    payment_status TEXT NOT NULL DEFAULT 'unpaid'
+       CHECK(payment_status IN ('unpaid','paid')),
+    paid_at TEXT,
+    addon_region TEXT,
+    addon_hotel_id TEXT,
+    addon_hotel_name TEXT,
+    addon_wisata TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
+
 -- Override jumlah stok dapat diubah staf; reservasi historis tetap terpisah.
 CREATE TABLE IF NOT EXISTS rental_stock_overrides (
     vehicle_id TEXT PRIMARY KEY,
