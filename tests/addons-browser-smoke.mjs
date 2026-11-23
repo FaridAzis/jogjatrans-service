@@ -27,7 +27,9 @@ await page.route('**/api/v1/rentals/vehicles*',route=>{
   return route.fulfill(json(path.endsWith('/BRIO')?vehicle:{vehicles:[vehicle]}));
 });
 await page.route('**/api/v1/rentals/bookings*',async route=>{
+  try {
   const req=route.request(),url=new URL(req.url());
+  console.log('MOCK API',req.method(),url.pathname,'has token',Boolean(req.headers()['x-booking-token']));
   if(req.method()!=='POST')throw Error('Unexpected booking API request');
   if(url.pathname.endsWith('/options')){
     optionCount++;
@@ -49,6 +51,10 @@ await page.route('**/api/v1/rentals/bookings*',async route=>{
     vehicleId:'BRIO',days:2,totalPrice:600000,
     startDate:input.startDate,endDate:input.endDate,
     paymentMethod:input.paymentMethod,paymentState:'unpaid'},201));
+  } catch (error) {
+    console.error('MOCK API FAILURE:',error.stack||error.message);
+    await route.fulfill(json({message:'Mock assertion failure: '+error.message},500));
+  }
 });
 await page.route('**/api/v1/integrations/hotels*',route=>
   route.fulfill(json({city:'Sleman',total:1,hotels:[
