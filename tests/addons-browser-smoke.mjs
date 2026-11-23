@@ -70,6 +70,13 @@ try{
   await page.locator('#bookingForm [name=paymentMethod]').selectOption('transfer_on_pickup');
   await page.locator('#submitBooking').click();
   await page.locator('#rentalPartnerOffers').waitFor({timeout:15000});
+  // Exercise both copy buttons, not just inspect their selector in source text.
+  for (const target of ['resultBookingId','resultToken']) {
+    await page.locator('[data-copy="'+target+'"]').click();
+    assert.match(await page.locator('#toast').innerText(),
+      /Kode tersalin|Pilih dan salin kode secara manual/,
+      'Copy button must attach a working click handler');
+  }
   await page.locator('#partnerOfferRegion').selectOption({label:'Sleman'});
   const hotelAdd=page.locator('#partnerOfferHotelList .rental-offer-pick');
   const wisataAdd=page.locator('#partnerOfferWisataList .rental-offer-pick');
