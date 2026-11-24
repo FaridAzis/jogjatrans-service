@@ -8,7 +8,7 @@
   const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const localDate = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,10);
   const dayOffset = n => {const d = new Date();d.setDate(d.getDate()+n);return localDate(d)};
-  const validDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+  const validDate = s => typeof s==='string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s+'T00:00:00Z')) && new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
   const query = new URLSearchParams(location.search);
   const startInit = validDate(query.get('startDate')) ? query.get('startDate') : dayOffset(1);
   const endInit = validDate(query.get('endDate')) ? query.get('endDate') : dayOffset(2);
@@ -251,9 +251,7 @@
   // One safe handoff contract for both the confirmation page and later booking lookup.
   // Never include customer identity, booking credential, or payment data in partner URLs.
   function providerOfferUrl(kind,id,from,to,region){
-    const validDay=day=>typeof day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
-      !Number.isNaN(Date.parse(day+'T00:00:00Z')) &&
-      new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day;
+    const validDay=validDate;
     if(kind!=='hotel'&&kind!=='wisata')return null;
     const resource=String(id??'').trim();
     if(kind==='hotel'?!/^[A-Za-z0-9_-]{1,60}$/.test(resource):!/^[1-9]\d{0,14}$/.test(resource))return null;
@@ -425,7 +423,8 @@
   }
   async function booking(){
     const id=query.get('vehicle');document.title='Reservasi Kendaraan | JogjaTrans';
-    main.innerHTML=pageIntro('Reservasi Kendaraan','Atur periode dan periksa ringkasan sebelum mengonfirmasi reservasi.','LANGKAH SELANJUTNYA')+`<section class="page-body"><div class="container" id="bookingRoot">${!id?`<div class="empty-state"><h3>Pilih kendaraan terlebih dahulu.</h3><p>Temukan kendaraan yang sesuai sebelum membuat reservasi.</p>${buttonLink('Pilih Mobil','/mobil')} ${buttonLink('Pilih Motor','/motor','btn btn-outline')}</div>`:'Memuat detail reservasi…'}</div></section>`;
+    document.body.classList.add('booking-page');
+    main.innerHTML=`<section class="booking-intro"><div class="container"><div class="breadcrumb"><a href="/">Beranda</a> <span aria-hidden="true">/</span> Reservasi kendaraan</div><h1>Reservasi kendaraan</h1><p>Pilih tanggal sewa dan periksa rincian biaya sebelum memesan.</p></div></section>`+`<section class="page-body"><div class="container" id="bookingRoot">${!id?`<div class="empty-state"><h3>Pilih kendaraan terlebih dahulu.</h3><p>Temukan kendaraan yang sesuai sebelum membuat reservasi.</p>${buttonLink('Pilih Mobil','/mobil')} ${buttonLink('Pilih Motor','/motor','btn btn-outline')}</div>`:'Memuat detail reservasi…'}</div></section>`;
     if(!id)return;
     try{
       const vehicle=await api('/api/v1/rentals/vehicles/'+encodeURIComponent(id));
