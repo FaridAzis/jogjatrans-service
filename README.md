@@ -111,11 +111,11 @@ BASE_URL=https://jogjatrans-service.jogjawisata.workers.dev node tests/crs-smoke
 
 Workflow juga memeriksa sumber katalog Hotel di lima wilayah DIY, tampilan katalog, alur pemesanan, Cek Booking, dan dashboard staf melalui Chromium. Tes browser menggunakan respons tiruan untuk operasi tulis agar tidak membuat pesanan atau mengubah pembayaran pelanggan sungguhan.
 
-Script `tests/smoke.mjs` dan `tests/rental-smoke.mjs` dapat membuat reservasi; gunakan hanya pada lingkungan uji yang diotorisasi.
+Script `tests/rental-smoke.mjs` membuat satu booking fixture pada D1 lokal disposable; menolak URL non-loopback. Script `tests/smoke.mjs` dapat membuat reservasi; gunakan hanya pada lingkungan uji yang diotorisasi. Detail pembatalan manual dan kontrak Saga tersedia di [API_KONTRAK_ITINERARY.md](API_KONTRAK_ITINERARY.md).
 
 ## Batasan implementasi
 
-- Data kendaraan, stok, dan tarif merupakan data prototipe akademik, bukan inventaris perusahaan rental komersial.
+- Data kendaraan, stok, dan tarif merupakan data prototipe akademik, bukan inventaris perusahaan rental komersial. Katalog dan booking rental menandai harga sebagai `SIMULATED` (`simulation: true`).
 - Status pembayaran rental `unpaid` atau `paid` merepresentasikan pencatatan penerimaan dana secara manual. Alur perjalanan lama menggunakan `not_applicable`. Tidak ada payment gateway atau transfer uang yang diproses oleh aplikasi.
 - Hotel/wisata yang tersimpan adalah pilihan pelanggan, bukan reservasi pada mitra. Ketersediaan kamar, tiket, harga akhir, dan pembayaran ditangani penyedia.
 - Tautan Wisata membuka detail destinasi. Tanggal dikirim sebagai konteks, tetapi pengisian otomatis tanggal bergantung pada aplikasi Wisata. Hotel menerima ID serta tanggal menginap.
