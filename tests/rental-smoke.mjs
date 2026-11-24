@@ -6,7 +6,7 @@ const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
 const startDate=day(7),endDate=day(8);
 async function call(path,options={}){
  const response=await fetch(new URL(path,base),{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
- return {status:response.status,body:await response.json()};
+ return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')};
 }
 const q=(type,withDriver)=>'/api/v1/rentals/vehicles?'+new URLSearchParams({startDate,endDate,type,withDriver:String(withDriver)});
 const catalog=async(type,withDriver)=>{
@@ -36,3 +36,29 @@ assert.equal((await call(path)).status,401);
 assert.equal((await call(path,{headers:{'X-Booking-Token':'invalid-local-test-token'}})).status,404);
 const after=(await catalog('mobil',true)).find(v=>v.id===first.id);assert.equal(after.unitsAvailable,first.unitsAvailable-1);
 console.log('PASS local rental: price/stock, invalid filters, one booking, identical replay, payload conflict, protected status, unpaid/recorded. No production writes.');
+// Exercise manual compensation using only the disposable D1 and a local-only staff fixture.
+const staffPassword=process.env.LOCAL_QA_STAFF_PASSWORD;
+if(staffPassword){
+  const login=await call('/api/v1/staff/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password:staffPassword})});
+  assert.equal(login.status,200);assert.ok(login.cookie?.startsWith('jt_staff='));
+  const staffHeaders={'Content-Type':'application/json',Cookie:login.cookie.split(';')[0],Origin:base.origin};
+  const staff=(path,body)=>call(path,{method:'POST',headers:staffHeaders,body:JSON.stringify(body)});
+  const inventoryPath='/api/v1/staff/inventory/'+encodeURIComponent(first.id);
+  const statusPath='/api/v1/staff/bookings/'+encodeURIComponent(a.body.bookingId)+'/status';
+  const noAuth=await call(statusPath,{method:'POST',headers:{'Content-Type':'application/json',Origin:base.origin},body:JSON.stringify({status:'cancelled'})});
+  assert.equal(noAuth.status,401);
+  // Simulate inventory change after a customer's quote: only the existing booking occupies the last unit.
+  assert.equal((await staff(inventoryPath,{stock:1})).status,200);
+  const full=await post(payload,{...headers,'Idempotency-Key':'no-stock-'+crypto.randomUUID()});
+  assert.equal(full.status,409);assert.equal(full.body.code,'FULL');
+  // Simulate a lost response: same key and exact payload reconcile to the recorded booking even with no stock.
+  const reconciled=await post(payload);
+  assert.equal(reconciled.status,200);assert.equal(reconciled.body.bookingId,a.body.bookingId);
+  assert.equal(reconciled.body.reservationState,'requested');
+  assert.equal((await staff(statusPath,{status:'cancelled'})).status,200);
+  const cancelled=await call(path,{headers:{'X-Booking-Token':a.body.accessToken}});
+  assert.equal(cancelled.status,200);assert.equal(cancelled.body.status,'cancelled');
+  assert.equal(cancelled.body.reservationState,'cancelled');
+  assert.equal((await catalog('mobil',true)).find(v=>v.id===first.id).unitsAvailable,1);
+  console.log('PASS local recovery: unauthorized cancellation denied, FULL after stock change, same-key reconciliation, staff cancellation and released stock.');
+}else console.log('SKIP local staff recovery: LOCAL_QA_STAFF_PASSWORD not configured.');
