@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS rental_lookup_limits (
     PRIMARY KEY (request_key, window_id)
 );
 
+-- Index untuk pembersihan counter lookup yang sudah kedaluwarsa.
+CREATE INDEX IF NOT EXISTS idx_rental_lookup_window ON rental_lookup_limits(window_id);
+
 -- Override jumlah stok dapat diubah staf; reservasi historis tetap terpisah.
 CREATE TABLE IF NOT EXISTS rental_stock_overrides (
     vehicle_id TEXT PRIMARY KEY,
