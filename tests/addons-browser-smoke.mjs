@@ -91,6 +91,12 @@ try{
         document.querySelector('#toast')?.textContent||''
       ),null,{timeout:5000});
   }
+  for(const selector of ['[data-bundling-nav]','[data-bundling-link]']){
+    const link=page.locator(selector);
+    assert.equal(await link.getAttribute('href'),'https://jogjatrip-itinerary.azzahraghania110.workers.dev/');
+    assert.equal(await link.getAttribute('target'),'_blank');
+    assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
+  }
   await page.locator('#partnerOfferRegion').selectOption({label:'Sleman'});
   const hotelAdd=page.locator('#partnerOfferHotelList .rental-offer-pick');
   const wisataAdd=page.locator('#partnerOfferWisataList .rental-offer-pick');
