@@ -112,7 +112,16 @@ try{
   }
   for(const selector of ['[data-bundling-nav]','[data-bundling-link]']){
     const link=page.locator(selector);
-    assert.equal(await link.getAttribute('href'),'https://jogjatrip-itinerary.azzahraghania110.workers.dev/');
+    const target=new URL(await link.getAttribute('href'));
+    assert.equal(target.origin,'https://jogjatrip-itinerary.azzahraghania110.workers.dev');
+    if(selector==='[data-bundling-link]'){
+      assert.equal(target.searchParams.get('from'),'jogjatrans');
+      assert.equal(target.searchParams.get('vehicleId'),'BRIO');
+      assert.match(target.searchParams.get('startDate'),/^\d{4}-\d{2}-\d{2}$/);
+      assert.match(target.searchParams.get('endDate'),/^\d{4}-\d{2}-\d{2}$/);
+      assert.equal(target.searchParams.get('withDriver'),'false');
+      assert.deepEqual([...target.searchParams.keys()].sort(),['endDate','from','startDate','vehicleId','withDriver']);
+    }else assert.equal(target.href,'https://jogjatrip-itinerary.azzahraghania110.workers.dev/');
     assert.equal(await link.getAttribute('target'),'_blank');
     assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
   }
