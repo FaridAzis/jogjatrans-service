@@ -58,6 +58,7 @@ try{
  assert.equal(hotel.searchParams.get('checkIn'),'2026-12-01');
  assert.equal(hotel.searchParams.get('checkOut'),'2026-12-04');
  assert.equal(tour.searchParams.get('destinationId'),'101');
+ assert.equal(tour.hash,'#/wisata/101','Saved choice must open the actual destination route');
  assert.equal(tour.searchParams.get('visitDate'),'2026-12-01');
  for(const href of links)assert.doesNotMatch(href,/customerPhone|accessToken|bookingId|081234567890|RT-AAAAAAAAAA/);
  assert.equal(checked,1);

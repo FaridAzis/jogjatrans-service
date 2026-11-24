@@ -16,13 +16,13 @@ Setelah rental berhasil, pengguna boleh memilih **satu Hotel** dan **hingga tiga
 - Setelah dibuka, JogjaStay menampilkan kamar dan harga/ketersediaan berdasarkan tanggal; tidak memesan atau membayar otomatis.
 
 ## Wisata — kontrak untuk tim pemilik aplikasi
-`https://wisata-jogja-ten.vercel.app/?destinationId=101&visitDate=YYYY-MM-DD&region=Sleman`
+`https://wisata-jogja-ten.vercel.app/?destinationId=101&visitDate=YYYY-MM-DD&region=Sleman#/wisata/101`
 
 - `destinationId` diperoleh dari ID destinasi API Wisata; bukan kode booking/tiket.
 - `visitDate` default **tanggal mulai rental**, dapat diubah pengguna di aplikasi Wisata.
-- Untuk benar-benar mencapai halaman tiket pilihan, **tim Wisata harus mendukung inbound deep link ini**: baca parameter, validasi ID ke katalog asli, buka detail/tiket destinasi tersebut, isi tanggal, dan minta pengguna memilih jumlah tiket. Validasi harga/kuota baru dilakukan di penyedia.
+- Router Wisata pada `public/index.html` (repo `ANDI-BACHDAR-DD/Jogja_wista`) mengenali `#/wisata/{id}` dan memuat detail via API. Fragmen tersebut wajib dikirim. Parameter `visitDate` tetap dikirim, tetapi aplikasi Wisata saat ini belum membacanya; tim Wisata perlu mengisi kalender berdasarkan tanggal yang valid dan tersedia.
 - Jika ID atau tanggal tidak valid, tampilkan pilihan ulang, jangan otomatis membuat booking.
-- **Status verifikasi**: URL pengirim telah dibuat, tetapi belum ada bukti versi publik Wisata memproses parameter tersebut. Karena itu alur Wisata tidak boleh dilaporkan sebagai deep link end-to-end yang sudah lulus sampai tes browser pada aplikasi Wisata berhasil.
+- **Status verifikasi**: rute detail didukung oleh source Wisata; pengujian browser produksi pada penerima dan pengisian otomatis tanggal tetap diperlukan. Jangan klaim pemesanan otomatis.
 
 ## Privasi dan kompatibilitas
 - URL **hanya** berisi public resource ID, tanggal dan wilayah; jangan sertakan nomor HP, nama, `bookingId` rental, `accessToken`, idempotency key, atau informasi pembayaran.

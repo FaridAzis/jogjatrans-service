@@ -269,6 +269,8 @@
     }else{
       target.searchParams.set('destinationId',resource);
       if(validDay(from))target.searchParams.set('visitDate',from);
+      // Wisata SPA routes details by hash, not by destinationId query alone.
+      target.hash='/wisata/'+resource;
     }
     const allowed=['Kota Yogyakarta','Sleman','Bantul','Gunungkidul','Kulon Progo'];
     if(allowed.includes(region))target.searchParams.set('region',region);
