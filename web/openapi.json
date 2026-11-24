@@ -391,6 +391,11 @@
                     ],
                     "default": "cash_on_pickup",
                     "description": "Pilihan bayar saat serah terima kendaraan; tidak memproses uang secara online."
+                  },
+                  "expectedTotalPrice": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Total rupiah dari quote terakhir; jika berbeda, booking baru ditolak 409 PRICE_CHANGED. Opsional untuk kompatibilitas."
                   }
                 }
               }
@@ -405,7 +410,7 @@
             "description": "Booking created with an internal booking access token for immediate add-on writes; customer-facing status requires booking ID and phone instead. Status recorded is pending staff follow-up, not confirmation or payment. The private accessToken is also for the server-side Itinerary status check."
           },
           "409": {
-            "description": "Idempotency conflict (different payload) or inventory unavailable."
+            "description": "PRICE_CHANGED, FULL, or IDEMPOTENCY_CONFLICT."
           }
         }
       }
