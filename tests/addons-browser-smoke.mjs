@@ -104,6 +104,7 @@ try{
   assert.ok(hotelURL.searchParams.get('checkOut')>hotelURL.searchParams.get('checkIn'));
   assert.equal(wisataURL.hostname,'wisata-jogja-ten.vercel.app');
   assert.equal(wisataURL.searchParams.get('destinationId'),'101');
+  assert.equal(wisataURL.hash,'#/wisata/101','Open destination detail, not the provider home');
   assert.equal(wisataURL.searchParams.get('visitDate'),hotelURL.searchParams.get('checkIn'));
   assert.equal(hotelURL.searchParams.get('region'),'Sleman');
   assert.equal(wisataURL.searchParams.get('region'),'Sleman');
