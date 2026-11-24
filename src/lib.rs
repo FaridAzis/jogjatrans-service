@@ -505,6 +505,8 @@ struct RentalBookingInput {
     customer_phone:String,
     #[serde(default,skip_serializing_if="Option::is_none")]
     payment_method:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    expected_total_price:Option<i64>,
 }
 #[derive(Deserialize)]
 struct RentalBookingRow {
@@ -589,6 +591,9 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     let access_token=gen_token();
     let created_at=now_iso();
     let total=rental_price(v,days,input.with_driver);
+    if input.expected_total_price.is_some_and(|expected|expected!=total) {
+        return error(409,"PRICE_CHANGED","Harga rental berubah. Periksa kembali harga terbaru sebelum memesan.");
+    }
     // INSERT bersyarat mengecek bentrok tanggal di dalam satu statement SQLite.
     // UNIQUE idempotency_key menjaga retry tidak membuat pemesanan ganda.
     let args=[d1val(&booking_id),d1val(&access_token),d1val(&key),d1val(&fingerprint),
