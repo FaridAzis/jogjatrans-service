@@ -446,7 +446,14 @@
       let bookingKey=crypto.randomUUID();
       form.addEventListener('submit',async event=>{
         event.preventDefault();if(!current?.available){notice('Periksa kembali stok kendaraan.');return}
-        const values=Object.fromEntries(new FormData(form).entries());const btn=$('#submitBooking');btn.disabled=true;$('#bookingMessage').textContent='Mencatat reservasi…';
+        const values=Object.fromEntries(new FormData(form).entries());const btn=$('#submitBooking');btn.disabled=true;$('#bookingMessage').textContent='Memeriksa harga dan ketersediaan…';
+        const previous=current;
+        await price();
+        if(!current?.available){$('#bookingMessage').textContent='Kendaraan tidak tersedia atau pemeriksaan gagal. Pilih kembali periode sewa.';return}
+        if(current.totalPrice!==previous.totalPrice){$('#bookingMessage').textContent='Harga berubah. Periksa total terbaru, lalu tekan Pesan kendaraan kembali jika setuju.';return}
+        const latest=Object.fromEntries(new FormData(form).entries());
+        if(Object.keys(values).some(k=>latest[k]!==values[k])){$('#bookingMessage').textContent='Data reservasi berubah. Periksa kembali sebelum memesan.';return}
+        btn.disabled=true;$('#bookingMessage').textContent='Mencatat reservasi…';
         try{
           const result=await api('/api/v1/rentals/bookings',{method:'POST',headers:{'Idempotency-Key':bookingKey},body:JSON.stringify({vehicleId:vehicle.id,startDate:values.startDate,endDate:values.endDate,withDriver:values.withDriver==='true',customerName:values.customerName.trim(),customerPhone:values.customerPhone.trim(),paymentMethod:values.paymentMethod})});
           const wa=whatsappUrl(result);
