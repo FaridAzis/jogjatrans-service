@@ -458,7 +458,7 @@ async fn rental_remaining(db:&D1Database, v:RentalVehicle, start:&str,end:&str)-
     Ok((rental_stock(db,v).await?-used).max(0))
 }
 fn rental_vehicle_json(v:RentalVehicle, start:&str,end:&str,days:i64,with_driver:bool,remaining:i64)->Value{
-    json!({"id":v.id,"provider":"transport","entityType":"vehicle_rental","resourceId":v.id,"regionId":null,"price":v.daily_price,"priceUnit":"day","imageUrl":null,"name":v.name,"type":v.kind,"category":v.category,
+    json!({"id":v.id,"provider":"transport","entityType":"vehicle_rental","resourceId":v.id,"regionId":null,"price":v.daily_price,"priceUnit":"day","priceType":"SIMULATED","simulation":true,"imageUrl":null,"name":v.name,"type":v.kind,"category":v.category,
         "transmission":v.transmission,"seats":v.seats,"dailyPrice":v.daily_price,
         "driverDailyPrice":v.driver_daily,"withDriver":with_driver,
         "driverAvailable":v.kind=="mobil","days":days,"totalPrice":rental_price(v,days,with_driver),
@@ -492,7 +492,7 @@ async fn rental_catalog(req:Request,env:Env)->Result<Response>{
         let stock=overrides.iter().find(|o|o.vehicle_id==v.id).map(|o|o.stock).unwrap_or(v.stock);
         vehicles.push(rental_vehicle_json(v,&start,&end,days,with_driver,(stock-taken).max(0)));
     }
-    Response::from_json(&json!({"vehicles":vehicles,"startDate":start,"endDate":end,"days":days,"currency":"IDR"}))
+    Response::from_json(&json!({"vehicles":vehicles,"startDate":start,"endDate":end,"days":days,"currency":"IDR","priceType":"SIMULATED","simulation":true}))
 }
 #[derive(Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -542,7 +542,7 @@ fn rental_booking_value(r:&RentalBookingRow, include_token:bool)->Value{
     let name=rental_vehicle(&r.vehicle_id).map(|v|v.name).or_else(||historical_vehicle_name(&r.vehicle_id)).unwrap_or("Kendaraan");
     let mut data=json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,"vehicleName":name,
         "startDate":r.start_date,"endDate":r.end_date,"days":r.rental_days,
-        "withDriver":r.with_driver==1,"customerName":r.customer_name,
+        "withDriver":r.with_driver==1,"customerName":r.customer_name,"priceType":"SIMULATED","simulation":true,
         "totalPrice":r.total_price,"currency":"IDR","status":r.status,"reservationState":reservation_state(&r.status),"paymentState":"not_applicable","createdAt":r.created_at});
     if include_token {data["accessToken"]=json!(r.access_token);}
     data
@@ -966,7 +966,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
                 Some(v)=>Response::from_json(&json!({"id":v.id,"name":v.name,"type":v.kind,"category":v.category,
                     "transmission":v.transmission,"seats":v.seats,"dailyPrice":v.daily_price,
                     "driverDailyPrice":v.driver_daily,"driverAvailable":v.kind=="mobil",
-                    "description":v.description,"currency":"IDR"})),
+                    "description":v.description,"currency":"IDR","provider":"transport","entityType":"vehicle_rental","resourceId":v.id,"regionId":null,"price":v.daily_price,"priceUnit":"day","priceType":"SIMULATED","simulation":true})),
                 None=>error(404,"NOT_FOUND","Kendaraan tidak ditemukan.")
             }
         })

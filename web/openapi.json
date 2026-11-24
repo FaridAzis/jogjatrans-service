@@ -303,7 +303,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Rental catalogue with daily and total prices, inventory, and options"
+            "description": "Rental catalogue with daily and total prices, inventory, and options; priceType=SIMULATED, simulation=true, inclusive dates and priceUnit=day."
           },
           "400": {
             "description": "Invalid rental filters or dates"
@@ -402,10 +402,10 @@
             "description": "Idempotent retry"
           },
           "201": {
-            "description": "Booking created with an internal booking access token for immediate add-on writes; customer-facing status requires booking ID and phone instead."
+            "description": "Booking created with an internal booking access token for immediate add-on writes; customer-facing status requires booking ID and phone instead. Status recorded is pending staff follow-up, not confirmation or payment. The private accessToken is also for the server-side Itinerary status check."
           },
           "409": {
-            "description": "Conflict or inventory unavailable"
+            "description": "Idempotency conflict (different payload) or inventory unavailable."
           }
         }
       }

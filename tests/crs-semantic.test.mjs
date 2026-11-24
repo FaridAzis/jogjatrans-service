@@ -75,6 +75,10 @@ test('Katalog menambah metadata CRS tanpa mengubah tarif legacy dan stok',()=>{
   for(const name of ['provider','entityType','resourceId','priceUnit','price','regionId'])assert.ok(vehicle.includes(`"${name}"`),`rental missing ${name}`);
   assert.ok(vehicle.includes('"regionId":null'));
   assert.ok(vehicle.includes('"priceUnit":"day"'));
+  assert.ok(vehicle.includes('"priceType":"SIMULATED"'));
+  assert.ok(vehicle.includes('"simulation":true'));
+  const catalog=between('async fn rental_catalog(', '#[derive(Deserialize,Serialize)]');
+  assert.ok(catalog.includes('"priceType":"SIMULATED"'));
   assert.ok(vehicle.includes('"unitsAvailable":remaining'));
   assert.ok(option.includes('"price":fare(v,orig,dest,pax)'), 'Legacy price total tidak berubah');
   assert.ok(option.includes('"unitPrice":fare(v,orig,dest,1)'), 'Harga satuan per orang/per trip');

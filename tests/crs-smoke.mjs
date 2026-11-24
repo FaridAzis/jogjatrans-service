@@ -19,8 +19,11 @@ await check('GET /api/v1/semantic','/api/v1/semantic',x=>{
 });
 await check('Rental catalog CRS',`/api/v1/rentals/vehicles?startDate=${tomorrow}&endDate=${plusTwo}&type=all`,x=>{
   if(!Array.isArray(x.vehicles)||!x.vehicles.length)throw Error('Tidak ada katalog');
-  const v=x.vehicles[0];
+  if(x.priceType!=='SIMULATED'||x.simulation!==true)throw Error('Metadata harga simulasi tidak tersedia');
+  for(const v of x.vehicles){
   if(v.provider!=='transport'||v.entityType!=='vehicle_rental'||v.regionId!==null||v.priceUnit!=='day'||v.price!==v.dailyPrice)throw Error('Field CRS rental tidak konsisten');
+  if(v.priceType!=='SIMULATED'||v.simulation!==true||v.currency!=='IDR'||v.totalPrice!==x.days*(v.dailyPrice+(v.withDriver?v.driverDailyPrice:0)))throw Error('Tarif rental simulasi tidak konsisten');
+  }
 });
 await check('Transport options CRS',`/api/v1/transport/options?origin=Sleman&destination=Bantul&date=${tomorrow}&passengers=2`,x=>{
   if(!Array.isArray(x.options)||!x.options.length)throw Error('Opsi kosong');

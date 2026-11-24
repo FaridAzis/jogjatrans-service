@@ -40,3 +40,9 @@ Setelah rental berhasil, pengguna boleh memilih **satu Hotel** dan **hingga tiga
 ## Verifikasi pengguna — 24 November 2026
 
 Setelah deployment JogjaStay versi `eb0b52df-fa8f-43d2-90b4-b35ace7f263c` dan perubahan rute JogjaTrans, pengembang melaporkan bahwa kedua tautan membuka hotel dan destinasi yang dipilih pada browser produksi. Ini bukti manual dari pengembang, bukan pengganti pengujian otomatis end-to-end seluruh penyedia. Pengisian otomatis tanggal Wisata belum terverifikasi.
+
+## JogjaTrip — navigasi bundling dan kesiapan I5
+
+Tombol Paket Bundling membuka `https://jogjatrip-itinerary.azzahraghania110.workers.dev/` dan pengguna memilih paket di aplikasi tujuan. URL tidak membawa ID booking RT-, token, kontak tamu atau harga. Pengujian browser pada PR #12 memeriksa navigasi ini.
+
+Usulan I5: `from=jogjatrans&vehicleId=<id>&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&withDriver=false` sebagai konteks publik calon pilihan, bukan reservasi yang sudah ada. Pengiriman parameter ini menunggu kontrak penerima dan validasi I5 di JogjaTrip; saat ini jangan menjanjikan prefill. Checkout di tujuan memeriksa harga/stok ulang dan memerlukan persetujuan pengguna. Jangan mengimpor atau menduplikasi booking lama secara otomatis.
