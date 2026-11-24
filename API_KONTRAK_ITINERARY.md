@@ -1,6 +1,6 @@
 # Kontrak Transport untuk tim Itinerary Yogyakarta
 
-Backend Transport berbasis **Rust**, berbeda dari Hotel JavaScript dan Wisata Python. Setelah deploy, isi `TRANSPORT_BASE_URL` menggunakan URL aktual JogjaTrans Cloudflare (bukan URL yang ditebak).
+Backend Transport berbasis **Rust**, berbeda dari Hotel JavaScript dan Wisata Python. URL produksi: `TRANSPORT_BASE_URL=https://jogjatrans-service.jogjawisata.workers.dev`. Kontrak perjalanan TR- dipertahankan terpisah dari rental RT-.
 
 **Kontrak tetap seperti prototipe Go (MVP):**
 
@@ -34,4 +34,4 @@ Idempotency-Key: unique-transport-booking-2026-0001
 
 Respons `201` berisi `bookingId`, `accessToken`, `status:"recorded"`, `totalPrice`, `simulation:true`. **Itinerary wajib melindungi `accessToken` dan tidak menampilkannya kepada orang lain**. Retry persis sama mengembalikan respons `200`, kunci sama dengan input berbeda mengembalikan `409`; jika kuota habis juga `409`. Tidak ada pembayaran atau booking hotel/wisata secara otomatis.
 
-Data Hotel/Wisata live hanyalah referensi untuk membantu memilih rute administratif. Titik hotel dan wisata belum dipakai untuk estimasi jarak geografis. Pengujian antar-layanan produksi masih perlu dilakukan setelah deployment.
+Data Hotel/Wisata live hanyalah referensi untuk membantu memilih rute administratif. Titik hotel dan wisata belum dipakai untuk estimasi jarak geografis. API health, semantic, katalog rental dan perjalanan diperiksa oleh smoke test produksi. Status pembayaran perjalanan TR- tetap `not_applicable`; rental RT- memakai `unpaid`/`paid` berdasarkan verifikasi manual staf. Lihat [CRS v0.1.1](crs-vocabulary.json). Pengujian orkestrasi transaksi gabungan dilakukan oleh tim Itinerary.

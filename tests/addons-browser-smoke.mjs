@@ -64,7 +64,13 @@ await page.route('**/api/v1/integrations/wisata*',route=>
     {destinationId:101,name:'Wisata Contoh Sleman',city:'Sleman'}]})));
 
 try{
-  await page.goto(base+'/reservasi?vehicle=BRIO',{waitUntil:'domcontentloaded',timeout:30000});
+  await page.goto(base+'/reservasi?vehicle=BRIO&startDate=2026-02-30&endDate=2026-02-30',{waitUntil:'domcontentloaded',timeout:30000});
+  const dates=page.locator('#bookingForm [name=startDate]');
+  await dates.waitFor({timeout:15000});
+  assert.notEqual(await dates.inputValue(),'2026-02-30');
+  assert.ok(await dates.inputValue(),'Invalid calendar date must fall back to a valid date');
+  assert.equal(await page.locator('.booking-intro h1').innerText(),'Reservasi kendaraan');
+  assert.equal(await page.locator('.page-intro').count(),0,'Booking page no longer uses the large decorative banner');
   await page.locator('#bookingForm [name=customerName]').fill('Penguji Antarmuka');
   await page.locator('#bookingForm [name=customerPhone]').fill('081234567890');
   await page.locator('#bookingForm [name=paymentMethod]').selectOption('transfer_on_pickup');

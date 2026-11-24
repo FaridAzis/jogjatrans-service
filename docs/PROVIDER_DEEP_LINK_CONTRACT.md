@@ -36,3 +36,7 @@ Setelah rental berhasil, pengguna boleh memilih **satu Hotel** dan **hingga tiga
 - Chromium JogjaTrans: pilih Hotel/Wisata, periksa link `hotelId` / `destinationId` dan tanggal, pastikan tidak ada informasi pribadi dalam URL, simpan minat dengan API tiruan.
 - Chromium JogjaStay: buka link inbound, cek hotel, tanggal, dan kamar benar, serta tidak ada pembuatan booking otomatis.
 - Wisata: lakukan tes penerimaan deep link di aplikasinya setelah tim Wisata menerapkan kontrak. Jangan menyamakan URL berparameter dengan penerima yang berfungsi.
+
+## Verifikasi pengguna — 24 November 2026
+
+Setelah deployment JogjaStay versi `eb0b52df-fa8f-43d2-90b4-b35ace7f263c` dan perubahan rute JogjaTrans, pengembang melaporkan bahwa kedua tautan membuka hotel dan destinasi yang dipilih pada browser produksi. Ini bukti manual dari pengembang, bukan pengganti pengujian otomatis end-to-end seluruh penyedia. Pengisian otomatis tanggal Wisata belum terverifikasi.

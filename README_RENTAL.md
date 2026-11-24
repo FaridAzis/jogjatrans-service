@@ -1,7 +1,5 @@
-# JogjaTrans Rental — referensi backend
+# Referensi pengembangan rental
 
-Dokumentasi versi baru: **README_V2.md**.
+Dokumentasi utama untuk versi pengumpulan tersedia di [README.md](README.md). Catatan pengembangan sebelumnya dipertahankan dalam riwayat Git; jangan gunakan instruksi versi lama sebagai panduan deployment.
 
-Proyek ini menggunakan **Rust (backend), Cloudflare Workers, dan Cloudflare D1**. JavaScript hanya frontend dan pengujian Node.js, bukan backend Transport. Endpoint rental, transport lama, dan integrasi Hotel/Wisata masih ada. Database tidak dihapus.
-
-Untuk pembaruan selanjutnya gunakan **VS Code → uji Node.js → git push origin main → GitHub Actions → Cloudflare**. Tidak ada skrip Python untuk menjalankan proyek atau pengujian.
+Untuk API dan interoperabilitas, lihat [kontrak Itinerary](API_KONTRAK_ITINERARY.md) dan [kontrak tautan mitra](docs/PROVIDER_DEEP_LINK_CONTRACT.md).
