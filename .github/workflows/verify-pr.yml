@@ -62,3 +62,9 @@ jobs:
           done
           if [ "$READY" -ne 1 ]; then cat "$LOG"; exit 1; fi
           BASE_URL=http://127.0.0.1:8787 node tests/rental-smoke.mjs
+      - name: Install browser for checkout and handoff regression
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Test checkout and outbound handoff with mocked writes
+        run: node tests/addons-browser-smoke.mjs
