@@ -1,90 +1,130 @@
-# JogjaTrans — Transport Service
+# JogjaTrans
 
-**Bahasa backend: Rust · Platform: Cloudflare Workers · Database: Cloudflare D1.**
+Layanan rental mobil dan motor di Daerah Istimewa Yogyakarta, dikembangkan untuk proyek kelompok mata kuliah **Interoperabilitas Lanjut — Itinerary Yogyakarta**, Magister Teknologi Informasi, Universitas Gadjah Mada.
 
-Aplikasi ini melanjutkan fitur dan kontrak API prototipe `JogjaTrans_Go_MVP`, bukan proyek Transport yang berbeda. Backend Go lama tetap disimpan sebagai arsip acuan. Halaman dan interaksi dari prototipe Go dipertahankan; hanya implementasi backend/penyimpanan yang dipindahkan agar dapat berjalan di Cloudflare.
+**Akses aplikasi:** [JogjaTrans](https://jogjatrans-service.jogjawisata.workers.dev) · [Health](https://jogjatrans-service.jogjawisata.workers.dev/api/v1/health) · [CRS](https://jogjatrans-service.jogjawisata.workers.dev/api/v1/semantic) · [OpenAPI](https://jogjatrans-service.jogjawisata.workers.dev/api/openapi.json)
 
-**Tujuan:** menyediakan pencarian transportasi dan reservasi simulasi DIY, lalu interoperabilitas langsung dengan dua aplikasi lain:
-
-- Hotel: https://jogjastay-hotel-service.jogjawisata.workers.dev
-- Wisata: https://wisata-jogja-ten.vercel.app
-
-**Batasan akademik:** kendaraan, kuota, tarif dan booking Transport merupakan simulasi. Katalog Hotel/Wisata dari partner adalah data live melalui API masing-masing, bukan hardcode. Memilih hotel/wisata di JogjaTrans tidak otomatis memesan hotel/tiket; tidak ada pembayaran nyata. Harga rute berdasar perbedaan urutan wilayah administratif sesuai MVP Go, **bukan tarif perjalanan riil atau jarak geografis**.
+[![Verify and deploy](https://github.com/FaridAzis/jogjatrans-service/actions/workflows/deploy.yml/badge.svg)](https://github.com/FaridAzis/jogjatrans-service/actions/workflows/deploy.yml)
 
 ## Fitur
 
-1. Lima wilayah DIY dengan padanan kode `kabupaten-sleman` dan sebagainya.
-2. Pilihan Shuttle Bersama, Mobil Privat, Minibus Privat; estimasi tarif, kapasitas, dan kuota.
-3. Booking simulasi dalam D1, pencegahan kuota berlebih secara atomik.
-4. `Idempotency-Key` agar retry pemesanan tidak membuat duplikat.
-5. Akses ulang booking memakai kode ID + token privat.
-6. Backend mengambil hotel JogjaStay & destinasi Wisata Jogja secara live.
-7. Antarmuka browser dan OpenAPI JSON untuk tim Itinerary.
-8. Workflow deploy otomatis GitHub Actions → Cloudflare pada setiap push `main` setelah setup pertama.
+- Katalog 70 model mobil dan 30 model motor, dengan filter kategori, merek, harga, dan periode sewa.
+- Reservasi mobil lepas kunci atau dengan sopir, serta motor lepas kunci.
+- Perhitungan biaya dan stok berdasarkan tanggal sewa; tanggal awal dan akhir rental dihitung inklusif.
+- Cek Booking dengan kode reservasi dan nomor HP pemesan.
+- Pilihan tunai, transfer, atau QRIS saat serah terima. Staf mencatat dana yang telah diterima, bukan memproses pembayaran online.
+- Dashboard Staf untuk mengelola reservasi, status pembayaran, dan stok.
+- Pilihan hotel dan wisata berdasarkan wilayah DIY, melalui katalog mitra.
+- Tautan langsung ke hotel atau destinasi yang dipilih, termasuk dari halaman Cek Booking.
 
-## Kontrak API yang dipertahankan
+## Arsitektur
 
-| Metode | Endpoint | Fungsi |
-|---|---|---|
-| GET | `/health` | Status JogjaTrans |
-| GET | `/api/v1/regions` | Lima wilayah DIY |
-| GET | `/api/v1/transport/options?origin=Sleman&destination=Bantul&date=YYYY-MM-DD&passengers=2` | Cari pilihan dan kuota |
-| GET | `/api/v1/transport/options/CAR` | Detail kategori kendaraan |
-| POST | `/api/v1/transport/bookings` | Catat booking demo (header `Idempotency-Key`) |
-| GET | `/api/v1/transport/bookings/TR-...` | Cek booking (header `X-Booking-Token`) |
-| GET | `/api/v1/integrations/hotels?city=Sleman` | Katalog live Hotel |
-| GET | `/api/v1/integrations/wisata?region=Sleman` | Katalog live Wisata |
-| GET | `/api/openapi.json` | Spesifikasi OpenAPI |
+| Lapisan | Teknologi |
+| --- | --- |
+| Antarmuka | HTML, CSS, JavaScript |
+| Backend | Rust, worker-rs, WebAssembly |
+| Penyimpanan | Cloudflare D1 (SQLite) |
+| Hosting | Cloudflare Workers |
+| CI/CD | GitHub Actions, Wrangler |
+| Pertukaran data | REST/JSON, CRS v0.1.1 |
 
-Contoh pembuatan booking:
-
-```http
-POST /api/v1/transport/bookings
-Content-Type: application/json
-Idempotency-Key: unique-transport-booking-2026-0001
-
-{"optionId":"CAR","origin":"Sleman","destination":"Bantul","travelDate":"2026-12-01","passengers":2,"customerName":"Pengunjung Demo"}
+```mermaid
+flowchart LR
+    U[Pengguna] --> JT[JogjaTrans]
+    S[Staf] --> JT
+    JT --> D[(D1 JogjaTrans)]
+    JT -->|GET katalog| H[JogjaStay]
+    JT -->|GET katalog| W[Wisata Jogja]
+    U -->|Pesan kamar| H
+    U -->|Pesan tiket| W
+    I[Itinerary] -->|API transport| JT
+    I --> H
+    I --> W
 ```
 
-**Tidak ada token partner Hotel/Wisata diperlukan untuk GET publik**. Kode akses privat Booking Transport dihasilkan server dan hanya diberikan saat sukses membuat booking atau retry menggunakan idempotency key yang sama.
+JogjaTrans, [JogjaStay](https://jogjastay-hotel-service.jogjawisata.workers.dev), dan [Wisata Jogja](https://wisata-jogja-ten.vercel.app) tetap memiliki proses bisnis serta basis data masing-masing. Katalog mitra dibaca melalui API. Common Representational System (CRS) mendefinisikan identitas sumber daya, wilayah, satuan harga, serta padanan status.
 
-## Deployment tanpa instal Rust di MacBook
+**Koreografi:** sesudah memesan kendaraan, pelanggan dapat menyimpan pilihan satu hotel dan maksimal tiga destinasi wisata. Tautan membawa ID layanan dan konteks tanggal ke penyedia; JogjaTrans tidak membuat booking atau pembayaran mitra.
 
-**Tujuan alurnya: VS Code → `git push` → GitHub Actions memasang Rust, menguji, mengelola schema D1, dan mengirim Worker → Cloudflare.**
+**Orkestrasi:** Itinerary merupakan aplikasi tersendiri untuk koordinasi perjalanan lintas penyedia. API transport yang lama dipertahankan agar konsumen tidak perlu mengubah kontrak pemesanan yang sudah digunakan.
 
-Pekerjaan awal satu kali, dengan akses akun milik pengguna:
+## API
 
-1. Buat repository kosong GitHub `jogjatrans-service` **terpisah dari JogjaStay** dan masukkan isi direktori ini. Bisa dibantu ChatGPT lewat konektor GitHub jika repository sudah dibuat/diotorisasi.
-2. Buka Cloudflare → Workers & Pages → D1 → Create database, nama **`jogjatrans-db`** (jangan memakai database Hotel). Catat database ID yang diperlihatkan di dashboard.
-3. Buat Cloudflare API Token dengan izin minimum yang dibutuhkan untuk deploy Workers dan menjalankan D1. **Jangan masukkan token ini di chat atau source code.** Simpan hanya pada GitHub repository secrets.
-4. ID database JogjaTrans sudah ditetapkan di `wrangler.toml`. Di GitHub → repository → Settings → Secrets and variables → Actions → New repository secret, isi:
-   - `CLOUDFLARE_API_TOKEN` (Cloudflare API Token, jangan dibagikan di chat)
-   - `CLOUDFLARE_ACCOUNT_ID` (Cloudflare Account ID)
-5. Setelah kedua secret tersimpan, push perubahan ke `main`. Workflow `.github/workflows/deploy.yml` akan kompilasi Rust pada GitHub, menguji frontend/kontrak, mengeksekusi `db/schema.sql` secara **idempotent tanpa menghapus data**, lalu `wrangler deploy`.
-6. Cloudflare menampilkan URL Worker publik setelah deployment berhasil. **URL belum bisa diketahui sebelum akun benar-benar deploy**. Salin URL asli itu kepada tim Itinerary.
+| Metode | Endpoint | Kegunaan |
+| --- | --- | --- |
+| GET | `/api/v1/health` | Pemeriksaan layanan |
+| GET | `/api/v1/semantic` | Kamus CRS v0.1.1 |
+| GET | `/api/v1/regions` | Wilayah DIY |
+| GET | `/api/v1/rentals/vehicles` | Katalog dan ketersediaan kendaraan |
+| GET | `/api/v1/rentals/vehicles/{id}` | Detail kendaraan |
+| POST | `/api/v1/rentals/bookings` | Reservasi rental |
+| POST | `/api/v1/rentals/lookup` | Ringkasan rental dengan kode booking dan nomor HP |
+| POST | `/api/v1/rentals/bookings/{id}/options` | Simpan pilihan mitra dan metode pembayaran dengan token internal |
+| GET | `/api/v1/integrations/hotels?city=Sleman` | Katalog JogjaStay |
+| GET | `/api/v1/integrations/wisata?region=Sleman` | Katalog Wisata Jogja |
+| GET/POST | `/api/v1/transport/*` | Kontrak perjalanan untuk konsumen lama |
+| GET/POST | `/api/v1/staff/*` | Operasional staf yang terautentikasi |
 
-**Jangan menjalankan GitHub Actions sebelum secret dan D1 ID siap** — build dapat berjalan tetapi tahap deploy akan gagal.
+Spesifikasi lengkap endpoint publik: [OpenAPI JSON](web/openapi.json). Kontrak konsumen Itinerary: [API_KONTRAK_ITINERARY.md](API_KONTRAK_ITINERARY.md).
 
-## Pengujian
+## Struktur repository
 
-Pemeriksaan yang bisa dijalankan di komputer tanpa Rust:
+```text
+src/                 Backend Rust dan pengelolaan reservasi
+web/                 Antarmuka, katalog kendaraan, OpenAPI
+db/                  Skema D1 yang dapat diterapkan ulang
+tests/               Tes kontrak, SQL, browser, smoke API
+tools/               Utilitas pengelolaan katalog
+docs/                Dokumentasi integrasi dan riwayat audit
+.github/workflows/   Pengujian dan deployment
+crs-vocabulary.json  Kamus CRS v0.1.1
+wrangler.toml        Konfigurasi Worker dan binding
+```
+
+## Pengembangan dan deployment
+
+Prasyarat: Node.js 22+, Rust stable dengan target `wasm32-unknown-unknown`, dan `worker-build` 0.8.7.
 
 ```bash
-node --check web/app.js
-node --test tests/*.test.mjs
+npm install
+rustup target add wasm32-unknown-unknown
+cargo install worker-build --version 0.8.7 --locked
+npm run test:frontend
+npm run test:contract
+cargo check --target wasm32-unknown-unknown
+npm run build
+npx wrangler d1 execute jogjatrans-db --local --file=db/schema.sql
+npm run dev
 ```
 
-Di GitHub Actions build Rust dilakukan otomatis. Untuk uji alur saat sudah tersedia Worker lokal terkonfigurasi:
+Deployment produksi dilakukan melalui workflow `deploy.yml` pada branch `main`. GitHub Actions membutuhkan secret `CLOUDFLARE_API_TOKEN` dan `CLOUDFLARE_ACCOUNT_ID`. Skema D1 diterapkan tanpa reset reservasi. Jangan menyimpan kredensial pada repository.
+
+Kontak WhatsApp publik hanya boleh diaktifkan dengan nomor layanan yang terverifikasi pada konfigurasi frontend. Akses staf menggunakan kredensial yang dikonfigurasi pada Worker, bukan akun bawaan.
+
+## Validasi
 
 ```bash
-BASE_URL=http://127.0.0.1:8787 node tests/smoke.mjs
+npm run test:frontend
+npm run test:contract
+BASE_URL=https://jogjatrans-service.jogjawisata.workers.dev node tests/crs-smoke.mjs
 ```
 
-Script smoke membuat **satu booking simulasi**: gunakan database lokal, jangan produksi tanpa persetujuan.
+Workflow juga memeriksa sumber katalog Hotel di lima wilayah DIY, tampilan katalog, alur pemesanan, Cek Booking, dan dashboard staf melalui Chromium. Tes browser menggunakan respons tiruan untuk operasi tulis agar tidak membuat pesanan atau mengubah pembayaran pelanggan sungguhan.
 
-## Status & catatan kejujuran
+Script `tests/smoke.mjs` dan `tests/rental-smoke.mjs` dapat membuat reservasi; gunakan hanya pada lingkungan uji yang diotorisasi.
 
-- Migrasi fitur/kontrak ke source Rust, frontend, SQL D1, OpenAPI, dan workflow GitHub Actions sudah disiapkan.
-- JavaScript/kontrak dasar/SQL telah diperiksa secara statis. **Source Rust belum berhasil dikompilasi di lingkungan penyusunan ini** (toolchain Rust dan akses jaringan tidak tersedia). Build Cloudflare, uji runtime, dan integrasi live masih wajib dilaksanakan sebelum menyatakan JogjaTrans final.
-- Belum ada repository JogjaTrans baru atau Worker publik yang dibuat melalui sesi ini. Itu akan membutuhkan akses akun yang sesuai.
-- Jangan mengubah database/Worker/repo JogjaStay.
+## Batasan implementasi
+
+- Data kendaraan, stok, dan tarif merupakan data prototipe akademik, bukan inventaris perusahaan rental komersial.
+- Status pembayaran rental `unpaid` atau `paid` merepresentasikan pencatatan penerimaan dana secara manual. Alur perjalanan lama menggunakan `not_applicable`. Tidak ada payment gateway atau transfer uang yang diproses oleh aplikasi.
+- Hotel/wisata yang tersimpan adalah pilihan pelanggan, bukan reservasi pada mitra. Ketersediaan kamar, tiket, harga akhir, dan pembayaran ditangani penyedia.
+- Tautan Wisata membuka detail destinasi. Tanggal dikirim sebagai konteks, tetapi pengisian otomatis tanggal bergantung pada aplikasi Wisata. Hotel menerima ID serta tanggal menginap.
+- CRS v0.1.1 dipertahankan demi kompatibilitas. Sinkronisasi seluruh repositori dan pengujian orkestrasi Itinerary merupakan tanggung jawab integrasi tim.
+
+## Dokumentasi
+
+- [Kontrak tautan mitra](docs/PROVIDER_DEEP_LINK_CONTRACT.md)
+- [Audit CRS](docs/CRS_SYNC_AUDIT_2026-11-23.md)
+- [Kontrak API Itinerary](API_KONTRAK_ITINERARY.md)
+
+Proyek akademik, 2026.
