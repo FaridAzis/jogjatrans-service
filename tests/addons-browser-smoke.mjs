@@ -1,4 +1,4 @@
-// Browser behavior test with a live JogjaTrans shell and mocked API writes.
+// Browser behavior test with candidate JogjaTrans shell and mocked API writes.
 // No real reservations, payment captures, customer data, or external provider transactions.
 import {chromium} from 'playwright';
 import {readFileSync} from 'node:fs';
@@ -18,6 +18,11 @@ const vehicle={id:'BRIO',name:'Honda Brio',type:'mobil',category:'city-car',seat
   dailyPrice:300000,driverDailyPrice:150000,
   available:true,unitsAvailable:5,days:2,totalPrice:600000};
 
+// Test the candidate HTML shell together with the candidate JavaScript, not the old deployed navigation.
+await page.route(url=>url.origin===new URL(base).origin&&url.pathname==='/reservasi',route=>route.fulfill({
+  status:200,contentType:'text/html; charset=utf-8',
+  body:readFileSync('web/v2.html','utf8')
+}));
 await page.route('**/static/v2.js*',route=>route.fulfill({
   status:200,contentType:'application/javascript; charset=utf-8',
   body:readFileSync('web/v2.js','utf8')
@@ -90,6 +95,12 @@ try{
       /Kode tersalin|Pilih dan salin kode secara manual/.test(
         document.querySelector('#toast')?.textContent||''
       ),null,{timeout:5000});
+  }
+  for(const selector of ['[data-bundling-nav]','[data-bundling-link]']){
+    const link=page.locator(selector);
+    assert.equal(await link.getAttribute('href'),'https://jogjatrip-itinerary.azzahraghania110.workers.dev/');
+    assert.equal(await link.getAttribute('target'),'_blank');
+    assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
   }
   await page.locator('#partnerOfferRegion').selectOption({label:'Sleman'});
   const hotelAdd=page.locator('#partnerOfferHotelList .rental-offer-pick');

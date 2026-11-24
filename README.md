@@ -46,7 +46,7 @@ JogjaTrans, [JogjaStay](https://jogjastay-hotel-service.jogjawisata.workers.dev)
 
 **Koreografi:** sesudah memesan kendaraan, pelanggan dapat menyimpan pilihan satu hotel dan maksimal tiga destinasi wisata. Tautan membawa ID layanan dan konteks tanggal ke penyedia; JogjaTrans tidak membuat booking atau pembayaran mitra.
 
-**Orkestrasi:** Itinerary merupakan aplikasi tersendiri untuk koordinasi perjalanan lintas penyedia. API transport yang lama dipertahankan agar konsumen tidak perlu mengubah kontrak pemesanan yang sudah digunakan.
+**Orkestrasi:** Itinerary merupakan aplikasi tersendiri untuk koordinasi perjalanan lintas penyedia. API transport yang lama dipertahankan agar konsumen tidak perlu mengubah kontrak pemesanan yang sudah digunakan. Menu Paket Bundling dan tautan pada pilihan tambahan membuka [JogjaTrip](https://jogjatrip-itinerary.azzahraghania110.workers.dev/); pengguna memilih menu Paket Bundling di aplikasi tujuan. Reservasi yang sudah tercatat tidak diimpor atau dibuat ulang secara otomatis.
 
 ## API
 
