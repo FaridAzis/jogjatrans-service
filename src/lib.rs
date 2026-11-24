@@ -666,6 +666,10 @@ async fn rental_lookup_phone(mut req:Request,env:Env)->Result<Response>{
         .bind(&[d1val(&key),d1num(bucket)])?.run().await?;
     let count=db.prepare("SELECT attempts AS used FROM rental_lookup_limits WHERE request_key=?1 AND window_id=?2")
         .bind(&[d1val(&key),d1num(bucket)])?.first::<Used>(None).await?.map(|x|x.used).unwrap_or(0);
+    // Opportunistic, bounded cleanup: keep 24h of counters and all active windows.
+    // Cleanup failure must not disable lookup or bypass the enforced rate limit.
+    let _=db.prepare("DELETE FROM rental_lookup_limits WHERE rowid IN (SELECT rowid FROM rental_lookup_limits WHERE window_id < ?1 ORDER BY window_id LIMIT 200)")
+        .bind(&[d1num(bucket-144)])?.run().await;
     if count>15{return error(429,"TOO_MANY_REQUESTS","Terlalu banyak percobaan. Coba kembali beberapa saat lagi.");}
     let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
         .bind(&[d1val(&booking_id)])?.first::<RentalBookingRow>(None).await?;
