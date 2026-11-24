@@ -264,3 +264,13 @@
   .staff-payment-review-actions .btn{flex:1}
   .booking-bottom-actions .btn{width:100%}
 }
+
+/* Compact booking header: keep navigation, prioritize the reservation form. */
+.booking-page .topline{display:none}
+.booking-intro{padding:24px 0 21px;border-bottom:1px solid var(--line);background:var(--cream,#faf7f0)}
+.booking-intro .breadcrumb{margin-bottom:7px}
+.booking-intro h1{font-family:'Playfair Display',Georgia,serif;font-size:clamp(26px,3vw,38px);line-height:1.2;margin:0 0 7px;color:var(--sogan)}
+.booking-intro p{font-size:.9rem;color:var(--muted);margin:0;line-height:1.5}
+.booking-page .page-body{padding-top:24px}
+.booking-page:has(.success-pane) .booking-intro{display:none}
+@media(max-width:780px){.booking-intro{padding:17px 0 15px}.booking-page .page-body{padding-top:16px}}
