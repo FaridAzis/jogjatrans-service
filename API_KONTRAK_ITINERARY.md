@@ -61,3 +61,7 @@ Jika RT- sudah tercatat dan komponen lain gagal, JogjaTrip mencatat requiresManu
 - `npm run test:contract` menjalankan tes kontrak dan SQL lokal.
 - `node tests/rental-smoke.mjs` hanya boleh dijalankan terhadap Worker loopback dengan D1 lokal disposable. Membuat satu reservasi fixture, menguji replay, konflik, akses privat, status dan stok; menolak BASE_URL produksi.
 - Uji lintas provider Saga, timeout dan kompensasi manual perlu lingkungan demo terisolasi, persetujuan semua pemilik dan bukti dari JogjaTrip.
+
+## Revalidasi checkout
+
+JogjaTrip mengambil katalog terbaru sebelum konfirmasi dan mengirim `expectedTotalPrice` (integer IDR, opsional untuk klien lama) pada POST rental. Jika berbeda dengan harga server, booking baru ditolak `409 PRICE_CHANGED` tanpa mengurangi stok. `409 FULL` berarti stok tidak tersedia; jangan lanjutkan otomatis. Tampilkan quote baru dan minta persetujuan sebelum membuat permintaan baru. Untuk timeout atau respons tidak pasti, gunakan kembali payload dan Idempotency-Key yang sama; jangan mengganti key sebelum status jelas. Replay booking yang sudah tercatat dikembalikan sebelum pemeriksaan harga baru. Pengujian lokal dan lintas aplikasi harus dicatat terpisah.
