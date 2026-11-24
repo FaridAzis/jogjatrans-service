@@ -1,4 +1,4 @@
-// Browser behavior test with a live JogjaTrans shell and mocked API writes.
+// Browser behavior test with candidate JogjaTrans shell and mocked API writes.
 // No real reservations, payment captures, customer data, or external provider transactions.
 import {chromium} from 'playwright';
 import {readFileSync} from 'node:fs';
@@ -18,6 +18,11 @@ const vehicle={id:'BRIO',name:'Honda Brio',type:'mobil',category:'city-car',seat
   dailyPrice:300000,driverDailyPrice:150000,
   available:true,unitsAvailable:5,days:2,totalPrice:600000};
 
+// Test the candidate HTML shell together with the candidate JavaScript, not the old deployed navigation.
+await page.route(url=>url.origin===new URL(base).origin&&url.pathname==='/reservasi',route=>route.fulfill({
+  status:200,contentType:'text/html; charset=utf-8',
+  body:readFileSync('web/v2.html','utf8')
+}));
 await page.route('**/static/v2.js*',route=>route.fulfill({
   status:200,contentType:'application/javascript; charset=utf-8',
   body:readFileSync('web/v2.js','utf8')
