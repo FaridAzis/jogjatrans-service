@@ -11,7 +11,7 @@ const browser=await chromium.launch({headless:true,args:['--no-sandbox','--disab
 const page=await browser.newPage({viewport:{width:1280,height:860},locale:'id-ID',timezoneId:'Asia/Jakarta'});
 const errors=[];
 page.on('pageerror',e=>errors.push(e.message));
-let saved=null,bookingCount=0,optionCount=0;
+let saved=null,bookingCount=0,optionCount=0,priceOverride=null,stockOverride=null;
 const json=(data,status=200)=>({status,contentType:'application/json',body:JSON.stringify(data)});
 const vehicle={id:'BRIO',name:'Honda Brio',type:'mobil',category:'city-car',seats:5,
   transmission:'Automatic',description:'City car harian',
@@ -29,7 +29,7 @@ await page.route('**/static/v2.js*',route=>route.fulfill({
 }));
 await page.route('**/api/v1/rentals/vehicles*',route=>{
   const path=new URL(route.request().url()).pathname;
-  return route.fulfill(json(path.endsWith('/BRIO')?vehicle:{vehicles:[vehicle]}));
+  return route.fulfill(json(path.endsWith('/BRIO')?vehicle:{vehicles:[{...vehicle,totalPrice:priceOverride??vehicle.totalPrice,available:stockOverride??vehicle.available}]}));
 });
 await page.route('**/api/v1/rentals/bookings**',async route=>{
   try {
@@ -52,6 +52,7 @@ await page.route('**/api/v1/rentals/bookings**',async route=>{
   bookingCount++;
   const input=JSON.parse(req.postData());
   assert.equal(input.paymentMethod,'transfer_on_pickup');
+  assert.equal(input.expectedTotalPrice,600000);
   return route.fulfill(json({bookingId,accessToken:code,vehicleName:'Honda Brio',
     vehicleId:'BRIO',days:2,totalPrice:600000,
     startDate:input.startDate,endDate:input.endDate,
@@ -79,6 +80,19 @@ try{
   await page.locator('#bookingForm [name=customerName]').fill('Penguji Antarmuka');
   await page.locator('#bookingForm [name=customerPhone]').fill('081234567890');
   await page.locator('#bookingForm [name=paymentMethod]').selectOption('transfer_on_pickup');
+  await page.locator('#submitBooking').isEnabled();
+  await page.waitForFunction(()=>!document.querySelector('#submitBooking')?.disabled);
+  priceOverride=650000;
+  await page.locator('#submitBooking').click();
+  await page.waitForFunction(()=>document.querySelector('#bookingMessage')?.textContent.includes('Harga berubah'));
+  assert.equal(bookingCount,0,'No booking at stale price');
+  stockOverride=false;
+  await page.locator('#submitBooking').click();
+  await page.waitForFunction(()=>document.querySelector('#bookingMessage')?.textContent.includes('Kendaraan tidak tersedia'));
+  assert.equal(bookingCount,0,'No booking at stale stock');
+  stockOverride=true;priceOverride=null;
+  await page.locator('#bookingForm [name=endDate]').dispatchEvent('change');
+  await page.waitForFunction(()=>!document.querySelector('#submitBooking')?.disabled);
   await page.locator('#submitBooking').click();
   await page.locator('#rentalPartnerOffers').waitFor({timeout:15000});
   assert.equal(await page.locator('.booking-receipt-grid .booking-reference').isVisible(),true);
