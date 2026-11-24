@@ -1,0 +1,53 @@
+name: Deploy verified JogjaStay release
+on:
+  push:
+    branches: [ops/deploy-jogjastay-final-20261124]
+    paths: ['.github/workflows/deploy-jogjastay-final.yml']
+permissions:
+  contents: read
+concurrency:
+  group: jogjastay-release
+  cancel-in-progress: false
+jobs:
+  deploy-hotel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout reviewed JogjaStay release
+        uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: f83e7bc03d736a7d0a7ee08f52a8ff337b09640a
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify target and release
+        run: |
+          test "$(git rev-parse HEAD)" = f83e7bc03d736a7d0a7ee08f52a8ff337b09640a
+          npm ci --no-audit --no-fund
+          npm run check
+          npx wrangler deploy --dry-run --config wrangler.jsonc
+      - name: Deploy existing hotel Worker only (preserve database and secrets)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx wrangler deploy --config wrangler.jsonc --keep-vars
+      - name: Install Chromium
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Verify deployed release without production transactions
+        run: |
+          node tools/check-crs-catalog-live.mjs
+          node tools/check-partner-contract-live.mjs
+          node test/deep-link-live-smoke.mjs
+          node test/outbound-links-live-smoke.mjs
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotel-release-browser-evidence
+          path: hotel-*.png
+          if-no-files-found: ignore
