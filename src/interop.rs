@@ -119,7 +119,7 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
             voucher=json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"paymentInstruction":"Payment at pickup; staff confirms vehicle assignment separately."});
         }else{return Err(Error::RustError("Reserved hold without linked booking".into()));}
     }
-    Ok(json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher}))
+    Ok(json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher}))
 }
 async fn interop_create(mut req:Request,env:Env)->Result<Response>{
     let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
