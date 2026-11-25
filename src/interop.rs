@@ -8,7 +8,7 @@ fn interop_equal(a:&str,b:&str)->bool{
     let a=Sha256::digest(a.as_bytes()); let b=Sha256::digest(b.as_bytes());
     a.iter().zip(b.iter()).fold(0u8,|v,(x,y)|v|(x^y))==0
 }
-fn interop_auth(req:&Request,env:&Env)->Option<(String,String)>{
+fn interop_auth(req:&Request,env:&Env)->Option<String>{
     let header=req.headers().get("Authorization").ok()??;
     let token=header.strip_prefix("Bearer ")?;
     if token.len()<24||token.len()>256{return None;}
@@ -19,11 +19,16 @@ fn interop_auth(req:&Request,env:&Env)->Option<(String,String)>{
             let secret=secret.to_string();
             if secret.len()>=24&&interop_equal(token,&secret){
                 if found.is_some(){return None;} // reject accidentally duplicated credentials
-                found=Some((id.to_string(),secret));
+                found=Some(id.to_string());
             }
         }
     }
     found
+}
+fn interop_signing_key(env:&Env)->Option<String>{
+    let s=env.secret("INTEROP_OFFER_SIGNING_KEY").ok()?.to_string();
+    if s.len()<32{return None;}
+    Some(s)
 }
 fn interop_signature(key:&str,message:&str)->String{
     use sha2::{Digest,Sha256};
@@ -56,13 +61,15 @@ fn interop_key(req:&Request)->Option<String>{
 }
 async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
     if interop_auth(&req,&env).is_none(){return error(401,"UNAUTHORIZED","Partner token required.");}
+    if interop_signing_key(&env).is_none(){return error(503,"INTEROP_NOT_CONFIGURED","Offer signing key missing.");}
     let db=env.d1("DB")?;
     // A missing schema must fail closed rather than advertise usable holds.
     db.prepare("SELECT hold_id FROM interop_holds LIMIT 1").first::<Value>(None).await?;
     Response::from_json(&json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"paymentSupported":false}))
 }
 async fn interop_offers(req:Request,env:Env)->Result<Response>{
-    let Some((partner,secret))=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
+    let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
+    let Some(secret)=interop_signing_key(&env) else{return error(503,"INTEROP_NOT_CONFIGURED","Offer signing key missing.");};
     let start=q(&req,"startDate").unwrap_or_default();let end=q(&req,"endDate").unwrap_or_default();
     let Some(days)=rental_dates(&start,&end) else{return error(400,"INVALID_DATES","Invalid inclusive rental period.");};
     let kind=q(&req,"type").unwrap_or_else(||"all".into());let driver=q(&req,"withDriver").unwrap_or_else(||"false".into());
@@ -115,8 +122,10 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
     Ok(json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher}))
 }
 async fn interop_create(mut req:Request,env:Env)->Result<Response>{
-    let Some((partner,secret))=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
+    let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
+    let Some(secret)=interop_signing_key(&env) else{return error(503,"INTEROP_NOT_CONFIGURED","Offer signing key missing.");};
     let Some(key)=interop_key(&req) else{return error(400,"IDEMPOTENCY_REQUIRED","Valid Idempotency-Key required.");};
+    if req.headers().get("Content-Type")?.map(|v|!v.to_ascii_lowercase().starts_with("application/json")).unwrap_or(true){return error(415,"UNSUPPORTED_MEDIA_TYPE","Use application/json.");}
     let bytes=req.bytes().await?;if bytes.len()>MAX_BODY{return error(413,"TOO_LARGE","Request too large.");}
     let Ok(input)=serde_json::from_slice::<InteropHoldInput>(&bytes) else{return error(400,"BAD_JSON","Invalid hold request.");};
     let ext=&input.external_ref;
@@ -145,16 +154,16 @@ async fn interop_create(mut req:Request,env:Env)->Result<Response>{
     error(409,"NOT_AVAILABLE","Vehicle unavailable.")
 }
 async fn interop_action(req:Request,env:Env,id:&str,action:&str)->Result<Response>{
-    let Some((partner,_))=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
+    let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
     if action!="get"&&interop_key(&req).is_none(){return error(400,"IDEMPOTENCY_REQUIRED","Valid Idempotency-Key required.");}
     let db=env.d1("DB")?;
     let Some(old)=interop_read(&db,&partner,id).await? else{return error(404,"NOT_FOUND","Hold not found.");};
-    let now=now_iso();let clock=interop_now();
+    let now=now_iso();
     if action=="confirm"{
         // D1 batch is atomic. Only a live awaiting hold can transition, and its booking
         // uses the preallocated unique ID. The inventory view then counts the booking, not the hold.
-        let a=db.prepare("UPDATE interop_holds SET state='reserved',updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms>?4")
-          .bind(&[d1val(&now),d1val(id),d1val(&partner),d1num(clock)])?;
+        let a=db.prepare("UPDATE interop_holds SET state='reserved',updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms>CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
+          .bind(&[d1val(&now),d1val(id),d1val(&partner)])?;
         let token=gen_token();
         let b=db.prepare("INSERT INTO rental_bookings(booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,status,created_at)
             SELECT booking_id,?1,'interop-'||hold_id,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,'recorded',?2 FROM interop_holds
@@ -168,8 +177,8 @@ async fn interop_action(req:Request,env:Env,id:&str,action:&str)->Result<Respons
         db.batch(vec![a,b,c,d]).await?;
     }else if action=="release"{
         if old.state=="reserved"{return error(409,"ALREADY_CONFIRMED","Confirmed hold cannot be released.");}
-        db.prepare("UPDATE interop_holds SET state='cancelled',customer_name=NULL,customer_phone=NULL,updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms>?4")
-          .bind(&[d1val(&now),d1val(id),d1val(&partner),d1num(clock)])?.run().await?;
+        db.prepare("UPDATE interop_holds SET state='cancelled',customer_name=NULL,customer_phone=NULL,updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms>CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
+          .bind(&[d1val(&now),d1val(id),d1val(&partner)])?.run().await?;
     }
     db.prepare("UPDATE interop_holds SET state='expired',customer_name=NULL,customer_phone=NULL,updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms<=?4")
       .bind(&[d1val(&now),d1val(id),d1val(&partner),d1num(interop_now())])?.run().await?;
