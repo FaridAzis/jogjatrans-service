@@ -1,0 +1,148 @@
+name: Repair and verify Contract 0.2 demo
+on:
+  push:
+    branches: [ops/deploy-interop-02-staging]
+    paths: ['.github/workflows/repair-interop-staging.yml']
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  repair-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: 5d4ced06afed33f33a15549a65b17abc86ad8e51
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Hotel dependencies
+        working-directory: hotel
+        run: npm ci --no-audit --no-fund
+      - name: Check existing staging resources and regenerate demo-only config
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const account=process.env.CLOUDFLARE_ACCOUNT_ID, token=process.env.CLOUDFLARE_API_TOKEN;
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
+          async function cf(p){
+            const r=await fetch(root+p,{headers:{Authorization:'Bearer '+token}});
+            const j=await r.json();if(!r.ok||!j.success)throw Error('Cloudflare API '+r.status);return j.result;
+          }
+          async function db(name){
+            const a=await cf('/d1/database?name='+encodeURIComponent(name)+'&per_page=100');
+            const d=a.filter(x=>x.name===name);
+            if(d.length!==1||['0f30817f-8752-4c67-8864-77565c5335c0','f125d151-21c3-4867-a0b8-bb3b01f90095'].includes(d[0].uuid))throw Error('Refusing non-demo database');
+            return d[0].uuid;
+          }
+          const h=await db('jogjastay-interop-02-demo-db'),t=await db('jogjatrans-interop-02-demo-db');
+          const T='https://jogjatrans-interop-02.jogjawisata.workers.dev',H='https://jogjastay-interop-02.jogjawisata.workers.dev';
+          for(const [name,id] of [['jogjatrans-interop-02',t],['jogjastay-interop-02',h]]){
+            const settings=await cf('/workers/scripts/'+name+'/settings');
+            if(!settings.bindings?.some(b=>b.name==='DB'&&b.type==='d1'&&b.id===id))throw Error('Unexpected deployed D1 binding for '+name);
+            console.log(name+' binding names/types: '+JSON.stringify(settings.bindings.map(b=>({name:b.name,type:b.type}))));
+          }
+          const config={name:'jogjastay-interop-02',main:'src/worker.mjs',compatibility_date:'2026-11-19',workers_dev:true,assets:{directory:'./public',binding:'ASSETS',run_worker_first:true},vars:{WISATA_DESTINATIONS_PATH:'/api/v1/destinations',WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app',TRANSPORT_INTEROP_ENABLED:'true'},d1_databases:[{binding:'DB',database_name:'jogjastay-interop-02-demo-db',database_id:h}],services:[{binding:'TRANSPORT_SERVICE',service:'jogjatrans-interop-02'}]};
+          fs.writeFileSync('hotel/wrangler.staging.jsonc',JSON.stringify(config,null,2));
+          // Target the actual demo host in server-side requests, not the production origin.
+          for(const p of ['hotel/src/interop.mjs','hotel/src/worker.mjs']){
+            const s=fs.readFileSync(p,'utf8').replaceAll('https://jogjatrans-service.jogjawisata.workers.dev',T);
+            fs.writeFileSync(p,s);
+          }
+          // Provide only a non-sensitive diagnostic enum, and only in this demo deployment.
+          const p='hotel/src/interop.mjs';let s=fs.readFileSync(p,'utf8');
+          const old='catch{return {enabled:true,bookingAvailable:false};}';
+          if(!s.includes(old))throw Error('Capability anchor missing');
+          s=s.replace(old,"catch(e){return {enabled:true,bookingAvailable:false,diagnosticCode:codeSafe(e?.code||'CAPABILITY_OR_DB_ERROR')};}");
+          fs.writeFileSync(p,s);
+          const banner='<div role="note" style="background:#fff3cd;color:#443000;padding:12px;text-align:center;font:600 14px system-ui">DEMO INTEROP 0.2 — Gunakan data fiktif. Tidak ada transaksi atau pembayaran nyata.</div>';
+          for(const file of fs.readdirSync('hotel/public')){
+            if(!/\.(html|js)$/.test(file))continue;
+            const p=path.join('hotel/public',file);if(!fs.statSync(p).isFile())continue;
+            let s=fs.readFileSync(p,'utf8').replaceAll('https://jogjatrans-service.jogjawisata.workers.dev',T).replaceAll('https://jogjastay-hotel-service.jogjawisata.workers.dev',H);
+            if(file.endsWith('.html'))s=s.replace(/<body\b[^>]*>/i,m=>m+banner);
+            fs.writeFileSync(p,s);
+          }
+          JS
+      - name: Rotate staging partner credentials and probe provider directly
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          TMP=$(mktemp -d)
+          trap 'rm -rf "$TMP"' EXIT
+          export TMP
+          node --input-type=module <<'JS'
+          import {randomBytes} from 'node:crypto';
+          import {writeFileSync} from 'node:fs';
+          const token=randomBytes(32).toString('hex'),sign=randomBytes(32).toString('hex');
+          console.log('::add-mask::'+token);console.log('::add-mask::'+sign);
+          writeFileSync(process.env.TMP+'/transport.json',JSON.stringify({INTEROP_PARTNER_HOTEL_TOKEN:token,INTEROP_OFFER_SIGNING_KEY:sign}));
+          writeFileSync(process.env.TMP+'/hotel.json',JSON.stringify({TRANSPORT_PARTNER_TOKEN:token}));
+          JS
+          cd hotel
+          npx wrangler secret bulk "$TMP/transport.json" --name jogjatrans-interop-02 --config wrangler.staging.jsonc
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';import fs from 'node:fs';
+          const token=JSON.parse(fs.readFileSync(process.env.TMP+'/transport.json','utf8')).INTEROP_PARTNER_HOTEL_TOKEN;
+          const base='https://jogjatrans-interop-02.jogjawisata.workers.dev/api/v1';
+          let ready=false;
+          for(let i=0;i<8;i++){
+            const r=await fetch(base+'/interop/capabilities',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)});
+            const j=await r.json().catch(()=>({}));
+            console.log('Direct provider capability HTTP '+r.status+' code '+(typeof j.code==='string'&&/^[A-Z0-9_]{1,60}$/.test(j.code)?j.code:'none')+' contract '+(j.contract==='0.2.0'?'0.2.0':'unknown'));
+            if(r.ok&&j.contract==='0.2.0'&&j.holds===true){ready=true;break;}
+            await new Promise(r=>setTimeout(r,2000));
+          }
+          assert.ok(ready,'Direct provider must accept staging partner credential');
+          JS
+          npx wrangler deploy --config wrangler.staging.jsonc --keep-vars
+          npx wrangler secret bulk "$TMP/hotel.json" --config wrangler.staging.jsonc
+      - name: Verify deployed demo only (synthetic room and vehicle booking, replay and release)
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const H='https://jogjastay-interop-02.jogjawisata.workers.dev',T='https://jogjatrans-interop-02.jogjawisata.workers.dev';
+          async function call(base,path,opt={}){
+            assert.ok([H,T].includes(base),'staging hosts only');
+            const r=await fetch(base+'/api/v1'+path,{redirect:'error',...opt,signal:AbortSignal.timeout(30000)});
+            return {status:r.status,data:await r.json()};
+          }
+          let cap;
+          for(let i=0;i<12;i++){
+            try{cap=await call(H,'/interop/rental/capabilities');if(cap.data.bookingAvailable===true)break;console.log('Hotel capability: '+JSON.stringify({enabled:cap.data.enabled,bookingAvailable:cap.data.bookingAvailable,diagnosticCode:cap.data.diagnosticCode}));}catch{}
+            await new Promise(r=>setTimeout(r,5000));
+          }
+          assert.equal(cap?.data?.bookingAvailable,true,'staging provider capability must be ready');
+          assert.equal((await call(T,'/health')).status,200);
+          assert.equal((await call(T,'/interop/capabilities')).status,401);
+          const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10),checkIn=day(40),checkOut=day(42);
+          const rooms=await call(H,'/rooms?checkIn='+checkIn+'&checkOut='+checkOut);
+          const room=rooms.data.find(r=>r.capacity>=1&&r.unitsAvailable>0);assert.ok(room);
+          const offers=await call(H,'/interop/rental/offers?checkIn='+checkIn+'&checkOut='+checkOut+'&type=mobil');
+          assert.equal(offers.status,200);const v=offers.data.vehicles[0];assert.ok(v);
+          const hotel={hotelId:room.hotelId,roomId:room.roomId,guestName:'Dummy Demo QA',guestEmail:'qa@example.test',guestPhone:'0000000000',guests:1,checkIn,checkOut,paymentMethod:'tunai',lookupMode:'email'};
+          const body=JSON.stringify({hotel,rental:{offerId:v.offerId,expectedTotalPrice:v.totalPrice,consent:true}}),key=crypto.randomUUID();
+          const submit=()=>call(H,'/interop/rental/checkout',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body});
+          const a=await submit();assert.equal(a.status,201,JSON.stringify({status:a.status,code:a.data.code}));assert.equal(a.data.rentalInterop.state,'RESERVED');assert.ok(a.data.rentalInterop.voucher.bookingId);
+          const b=await submit();assert.equal(b.data.bookingId,a.data.bookingId);assert.equal(b.data.rentalInterop.voucher.bookingId,a.data.rentalInterop.voucher.bookingId);
+          const detail=await call(H,'/hotel-bookings/'+a.data.bookingId,{headers:{'X-Booking-Email':encodeURIComponent(hotel.guestEmail)}});
+          assert.equal(detail.data.rentalInterop.state,'RESERVED');
+          assert.equal((await call(H,'/hotel-bookings/'+a.data.bookingId)).status,403);
+          console.log('PASS staging actual Hotel -> Transport booking, replay and authorized voucher. Synthetic fixture retained only in dedicated demo DB.');
+          console.log('Hotel demo: '+H);console.log('Transport demo: '+T);
+          JS
