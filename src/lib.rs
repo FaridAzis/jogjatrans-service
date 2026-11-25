@@ -12,6 +12,7 @@ const HOTEL_DEFAULT: &str = "https://jogjastay-hotel-service.jogjawisata.workers
 const WISATA_DEFAULT: &str = "https://wisata-jogja-ten.vercel.app";
 const MAX_BODY: usize = 64 * 1024;
 include!("rental_extras.rs");
+include!("interop.rs");
 
 #[derive(Clone, Copy)]
 struct Vehicle {
@@ -453,7 +454,7 @@ async fn rental_stock(db:&D1Database,v:RentalVehicle)->Result<i64>{
 
 async fn rental_remaining(db:&D1Database, v:RentalVehicle, start:&str,end:&str)->Result<i64>{
     let args=[d1val(v.id),d1val(end),d1val(start)];
-    let used=db.prepare("SELECT COUNT(*) AS used FROM rental_bookings WHERE vehicle_id=?1 AND status IN ('recorded','contacted','confirmed') AND start_date<=?2 AND end_date>=?3")
+    let used=db.prepare("SELECT COUNT(*) AS used FROM rental_inventory_commitments WHERE vehicle_id=?1 AND status IN ('recorded','contacted','confirmed') AND start_date<=?2 AND end_date>=?3")
         .bind(&args)?.first::<RentalUsed>(None).await?.map(|r|r.used).unwrap_or(0);
     Ok((rental_stock(db,v).await?-used).max(0))
 }
@@ -480,7 +481,7 @@ async fn rental_catalog(req:Request,env:Env)->Result<Response>{
     let db=env.d1("DB")?;
     // Satu query agregat, bukan satu query D1 per model (100 kendaraan).
     let args=[d1val(&end),d1val(&start)];
-    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_bookings WHERE status IN ('recorded','contacted','confirmed') AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
+    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_inventory_commitments WHERE status IN ('recorded','contacted','confirmed') AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
         .bind(&args)?.all().await?.results::<RentalUsedRow>()?;
     let overrides=db.prepare("SELECT vehicle_id,stock FROM rental_stock_overrides").all().await?.results::<RentalStockOverride>()?;
     let mut vehicles=Vec::with_capacity(RENTAL_VEHICLES.len());
@@ -603,7 +604,7 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     let sql="INSERT INTO rental_bookings
         (booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,status,created_at)
         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'recorded',?13
-        WHERE (SELECT COUNT(*) FROM rental_bookings
+        WHERE (SELECT COUNT(*) FROM rental_inventory_commitments
                WHERE vehicle_id=?5 AND status IN ('recorded','contacted','confirmed') AND start_date<=?7 AND end_date>=?6) < COALESCE((SELECT stock FROM rental_stock_overrides WHERE vehicle_id=?5),?14)
         ON CONFLICT(idempotency_key) DO NOTHING";
     db.prepare(sql).bind(&args)?.run().await?;
@@ -817,7 +818,7 @@ async fn staff_inventory(req:Request,env:Env)->Result<Response>{
     let start=q(&req,"startDate").unwrap_or_default();
     let end=q(&req,"endDate").unwrap_or_default();
     if rental_dates(&start,&end).is_none(){return error(400,"INVALID_DATES","Rentang tanggal inventaris tidak valid.");}
-    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_bookings WHERE status IN ('recorded','contacted','confirmed') AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
+    let used=db.prepare("SELECT vehicle_id, COUNT(*) AS used FROM rental_inventory_commitments WHERE status IN ('recorded','contacted','confirmed') AND start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id")
         .bind(&[d1val(&end),d1val(&start)])?.all().await?.results::<RentalUsedRow>()?;
     let overrides=db.prepare("SELECT vehicle_id,stock FROM rental_stock_overrides")
         .all().await?.results::<RentalStockOverride>()?;
@@ -863,11 +864,11 @@ async fn staff_update_stock(mut req:Request,env:Env,id:&str)->Result<Response>{
     // Maximum simultaneous bookings across future dates. Inclusive end dates are respected.
     // The subquery is evaluated at each booking's future start date (or today).
     let peak_sql="SELECT COALESCE(MAX((
-        SELECT COUNT(*) FROM rental_bookings b2
+        SELECT COUNT(*) FROM rental_inventory_commitments b2
         WHERE b2.vehicle_id=?1 AND b2.status IN ('recorded','contacted','confirmed')
         AND b2.start_date<=CASE WHEN b1.start_date<?2 THEN ?2 ELSE b1.start_date END
         AND b2.end_date>=CASE WHEN b1.start_date<?2 THEN ?2 ELSE b1.start_date END
-    )),0) AS needed FROM rental_bookings b1
+    )),0) AS needed FROM rental_inventory_commitments b1
     WHERE b1.vehicle_id=?1 AND b1.status IN ('recorded','contacted','confirmed') AND b1.end_date>=?2";
     let needed=db.prepare(peak_sql).bind(&[d1val(id),d1val(today)])?
         .first::<StockPeak>(None).await?.map(|p|p.needed).unwrap_or(0);
@@ -876,11 +877,11 @@ async fn staff_update_stock(mut req:Request,env:Env,id:&str)->Result<Response>{
     // Only staff may write; a lower stock than concurrent reservations is rejected.
     let sql="INSERT INTO rental_stock_overrides(vehicle_id,stock,updated_at)
         SELECT ?1,?2,?3 WHERE ?2 >= COALESCE((
-            SELECT MAX((SELECT COUNT(*) FROM rental_bookings b2
+            SELECT MAX((SELECT COUNT(*) FROM rental_inventory_commitments b2
                 WHERE b2.vehicle_id=?1 AND b2.status IN ('recorded','contacted','confirmed')
                 AND b2.start_date<=CASE WHEN b1.start_date<?4 THEN ?4 ELSE b1.start_date END
                 AND b2.end_date>=CASE WHEN b1.start_date<?4 THEN ?4 ELSE b1.start_date END))
-            FROM rental_bookings b1 WHERE b1.vehicle_id=?1
+            FROM rental_inventory_commitments b1 WHERE b1.vehicle_id=?1
             AND b1.status IN ('recorded','contacted','confirmed') AND b1.end_date>=?4
         ),0)
         ON CONFLICT(vehicle_id) DO UPDATE SET stock=excluded.stock,updated_at=excluded.updated_at";
@@ -964,6 +965,12 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/bookings/:id/payment",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_mark_paid(req,ctx.env,&id).await})
+        .get_async("/api/v1/interop/capabilities",|req,ctx|async move{interop_capabilities(req,ctx.env).await})
+        .get_async("/api/v1/interop/offers",|req,ctx|async move{interop_offers(req,ctx.env).await})
+        .post_async("/api/v1/interop/holds",|req,ctx|async move{interop_create(req,ctx.env).await})
+        .get_async("/api/v1/interop/holds/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"get").await})
+        .post_async("/api/v1/interop/holds/:id/confirm",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"confirm").await})
+        .post_async("/api/v1/interop/holds/:id/release",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"release").await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
         .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
             let id=ctx.param("id").map(String::as_str).unwrap_or_default();

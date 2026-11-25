@@ -85,3 +85,42 @@ CREATE TABLE IF NOT EXISTS staff_sessions (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_staff_expiry ON staff_sessions(expires_at_ms);
+
+-- Contract 0.2 draft: one vehicle per hold. No payment or dispatch confirmation.
+-- Expiry uses epoch milliseconds; D1 queries ignore expired holds without a scheduler.
+CREATE TABLE IF NOT EXISTS interop_holds (
+    hold_id TEXT PRIMARY KEY,
+    partner_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    request_fingerprint TEXT NOT NULL,
+    external_ref TEXT NOT NULL,
+    offer_id TEXT NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    with_driver INTEGER NOT NULL CHECK(with_driver IN (0,1)),
+    customer_name TEXT,
+    customer_phone TEXT,
+    rental_days INTEGER NOT NULL CHECK(rental_days BETWEEN 1 AND 30),
+    total_price INTEGER NOT NULL CHECK(total_price >= 0),
+    state TEXT NOT NULL DEFAULT 'awaiting_payment'
+      CHECK(state IN ('awaiting_payment','reserved','cancelled','expired')),
+    expires_at_ms INTEGER NOT NULL,
+    booking_id TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(partner_id,idempotency_key),
+    UNIQUE(partner_id,external_ref),
+    CHECK(end_date >= start_date)
+);
+CREATE INDEX IF NOT EXISTS idx_interop_hold_inventory
+ON interop_holds(vehicle_id,state,expires_at_ms,start_date,end_date);
+-- A confirmed hold no longer consumes inventory here: its linked rental booking
+-- does. Legacy rental, partner hold and staff inventory use the same commitments.
+CREATE VIEW IF NOT EXISTS rental_inventory_commitments AS
+    SELECT vehicle_id,start_date,end_date,status FROM rental_bookings
+       WHERE status IN ('recorded','contacted','confirmed')
+    UNION ALL
+    SELECT vehicle_id,start_date,end_date,'recorded' AS status FROM interop_holds
+       WHERE state='awaiting_payment'
+         AND expires_at_ms > CAST((julianday('now')-2440587.5)*86400000 AS INTEGER);

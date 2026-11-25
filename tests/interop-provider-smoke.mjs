@@ -1,0 +1,42 @@
+// Local disposable D1 only; never run this script against live customer inventory.
+import assert from 'node:assert/strict';
+const base=new URL(process.env.BASE_URL||'http://127.0.0.1:8787');
+assert.ok(['127.0.0.1','localhost'].includes(base.hostname),'loopback only');
+const token=process.env.LOCAL_QA_INTEROP_HOTEL_TOKEN;
+const other=process.env.LOCAL_QA_INTEROP_WISATA_TOKEN;
+assert.ok(token&&other&&token!==other);
+const date=(days)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+const start=date(12),end=date(13);
+const key=()=>crypto.randomUUID();
+async function call(path,{method='GET',auth=token,body,idem}={}){
+ const r=await fetch(new URL('/api/v1/interop/'+path,base),{method,headers:{...(auth?{Authorization:'Bearer '+auth}:{}),...(body?{'Content-Type':'application/json'}:{}),...(idem?{'Idempotency-Key':idem}:{})},body:body?JSON.stringify(body):undefined});
+ return {status:r.status,data:await r.json()};
+}
+assert.equal((await call('capabilities',{auth:''})).status,401);
+assert.equal((await call('capabilities',{auth:'invalid'})).status,401);
+const cap=await call('capabilities');assert.equal(cap.status,200);assert.equal(cap.data.holdTtlMinutes,15);
+const query='offers?startDate='+start+'&endDate='+end+'&type=mobil&units=1';
+const listed=await call(query);assert.equal(listed.status,200);
+const offer=listed.data.offers.find(v=>v.resourceId==='BRIO')||listed.data.offers[0];
+assert.ok(offer);assert.equal(offer.simulation,true);
+const body={offerId:offer.offerId,externalRef:'QA-'+key(),consent:true,customer:{name:'Dummy QA',phone:'0000000000'}};
+const idem=key();
+assert.equal((await call('holds',{method:'POST',body:{...body,consent:false},idem:key()})).status,400);
+assert.equal((await call('holds',{method:'POST',auth:other,body,idem:key()})).status,409);
+const first=await call('holds',{method:'POST',body,idem});assert.equal(first.status,201,JSON.stringify(first.data));assert.equal(first.data.reservationState,'awaiting_payment');
+const id=first.data.holdId;assert.ok(id);assert.ok(!JSON.stringify(first.data).includes(body.customer.phone));
+assert.equal((await call('holds/'+id,{auth:other})).status,404);
+const retry=await call('holds',{method:'POST',body,idem});assert.equal(retry.status,200);assert.equal(retry.data.holdId,id);
+assert.equal((await call('holds',{method:'POST',body:{...body,customer:{...body.customer,name:'Different'}},idem})).status,409);
+const after=(await call(query)).data.offers.find(x=>x.resourceId===offer.resourceId)?.unitsAvailable||0;assert.equal(after,offer.unitsAvailable-1);
+const c=await call('holds/'+id+'/confirm',{method:'POST',idem:key()});assert.equal(c.status,200,JSON.stringify(c.data));assert.equal(c.data.reservationState,'reserved');assert.equal(c.data.paymentState,'unpaid');assert.equal(c.data.fulfillmentState,'recorded');
+const replay=await call('holds/'+id+'/confirm',{method:'POST',idem:key()});assert.equal(replay.data.voucher.bookingId,c.data.voucher.bookingId);
+assert.equal((await call('holds/'+id+'/release',{method:'POST',idem:key()})).status,409);
+const afterConfirm=(await call(query)).data.offers.find(x=>x.resourceId===offer.resourceId)?.unitsAvailable||0;assert.equal(afterConfirm,after);
+const another=(await call(query)).data.offers[0];assert.ok(another);
+const second=await call('holds',{method:'POST',idem:key(),body:{...body,offerId:another.offerId,externalRef:'QA-'+key()}});assert.equal(second.status,201);
+const rpath='holds/'+second.data.holdId+'/release';
+assert.equal((await call(rpath,{method:'POST',idem:key()})).data.reservationState,'cancelled');
+assert.equal((await call(rpath,{method:'POST',idem:key()})).status,200);
+assert.equal((await call('holds/'+second.data.holdId)).data.reservationState,'cancelled');
+console.log('PASS local authenticated hold, replay, ownership, confirm, release and inventory; no live writes.');
