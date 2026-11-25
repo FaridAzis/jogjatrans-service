@@ -636,6 +636,365 @@
           }
         }
       }
+    },
+    "/api/v1/interop/capabilities": {
+      "get": {
+        "summary": "Discover provider capabilities",
+        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "security": [
+          {
+            "interopPartner": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Hold created"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Partner token required"
+          },
+          "404": {
+            "description": "Unknown or unowned hold"
+          },
+          "409": {
+            "description": "Conflict or expired offer/hold"
+          },
+          "503": {
+            "description": "Provider not configured"
+          }
+        }
+      }
+    },
+    "/api/v1/interop/offers": {
+      "get": {
+        "summary": "List simulated rental offers",
+        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "security": [
+          {
+            "interopPartner": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "startDate",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "endDate",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "withDriver",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "units",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Hold created"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Partner token required"
+          },
+          "404": {
+            "description": "Unknown or unowned hold"
+          },
+          "409": {
+            "description": "Conflict or expired offer/hold"
+          },
+          "503": {
+            "description": "Provider not configured"
+          }
+        }
+      }
+    },
+    "/api/v1/interop/holds": {
+      "post": {
+        "summary": "Create a 15-minute rental hold",
+        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "security": [
+          {
+            "interopPartner": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 100
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "offerId",
+                  "externalRef",
+                  "consent",
+                  "customer"
+                ],
+                "properties": {
+                  "offerId": {
+                    "type": "string"
+                  },
+                  "externalRef": {
+                    "type": "string"
+                  },
+                  "consent": {
+                    "type": "boolean"
+                  },
+                  "customer": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "phone"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "phone": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Hold created"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Partner token required"
+          },
+          "404": {
+            "description": "Unknown or unowned hold"
+          },
+          "409": {
+            "description": "Conflict or expired offer/hold"
+          },
+          "503": {
+            "description": "Provider not configured"
+          }
+        }
+      }
+    },
+    "/api/v1/interop/holds/{holdId}": {
+      "get": {
+        "summary": "Get partner-owned hold",
+        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "security": [
+          {
+            "interopPartner": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "holdId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Hold created"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Partner token required"
+          },
+          "404": {
+            "description": "Unknown or unowned hold"
+          },
+          "409": {
+            "description": "Conflict or expired offer/hold"
+          },
+          "503": {
+            "description": "Provider not configured"
+          }
+        }
+      }
+    },
+    "/api/v1/interop/holds/{holdId}/confirm": {
+      "post": {
+        "summary": "Confirm held rental, not payment or staff dispatch",
+        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "security": [
+          {
+            "interopPartner": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "holdId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Hold created"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Partner token required"
+          },
+          "404": {
+            "description": "Unknown or unowned hold"
+          },
+          "409": {
+            "description": "Conflict or expired offer/hold"
+          },
+          "503": {
+            "description": "Provider not configured"
+          }
+        }
+      }
+    },
+    "/api/v1/interop/holds/{holdId}/release": {
+      "post": {
+        "summary": "Release unconfirmed hold",
+        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "security": [
+          {
+            "interopPartner": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "holdId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "201": {
+            "description": "Hold created"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Partner token required"
+          },
+          "404": {
+            "description": "Unknown or unowned hold"
+          },
+          "409": {
+            "description": "Conflict or expired offer/hold"
+          },
+          "503": {
+            "description": "Provider not configured"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "interopPartner": {
+        "type": "http",
+        "scheme": "bearer"
+      }
     }
   }
 }
