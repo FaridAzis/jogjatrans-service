@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 5d4ced06afed33f33a15549a65b17abc86ad8e51
+          ref: 184e6ba45b0ea0abf91472a38b34864f3b69141a
           path: hotel
           persist-credentials: false
       - uses: actions/setup-node@v4
