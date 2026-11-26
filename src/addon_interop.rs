@@ -236,6 +236,118 @@ impl<'a> Client<'a> {
     }
 }
 
+// The draft journal deliberately accepts no untrusted checkout route yet.
+// Callers must authenticate the rental owner and verify the selected price and consent.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Order {
+    booking_id:String,
+    provider:String,
+    external_ref:String,
+    request_hash:String,
+    offer_json:String,
+    hold_key:String,
+    state:String,
+    hold_id:Option<String>,
+    voucher_code:Option<String>,
+    payment_state:Option<String>,
+    revision:i64,
+}
+pub(crate) struct Journal<'a> { db:&'a worker::D1Database }
+fn digest(v:&str)->String {
+    use sha2::{Digest,Sha256};
+    format!("{:x}",Sha256::digest(v.as_bytes()))
+}
+fn order_reference(booking:&str)->String { format!("JT-{}",&digest(&format!("addon-v1:{booking}"))[..32]) }
+fn order_key(external:&str,provider:&str,action:&str)->String {
+    format!("JT-{}",&digest(&format!("{external}:{provider}:{action}"))[..32])
+}
+fn state_from_snapshot(current:&str,provider_state:&str)->Outcome<&'static str> {
+    match (current,provider_state) {
+        ("creating"|"held","awaiting_payment")=>Ok("held"),
+        // A status poll reporting a live hold does not authorize the opposite action.
+        ("confirming","awaiting_payment")=>Ok("confirming"),
+        ("releasing","awaiting_payment")=>Ok("releasing"),
+        ("creating"|"held"|"confirming"|"releasing"|"reserved","reserved")=>Ok("reserved"),
+        ("creating"|"held"|"confirming"|"releasing"|"cancelled","cancelled")=>Ok("cancelled"),
+        ("creating"|"held"|"confirming"|"releasing"|"expired","expired")=>Ok("expired"),
+        _=>Err(Failure::Unknown)
+    }
+}
+impl<'a> Journal<'a> {
+    pub(crate) fn new(db:&'a worker::D1Database)->Self {Self{db}}
+    async fn load(&self,booking:&str,token:&str,p:Partner)->Outcome<Order> {
+        self.db.prepare("SELECT a.* FROM rental_addon_orders a JOIN rental_bookings b ON b.booking_id=a.booking_id WHERE a.booking_id=?1 AND a.provider=?2 AND b.access_token=?3")
+            .bind(&[super::d1val(booking),super::d1val(p.name()),super::d1val(token)]).map_err(|_|Failure::Unknown)?
+            .first::<Order>(None).await.map_err(|_|Failure::Unknown)?.ok_or(Failure::InvalidInput)
+    }
+    pub(crate) async fn begin(&self,booking:&str,token:&str,offer:&Offer,name:&str,phone:Option<&str>,email:Option<&str>,consent:bool)->Outcome<Order> {
+        let external=order_reference(booking);
+        let body=hold_body(offer,&external,name,phone,email,consent)?;
+        let request_hash=digest(&body.to_string());
+        let offer_json=serde_json::to_string(offer).map_err(|_|Failure::Unknown)?;
+        let key=order_key(&external,offer.partner.name(),"hold");
+        // An existing order cannot be overwritten by a different price, contact or offer.
+        self.db.prepare("INSERT INTO rental_addon_orders(booking_id,provider,external_ref,request_hash,offer_json,hold_key,updated_at) SELECT booking_id,?2,?3,?4,?5,?6,?7 FROM rental_bookings WHERE booking_id=?1 AND access_token=?8 AND status!='cancelled' ON CONFLICT DO NOTHING")
+            .bind(&[super::d1val(booking),super::d1val(offer.partner.name()),super::d1val(&external),super::d1val(&request_hash),super::d1val(&offer_json),super::d1val(&key),super::d1val(&super::now_iso()),super::d1val(token)])
+            .map_err(|_|Failure::Unknown)?.run().await.map_err(|_|Failure::Unknown)?;
+        let row=self.load(booking,token,offer.partner).await?;
+        if row.request_hash!=request_hash||row.offer_json!=offer_json||row.external_ref!=external||row.hold_key!=key {return Err(Failure::Rejected(409,"IDEMPOTENCY_CONFLICT".into()));}
+        Ok(row)
+    }
+    async fn update(&self,row:&Order,next:&str,hold:Option<&str>,voucher:Option<&str>,payment:Option<&str>)->Outcome<Order> {
+        let optional=|s:Option<&str>|s.map(super::d1val).unwrap_or(JsValue::NULL);
+        self.db.prepare("UPDATE rental_addon_orders SET state=?1,hold_id=?2,voucher_code=?3,payment_state=?4,revision=revision+1,updated_at=?5 WHERE booking_id=?6 AND provider=?7 AND revision=?8 RETURNING *")
+            .bind(&[super::d1val(next),optional(hold),optional(voucher),optional(payment),super::d1val(&super::now_iso()),super::d1val(&row.booking_id),super::d1val(&row.provider),JsValue::from_f64(row.revision as f64)])
+            .map_err(|_|Failure::Unknown)?.first::<Order>(None).await.map_err(|_|Failure::Unknown)?.ok_or(Failure::Unknown)
+    }
+    async fn observe(&self,row:&Order,p:Partner,offer:&Offer,data:Value)->Outcome<Order> {
+        let data=snapshot(p,data,row.hold_id.as_deref(),&row.external_ref,offer)?;
+        let next=state_from_snapshot(&row.state,field(&data,"reservationState")?)?;
+        let hold=field(&data,"holdId")?;
+        let voucher=if next=="reserved"{Some(field(&data["voucher"],"code")?)}else{None};
+        let payment=match data["paymentState"].as_str() {Some("paid")=>Some("paid"),Some("unpaid")=>Some("unpaid"),_=>None};
+        self.update(row,next,Some(hold),voucher,payment).await
+    }
+    // Replays a creating order with the exact original body and idempotency key.
+    // An uncertain result leaves the durable creating state intact.
+    pub(crate) async fn reserve_hold(&self,client:&Client<'_>,booking:&str,token:&str,offer:&Offer,name:&str,phone:Option<&str>,email:Option<&str>,consent:bool)->Outcome<Order> {
+        if client.partner!=offer.partner{return Err(Failure::InvalidInput);}
+        client.capabilities().await?;
+        let row=self.begin(booking,token,offer,name,phone,email,consent).await?;
+        if row.state!="creating" {return Ok(row);}
+        let data=client.hold(offer,&row.external_ref,&row.hold_key,name,phone,email,consent).await?;
+        self.observe(&row,offer.partner,offer,data).await
+    }
+    // Claim either confirm or release before network I/O; CAS blocks the opposite
+    // concurrent action. Timeout keeps that intent. Retry uses the same stable key.
+    pub(crate) async fn finish(&self,client:&Client<'_>,booking:&str,token:&str,confirm:bool)->Outcome<Order> {
+        let mut row=self.load(booking,token,client.partner).await?;
+        let offer:Offer=serde_json::from_str(&row.offer_json).map_err(|_|Failure::Unknown)?;
+        let intent=if confirm{"confirming"}else{"releasing"};
+        if row.state=="held" {
+            row=self.update(&row,intent,row.hold_id.as_deref(),None,row.payment_state.as_deref()).await?;
+        }
+        if row.state==if confirm{"reserved"}else{"cancelled"} {return Ok(row);}
+        if row.state!=intent{return Err(Failure::Rejected(409,"HOLD_NOT_ACTIVE".into()));}
+        let id=row.hold_id.as_deref().ok_or(Failure::Unknown)?;
+        let action=if confirm{"confirm"}else{"release"};
+        let key=order_key(&row.external_ref,&row.provider,action);
+        let observed=client.status(id,&row.external_ref,&offer).await?;
+        if field(&observed,"reservationState")?!="awaiting_payment" {return self.observe(&row,client.partner,&offer,observed).await;}
+        let data=if confirm {client.confirm(id,&row.external_ref,&offer,&key).await?}
+                 else {client.release(id,&row.external_ref,&offer,&key).await?};
+        self.observe(&row,client.partner,&offer,data).await
+    }
+    pub(crate) async fn reconcile(&self,client:&Client<'_>,booking:&str,token:&str)->Outcome<Order> {
+        let row=self.load(booking,token,client.partner).await?;
+        if matches!(row.state.as_str(),"reserved"|"cancelled"|"expired"){return Ok(row);}
+        let id=row.hold_id.as_deref().ok_or(Failure::Unknown)?;
+        let offer:Offer=serde_json::from_str(&row.offer_json).map_err(|_|Failure::Unknown)?;
+        let data=client.status(id,&row.external_ref,&offer).await?;
+        self.observe(&row,client.partner,&offer,data).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +377,17 @@ mod tests {
         }
         let mut q=selection(Partner::Hotel);q.end=q.start.clone();
         assert_eq!(q.validate(Partner::Hotel),Err(Failure::InvalidInput));
+    }
+    #[test] fn stable_reference_and_recovery_intent() {
+        let r=order_reference("RT-test-rental");
+        assert_eq!(r.len(),35);
+        assert_eq!(r,order_reference("RT-test-rental"));
+        assert_ne!(order_key(&r,"hotel","hold"),order_key(&r,"wisata","hold"));
+        assert_ne!(order_key(&r,"hotel","confirm"),order_key(&r,"hotel","release"));
+        assert_eq!(state_from_snapshot("confirming","awaiting_payment"),Ok("confirming"));
+        assert_eq!(state_from_snapshot("releasing","awaiting_payment"),Ok("releasing"));
+        assert_eq!(state_from_snapshot("confirming","reserved"),Ok("reserved"));
+        assert_eq!(state_from_snapshot("reserved","cancelled"),Err(Failure::Unknown));
     }
     #[test] fn error_classification() {
         assert_eq!(response(422,json!({"code":"INVALID_OFFER"})),Err(Failure::Rejected(422,"INVALID_OFFER".into())));
