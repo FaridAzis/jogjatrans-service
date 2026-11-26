@@ -13,6 +13,7 @@ const WISATA_DEFAULT: &str = "https://wisata-jogja-ten.vercel.app";
 const MAX_BODY: usize = 64 * 1024;
 include!("rental_extras.rs");
 include!("interop.rs");
+mod addon_interop;
 
 #[derive(Clone, Copy)]
 struct Vehicle {
