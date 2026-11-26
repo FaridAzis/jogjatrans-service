@@ -4,7 +4,9 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const PARTNER_APPS = Object.freeze({
-    hotel: 'https://jogjastay-hotel-service.jogjawisata.workers.dev/',
+    hotel: location.hostname === 'jogjatrans-interop-02.jogjawisata.workers.dev'
+      ? 'https://jogjastay-interop-02.jogjawisata.workers.dev/'
+      : 'https://jogjastay-hotel-service.jogjawisata.workers.dev/',
     wisata: 'https://wisata-jogja-ten.vercel.app/',
     itinerary: 'https://jogjatrip-itinerary.azzahraghania110.workers.dev/',
   });
