@@ -59,6 +59,9 @@ async fn rental_save_options(mut req:Request,env:Env,id:&str)->Result<Response>{
     }
     let body=req.bytes().await?;
     if body.len()>2048{return error(413,"TOO_LARGE","Pilihan terlalu panjang.");}
+    if serde_json::from_slice::<Value>(&body).ok().is_some_and(|v|v.get("directAction").is_some()){
+        return addon_interop::route(&req,&env,id,&token,&body).await;
+    }
     let Ok(input)=serde_json::from_slice::<RentalOptionsInput>(&body) else {
         return error(400,"BAD_JSON","Pilihan tambahan tidak valid.");
     };
