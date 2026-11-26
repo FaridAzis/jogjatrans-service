@@ -639,62 +639,63 @@
     },
     "/api/v1/interop/capabilities": {
       "get": {
-        "summary": "Discover provider capabilities",
-        "description": "Features of the authenticated vehicle rental provider.",
-        "security": [
-          {
-            "interopPartner": []
-          }
+        "tags": [
+          "interop"
         ],
-        "parameters": [],
+        "operationId": "getCapabilities",
+        "summary": "What this provider can do. Consumers call this before showing any booking UI; on failure or holds != true they hide the panel.",
         "responses": {
           "200": {
-            "description": "Current result",
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropCapabilities"
+                  "$ref": "#/components/schemas/Capabilities"
                 }
               }
             }
           },
           "401": {
-            "description": "UNAUTHORIZED",
+            "description": "Missing or unknown partner token",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "503": {
-            "description": "INTEROP_NOT_CONFIGURED",
+            "description": "INTEROP_NOT_CONFIGURED: signing key or schema missing (fail closed)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "partnerToken": []
+          }
+        ]
       }
     },
     "/api/v1/interop/offers": {
       "get": {
-        "summary": "List simulated rental offers",
-        "description": "Inclusive rental dates, 1–30 days. Signed offers expire after five minutes. Quantity above one matches no vehicles. Coordinates and region do not restrict the rental catalog.",
-        "security": [
-          {
-            "interopPartner": []
-          }
+        "tags": [
+          "interop"
         ],
+        "operationId": "getOffers",
+        "summary": "Offers that can be held now.",
         "parameters": [
           {
             "name": "startDate",
             "in": "query",
             "required": true,
+            "description": "First day. lodging: check-in; vehicle_rental: first day; tourist_attraction: the visit day (endDate is ignored).",
             "schema": {
               "type": "string",
               "format": "date"
@@ -703,7 +704,8 @@
           {
             "name": "endDate",
             "in": "query",
-            "required": true,
+            "required": false,
+            "description": "lodging: check-out (exclusive). vehicle_rental: last day (inclusive, max 30 days).",
             "schema": {
               "type": "string",
               "format": "date"
@@ -713,36 +715,67 @@
             "name": "entityType",
             "in": "query",
             "required": false,
+            "description": "Restrict to one entity type.",
             "schema": {
               "type": "string",
               "enum": [
+                "lodging",
+                "tourist_attraction",
                 "vehicle_rental"
               ]
+            }
+          },
+          {
+            "name": "regionId",
+            "in": "query",
+            "required": false,
+            "description": "CRS conceptId (diy:kabupaten-sleman). Providers also accept their own slug form. Ignored by vehicle_rental.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "description": "Optional; ignored by providers without coordinates.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": false,
+            "description": "Optional.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "radiusKm",
+            "in": "query",
+            "required": false,
+            "description": "Optional.",
+            "schema": {
+              "type": "number"
             }
           },
           {
             "name": "quantity",
             "in": "query",
             "required": false,
+            "description": "Units or tickets wanted (default 1). A provider that cannot hold that many returns no offers.",
             "schema": {
               "type": "integer",
               "minimum": 1
             }
           },
           {
-            "name": "units",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Legacy alias for quantity."
-            }
-          },
-          {
             "name": "limit",
             "in": "query",
             "required": false,
+            "description": "Maximum offers (default 50, provider cap 100).",
             "schema": {
               "type": "integer",
               "minimum": 1
@@ -752,6 +785,7 @@
             "name": "type",
             "in": "query",
             "required": false,
+            "description": "vehicle_rental only: mobil | motor | all.",
             "schema": {
               "type": "string",
               "enum": [
@@ -765,70 +799,43 @@
             "name": "withDriver",
             "in": "query",
             "required": false,
+            "description": "vehicle_rental only.",
             "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "regionId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "lat",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "number"
-            }
-          },
-          {
-            "name": "lng",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "number"
-            }
-          },
-          {
-            "name": "radiusKm",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "number"
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Current result",
+            "description": "OK; an empty list is a normal answer",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropOffers"
+                  "$ref": "#/components/schemas/OffersResponse"
                 }
               }
             }
           },
           "400": {
-            "description": "INVALID_DATES, INVALID_FILTER",
+            "description": "INVALID_DATES | INVALID_FILTER | INVALID_REGION",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "401": {
-            "description": "UNAUTHORIZED",
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -838,23 +845,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "partnerToken": []
+          }
+        ]
       }
     },
     "/api/v1/interop/holds": {
       "post": {
-        "summary": "Create a 15-minute rental hold",
-        "description": "Hold one vehicle for 15 minutes after user consent. Replaying the same partner key and payload returns the existing hold.",
-        "security": [
-          {
-            "interopPartner": []
-          }
+        "tags": [
+          "interop"
         ],
+        "operationId": "createHold",
+        "summary": "Hold stock for 15 minutes. A hold counts as stock for everybody.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -862,10 +872,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "minLength": 16,
-              "maxLength": 100,
               "pattern": "^[A-Za-z0-9_-]{16,100}$"
-            }
+            },
+            "description": "Same key + same body = same answer, no second hold. Same key + different body = 409 IDEMPOTENCY_CONFLICT."
           }
         ],
         "requestBody": {
@@ -873,114 +882,87 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/InteropCreateHold"
+                "$ref": "#/components/schemas/HoldRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Current result",
+            "description": "Replay: same key and same body",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropHold"
+                  "$ref": "#/components/schemas/Hold"
                 }
               }
             }
           },
           "201": {
-            "description": "Vehicle held",
+            "description": "Hold created",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropHold"
+                  "$ref": "#/components/schemas/Hold"
                 }
               }
             }
           },
           "400": {
-            "description": "BAD_JSON, CONSENT_REQUIRED, INVALID_HOLD, INVALID_QUANTITY, INVALID_CUSTOMER, IDEMPOTENCY_REQUIRED",
+            "description": "CONSENT_REQUIRED | INVALID_HOLD | INVALID_CUSTOMER | INVALID_QUANTITY | IDEMPOTENCY_REQUIRED | BAD_JSON",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "401": {
-            "description": "UNAUTHORIZED",
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "409": {
-            "description": "IDEMPOTENCY_CONFLICT, NOT_AVAILABLE",
+            "description": "IDEMPOTENCY_CONFLICT | NOT_AVAILABLE",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "TOO_LARGE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InteropError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "UNSUPPORTED_MEDIA_TYPE",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "422": {
-            "description": "INVALID_OFFER",
+            "description": "INVALID_OFFER: unknown, expired, tampered, or no longer matching the catalog",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "INTEROP_NOT_CONFIGURED",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "partnerToken": []
+          }
+        ]
       }
     },
     "/api/v1/interop/holds/{holdId}": {
       "get": {
-        "summary": "Get partner-owned hold",
-        "description": "Only the owning partner may read this status.",
-        "security": [
-          {
-            "interopPartner": []
-          }
+        "tags": [
+          "interop"
         ],
+        "operationId": "getHold",
+        "summary": "Current state. Only the partner that created the hold can read it (otherwise 404). Expiry is computed on read.",
         "parameters": [
           {
             "name": "holdId",
@@ -993,21 +975,21 @@
         ],
         "responses": {
           "200": {
-            "description": "Current result",
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropHold"
+                  "$ref": "#/components/schemas/Hold"
                 }
               }
             }
           },
           "401": {
-            "description": "UNAUTHORIZED",
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -1017,23 +999,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "partnerToken": []
+          }
+        ]
       }
     },
     "/api/v1/interop/holds/{holdId}/confirm": {
       "post": {
-        "summary": "Confirm held rental, not payment or staff dispatch",
-        "description": "Atomically record a rental. Payment and staff assignment remain separate. Repeated confirm returns the same voucher.",
-        "security": [
-          {
-            "interopPartner": []
-          }
+        "tags": [
+          "interop"
         ],
+        "operationId": "confirmHold",
+        "summary": "Turn a live hold into the provider's reservation. Repeating it returns the same answer.",
         "parameters": [
           {
             "name": "holdId",
@@ -1049,39 +1034,28 @@
             "required": true,
             "schema": {
               "type": "string",
-              "minLength": 16,
-              "maxLength": 100,
               "pattern": "^[A-Za-z0-9_-]{16,100}$"
-            }
+            },
+            "description": "Same key + same body = same answer, no second hold. Same key + different body = 409 IDEMPOTENCY_CONFLICT."
           }
         ],
         "responses": {
           "200": {
-            "description": "Current result",
+            "description": "reserved (with voucher)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropHold"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "IDEMPOTENCY_REQUIRED",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Hold"
                 }
               }
             }
           },
           "401": {
-            "description": "UNAUTHORIZED",
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -1091,33 +1065,36 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "409": {
-            "description": "HOLD_EXPIRED, HOLD_RELEASED, HOLD_NOT_ACTIVE",
+            "description": "HOLD_EXPIRED | HOLD_RELEASED | HOLD_NOT_ACTIVE",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "partnerToken": []
+          }
+        ]
       }
     },
     "/api/v1/interop/holds/{holdId}/release": {
       "post": {
-        "summary": "Release unconfirmed hold",
-        "description": "Release an active hold. A confirmed rental cannot be released.",
-        "security": [
-          {
-            "interopPartner": []
-          }
+        "tags": [
+          "interop"
         ],
+        "operationId": "releaseHold",
+        "summary": "Give the stock back. Idempotent. Not a rollback of a confirmed reservation.",
         "parameters": [
           {
             "name": "holdId",
@@ -1133,39 +1110,28 @@
             "required": true,
             "schema": {
               "type": "string",
-              "minLength": 16,
-              "maxLength": 100,
               "pattern": "^[A-Za-z0-9_-]{16,100}$"
-            }
+            },
+            "description": "Same key + same body = same answer, no second hold. Same key + different body = 409 IDEMPOTENCY_CONFLICT."
           }
         ],
         "responses": {
           "200": {
-            "description": "Current result",
+            "description": "cancelled (or already expired)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropHold"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "IDEMPOTENCY_REQUIRED",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Hold"
                 }
               }
             }
           },
           "401": {
-            "description": "UNAUTHORIZED",
+            "description": "Unauthorized",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -1175,7 +1141,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -1185,35 +1151,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InteropError"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "partnerToken": []
+          }
+        ]
       }
     }
   },
   "components": {
     "securitySchemes": {
-      "interopPartner": {
+      "partnerToken": {
         "type": "http",
-        "scheme": "bearer"
+        "scheme": "bearer",
+        "description": "One secret per partner and provider, at least 24 characters, set as an environment secret. Never in the repository."
       }
     },
     "schemas": {
-      "InteropCapabilities": {
+      "Error": {
         "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z0-9_]{1,60}$"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true,
+        "description": "Every non-2xx answer. `code` is stable and machine-readable; `message` is for people."
+      },
+      "Capabilities": {
+        "type": "object",
+        "required": [
+          "contract",
+          "provider",
+          "entityTypes",
+          "holds",
+          "holdTtlMinutes",
+          "durableStorage",
+          "location"
+        ],
         "properties": {
           "contract": {
             "type": "string",
-            "enum": [
-              "0.2.0"
-            ]
+            "const": "0.2.0"
           },
           "provider": {
             "type": "string",
             "enum": [
+              "hotel",
+              "wisata",
               "transport"
             ]
           },
@@ -1222,92 +1221,132 @@
             "items": {
               "type": "string",
               "enum": [
+                "lodging",
+                "tourist_attraction",
                 "vehicle_rental"
               ]
-            }
+            },
+            "minItems": 1
           },
           "holds": {
             "type": "boolean"
           },
           "holdTtlMinutes": {
             "type": "integer",
-            "enum": [
-              15
-            ]
+            "minimum": 1
           },
           "durableStorage": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Must be honest: false when holds are lost on restart. Consumers only enable booking when true."
           },
           "location": {
             "type": "string",
             "enum": [
+              "point",
               "region"
             ]
           },
           "requiredCustomerFields": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "string",
+              "enum": [
+                "name",
+                "phone",
+                "email"
+              ]
+            },
+            "description": "A consumer must collect these before sending a hold. Default when absent: name, phone."
           },
           "optionalCustomerFields": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "name",
+                "phone",
+                "email"
+              ]
             }
           },
           "maxQuantity": {
             "type": "integer",
-            "enum": [
-              1
-            ]
+            "minimum": 1,
+            "description": "Largest quantity accepted by one hold. Default 1 when absent."
           },
           "paymentSupported": {
             "type": "boolean"
+          },
+          "paymentMode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "simulated"
+            ]
           }
         },
-        "required": [
-          "contract",
-          "provider",
-          "entityTypes",
-          "holds",
-          "holdTtlMinutes",
-          "durableStorage",
-          "location",
-          "requiredCustomerFields",
-          "optionalCustomerFields",
-          "maxQuantity",
-          "paymentSupported"
-        ]
+        "additionalProperties": true
       },
-      "InteropOffer": {
+      "Offer": {
         "type": "object",
+        "required": [
+          "offerId",
+          "provider",
+          "entityType",
+          "resourceId",
+          "name",
+          "price",
+          "priceUnit",
+          "currency",
+          "period",
+          "totalPrice",
+          "available",
+          "remaining",
+          "location"
+        ],
         "properties": {
           "offerId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "description": "Opaque. Bound to the partner, dates and quantity. A consumer must never build one."
           },
           "expiresAt": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Offers live about 5 minutes; a hold on a lapsed offer is 422 INVALID_OFFER."
           },
           "provider": {
             "type": "string",
             "enum": [
+              "hotel",
+              "wisata",
               "transport"
             ]
           },
           "entityType": {
             "type": "string",
             "enum": [
+              "lodging",
+              "tourist_attraction",
               "vehicle_rental"
             ]
           },
           "resourceId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "regionId": {
-            "type": "string",
-            "nullable": true
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^diy:[a-z-]+$",
+                "description": "CRS conceptId, e.g. diy:kabupaten-sleman. null when the resource is not region-bound (vehicle_rental)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -1316,8 +1355,10 @@
             "type": "string"
           },
           "imageUrl": {
-            "type": "string",
-            "nullable": true
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "price": {
             "type": "integer",
@@ -1326,23 +1367,53 @@
           "priceUnit": {
             "type": "string",
             "enum": [
-              "day"
+              "night",
+              "ticket",
+              "day",
+              "trip",
+              "person"
             ]
           },
           "currency": {
             "type": "string",
-            "enum": [
-              "IDR"
-            ]
-          },
-          "simulation": {
-            "type": "boolean"
+            "const": "IDR"
           },
           "priceType": {
             "type": "string",
-            "enum": [
-              "SIMULATED"
-            ]
+            "const": "SIMULATED"
+          },
+          "simulation": {
+            "type": "boolean",
+            "const": true
+          },
+          "period": {
+            "type": "object",
+            "required": [
+              "startDate"
+            ],
+            "properties": {
+              "startDate": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "endDate": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
           },
           "totalPrice": {
             "type": "integer",
@@ -1351,136 +1422,50 @@
           "available": {
             "type": "boolean"
           },
-          "period": {
-            "type": "object",
-            "properties": {
-              "startDate": {
-                "type": "string",
-                "format": "date"
-              },
-              "endDate": {
-                "type": "string",
-                "format": "date"
-              }
-            },
-            "required": [
-              "startDate",
-              "endDate"
-            ]
-          },
           "remaining": {
             "type": "integer",
             "minimum": 0
           },
-          "quantity": {
-            "type": "integer",
-            "enum": [
-              1
-            ]
-          },
           "location": {
             "type": "object",
-            "properties": {
-              "lat": {
-                "type": "number",
-                "nullable": true
-              },
-              "lng": {
-                "type": "number",
-                "nullable": true
-              }
-            },
             "required": [
               "lat",
               "lng"
-            ]
+            ],
+            "properties": {
+              "lat": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "lng": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
           },
           "attributes": {
             "type": "object",
-            "properties": {
-              "vehicleType": {
-                "type": "string",
-                "enum": [
-                  "mobil",
-                  "motor"
-                ]
-              },
-              "transmission": {
-                "type": "string"
-              },
-              "withDriver": {
-                "type": "boolean"
-              },
-              "capacity": {
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            "required": [
-              "vehicleType",
-              "transmission",
-              "withDriver",
-              "capacity"
-            ]
-          },
-          "startDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "endDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "unitsAvailable": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "withDriver": {
-            "type": "boolean"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "mobil",
-              "motor"
-            ]
+            "description": "Free per type. A consumer may display it but must not depend on it."
           }
         },
-        "required": [
-          "offerId",
-          "expiresAt",
-          "provider",
-          "entityType",
-          "resourceId",
-          "regionId",
-          "name",
-          "description",
-          "imageUrl",
-          "price",
-          "priceUnit",
-          "currency",
-          "simulation",
-          "priceType",
-          "totalPrice",
-          "available",
-          "period",
-          "remaining",
-          "quantity",
-          "location",
-          "attributes",
-          "startDate",
-          "endDate",
-          "unitsAvailable",
-          "withDriver",
-          "type"
-        ]
+        "additionalProperties": true
       },
-      "InteropOffers": {
+      "OffersResponse": {
         "type": "object",
+        "required": [
+          "provider",
+          "offers"
+        ],
         "properties": {
           "provider": {
             "type": "string",
             "enum": [
+              "hotel",
+              "wisata",
               "transport"
             ]
           },
@@ -1491,85 +1476,104 @@
           "offers": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/InteropOffer"
+              "$ref": "#/components/schemas/Offer"
             }
           }
         },
-        "required": [
-          "provider",
-          "generatedAt",
-          "offers"
-        ]
+        "additionalProperties": true
       },
-      "InteropVoucher": {
+      "Customer": {
         "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          },
+          "phone": {
+            "type": "string",
+            "pattern": "^[0-9+\\- ]{9,20}$"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 120
+          }
+        },
+        "additionalProperties": false
+      },
+      "HoldRequest": {
+        "type": "object",
+        "required": [
+          "offerId",
+          "customer",
+          "externalRef",
+          "consent"
+        ],
+        "properties": {
+          "offerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1
+          },
+          "customer": {
+            "$ref": "#/components/schemas/Customer"
+          },
+          "externalRef": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "description": "One value per order, identical for every provider the order touches."
+          },
+          "consent": {
+            "type": "boolean",
+            "const": true
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "Voucher": {
+        "type": "object",
+        "required": [
+          "code",
+          "note"
+        ],
         "properties": {
           "code": {
             "type": "string"
           },
           "note": {
             "type": "string"
-          },
-          "bookingId": {
-            "type": "string"
-          },
-          "vehicleId": {
-            "type": "string"
-          },
-          "startDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "endDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "withDriver": {
-            "type": "boolean"
-          },
-          "totalPrice": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "currency": {
-            "type": "string",
-            "enum": [
-              "IDR"
-            ]
-          },
-          "simulation": {
-            "type": "boolean"
-          },
-          "priceType": {
-            "type": "string",
-            "enum": [
-              "SIMULATED"
-            ]
-          },
-          "paymentInstruction": {
-            "type": "string"
           }
         },
+        "additionalProperties": true
+      },
+      "Hold": {
+        "type": "object",
         "required": [
-          "code",
-          "note",
-          "bookingId",
-          "vehicleId",
-          "startDate",
-          "endDate",
-          "withDriver",
+          "holdId",
+          "offerId",
+          "externalRef",
+          "reservationState",
+          "paymentState",
           "totalPrice",
           "currency",
-          "simulation",
-          "priceType",
-          "paymentInstruction"
-        ]
-      },
-      "InteropHold": {
-        "type": "object",
+          "expiresAt"
+        ],
         "properties": {
           "holdId": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,100}$"
           },
           "offerId": {
             "type": "string"
@@ -1580,6 +1584,8 @@
           "provider": {
             "type": "string",
             "enum": [
+              "hotel",
+              "wisata",
               "transport"
             ]
           },
@@ -1588,33 +1594,16 @@
           },
           "startDate": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "endDate": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
-          "withDriver": {
-            "type": "boolean"
-          },
-          "totalPrice": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "currency": {
-            "type": "string",
-            "enum": [
-              "IDR"
-            ]
-          },
-          "priceType": {
-            "type": "string",
-            "enum": [
-              "SIMULATED"
-            ]
-          },
-          "simulation": {
-            "type": "boolean"
+          "quantity": {
+            "type": "integer"
           },
           "reservationState": {
             "type": "string",
@@ -1629,113 +1618,132 @@
             "type": "string",
             "enum": [
               "unpaid",
-              "paid"
+              "paid",
+              "refunded",
+              "partially_refunded",
+              "expired",
+              "not_applicable"
             ]
           },
           "fulfillmentState": {
-            "type": "string"
+            "type": "string",
+            "description": "Provider-owned; informational."
+          },
+          "totalPrice": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "const": "IDR"
+          },
+          "priceType": {
+            "type": "string",
+            "const": "SIMULATED"
+          },
+          "simulation": {
+            "type": "boolean"
           },
           "expiresAt": {
-            "type": "string",
-            "format": "date-time"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Hold deadline. May be null once the hold is reserved or cancelled."
           },
           "voucher": {
-            "$ref": "#/components/schemas/InteropVoucher"
+            "$ref": "#/components/schemas/Voucher"
           }
         },
-        "required": [
-          "holdId",
-          "offerId",
-          "externalRef",
-          "provider",
-          "resourceId",
-          "startDate",
-          "endDate",
-          "withDriver",
-          "totalPrice",
-          "currency",
-          "priceType",
-          "simulation",
-          "reservationState",
-          "paymentState",
-          "fulfillmentState",
-          "expiresAt"
-        ]
-      },
-      "InteropCreateHold": {
-        "type": "object",
-        "properties": {
-          "offerId": {
-            "type": "string"
-          },
-          "quantity": {
-            "type": "integer",
-            "enum": [
-              1
-            ]
-          },
-          "externalRef": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$"
-          },
-          "consent": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
-          },
-          "customer": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 2,
-                "maxLength": 100
+        "additionalProperties": true,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "reservationState": {
+                  "const": "reserved"
+                }
               },
-              "phone": {
-                "type": "string",
-                "pattern": "^[+0-9 -]{9,20}$"
-              },
-              "email": {
-                "type": "string",
-                "maxLength": 120,
-                "description": "Accepted but not stored."
-              }
+              "required": [
+                "reservationState"
+              ]
             },
-            "required": [
-              "name",
-              "phone"
-            ],
-            "additionalProperties": false
-          },
-          "notes": {
-            "type": "string",
-            "maxLength": 500
+            "then": {
+              "required": [
+                "voucher"
+              ]
+            }
           }
-        },
-        "required": [
-          "offerId",
-          "externalRef",
-          "consent",
-          "customer"
-        ],
-        "additionalProperties": false
-      },
-      "InteropError": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "code",
-          "message"
         ]
+      },
+      "Handoff": {
+        "type": "object",
+        "required": [
+          "from"
+        ],
+        "description": "Query parameters a provider puts on the link that opens JogjaTrip. Observed in the three deployed systems; JogjaTrip ignores unknown keys and re-validates every value. Carries no personal data.",
+        "properties": {
+          "from": {
+            "type": "string",
+            "enum": [
+              "jogjastay",
+              "jogjatrans",
+              "wisata"
+            ]
+          },
+          "hotelId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,60}$"
+          },
+          "checkIn": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "checkOut": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "vehicleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,60}$"
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "withDriver": {
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          "destinationId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,14}$"
+          },
+          "visitDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        },
+        "additionalProperties": true
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "interop"
+    }
+  ]
 }
