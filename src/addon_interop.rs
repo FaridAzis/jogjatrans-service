@@ -77,6 +77,8 @@ pub(crate) struct Offer {
     id: String,
     resource_id: String,
     total_price: u64,
+    name: String,
+    expires_at: String,
     selection: Selection,
 }
 impl Offer {
@@ -91,8 +93,10 @@ impl Offer {
             v["currency"] != "IDR" || v["priceType"] != "SIMULATED" || v["simulation"] != true {
             return Err(Failure::Unknown);
         }
-        let _ = field(v, "expiresAt")?;
-        Ok(Self { partner:p, id:id.into(), resource_id:resource.into(),
+        let expiry=field(v,"expiresAt")?;
+        let name=field(v,"name")?;
+        if name.len()>400 || expiry.len()>40 {return Err(Failure::Unknown);}
+        Ok(Self { partner:p, id:id.into(), resource_id:resource.into(), name:name.into(), expires_at:expiry.into(),
             total_price:v["totalPrice"].as_u64().ok_or(Failure::Unknown)?, selection:q.clone() })
     }
 }
@@ -153,18 +157,24 @@ fn snapshot(p: Partner, data: Value, id: Option<&str>, external: &str, offer: &O
 pub(crate) struct Client<'a> {
     env: &'a Env,
     partner: Partner,
-    origin: &'static str,
+    origin: String,
+    local_fixture: bool,
     token: String,
 }
 impl<'a> Client<'a> {
     pub(crate) fn new(env: &'a Env, partner: Partner, source_host: &str) -> Outcome<Self> {
         let enabled = |name: &str| env.var(name).ok().is_some_and(|v| v.to_string()=="true");
-        if !enabled("INTEROP_CROSS_TEST_APPROVED") || !enabled(partner.flag()) { return Err(Failure::Disabled); }
+        let local_fixture=enabled("INTEROP_LOCAL_FIXTURE_ONLY") && matches!(source_host,"127.0.0.1"|"localhost");
+        if (!enabled("INTEROP_CROSS_TEST_APPROVED")&&!local_fixture) || !enabled(partner.flag()) {return Err(Failure::Disabled);}
         let configured=env.var(partner.origin_var()).map_err(|_|Failure::Disabled)?.to_string();
-        let origin=selected_origin(partner,source_host,&configured)?;
+        let origin=if local_fixture {
+            let expected=if partner==Partner::Hotel{"http://127.0.0.1:8790"}else{"http://127.0.0.1:8791"};
+            if configured!=expected{return Err(Failure::Disabled);}
+            expected.to_string()
+        }else{selected_origin(partner,source_host,&configured)?.to_string()};
         let token=env.secret(partner.token()).map_err(|_|Failure::Disabled)?.to_string();
         if token.len()<24 || token.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) { return Err(Failure::Disabled); }
-        Ok(Self{env,partner,origin,token})
+        Ok(Self{env,partner,origin,local_fixture,token})
     }
     async fn request(&self, method: Method, suffix: &str, query: &[(&str,&str)], key: Option<&str>, body: Option<Value>) -> Outcome<Value> {
         let unknown = |_| Failure::Unknown;
@@ -184,7 +194,7 @@ impl<'a> Client<'a> {
         }
         init.with_method(method).with_headers(headers).with_redirect(RequestRedirect::Manual);
         let req=Request::new_with_init(url.as_str(),&init).map_err(unknown)?;
-        let mut res=if self.partner==Partner::Hotel {
+        let mut res=if self.partner==Partner::Hotel && !self.local_fixture {
             self.env.service("HOTEL_SERVICE").map_err(unknown)?.fetch_request(req).await.map_err(unknown)?
         } else { Fetch::Request(req).send().await.map_err(unknown)? };
         let status=res.status_code();
@@ -251,6 +261,8 @@ pub(crate) struct Order {
     voucher_code:Option<String>,
     payment_state:Option<String>,
     revision:i64,
+    send_attempts:i64,
+    lease_until_ms:i64,
 }
 pub(crate) struct Journal<'a> { db:&'a worker::D1Database }
 fn digest(v:&str)->String {
@@ -287,7 +299,7 @@ impl<'a> Journal<'a> {
     pub(crate) async fn begin(&self,booking:&str,token:&str,offer:&Offer,name:&str,phone:Option<&str>,email:Option<&str>,consent:bool)->Outcome<Order> {
         let external=order_reference(booking);
         let body=hold_body(offer,&external,name,phone,email,consent)?;
-        let request_hash=digest(&body.to_string());
+        let request_hash=digest(&format!("{token}:{}",body));
         let offer_json=serde_json::to_string(offer).map_err(|_|Failure::Unknown)?;
         let key=order_key(&external,offer.partner.name(),"hold");
         // An existing order cannot be overwritten by a different price, contact or offer.
@@ -300,7 +312,7 @@ impl<'a> Journal<'a> {
     }
     async fn update(&self,row:&Order,next:&str,hold:Option<&str>,voucher:Option<&str>,payment:Option<&str>)->Outcome<Order> {
         let optional=|s:Option<&str>|s.map(super::d1val).unwrap_or(JsValue::NULL);
-        self.db.prepare("UPDATE rental_addon_orders SET state=?1,hold_id=?2,voucher_code=?3,payment_state=?4,revision=revision+1,updated_at=?5 WHERE booking_id=?6 AND provider=?7 AND revision=?8 RETURNING *")
+        self.db.prepare("UPDATE rental_addon_orders SET state=?1,hold_id=?2,voucher_code=?3,payment_state=?4,lease_until_ms=0,revision=revision+1,updated_at=?5 WHERE booking_id=?6 AND provider=?7 AND revision=?8 RETURNING *")
             .bind(&[super::d1val(next),optional(hold),optional(voucher),optional(payment),super::d1val(&super::now_iso()),super::d1val(&row.booking_id),super::d1val(&row.provider),JsValue::from_f64(row.revision as f64)])
             .map_err(|_|Failure::Unknown)?.first::<Order>(None).await.map_err(|_|Failure::Unknown)?.ok_or(Failure::Unknown)
     }
@@ -312,6 +324,12 @@ impl<'a> Journal<'a> {
         let payment=match data["paymentState"].as_str() {Some("paid")=>Some("paid"),Some("unpaid")=>Some("unpaid"),_=>None};
         self.update(row,next,Some(hold),voucher,payment).await
     }
+    async fn claim_create(&self,row:&Order)->Outcome<Order>{
+        let now=js_sys::Date::now() as i64;
+        self.db.prepare("UPDATE rental_addon_orders SET revision=revision+1,send_attempts=send_attempts+1,lease_until_ms=?1,updated_at=?2 WHERE booking_id=?3 AND provider=?4 AND state='creating' AND revision=?5 AND lease_until_ms<=?6 RETURNING *")
+            .bind(&[super::d1num(now+45_000),super::d1val(&super::now_iso()),super::d1val(&row.booking_id),super::d1val(&row.provider),super::d1num(row.revision),super::d1num(now)])
+            .map_err(|_|Failure::Unknown)?.first::<Order>(None).await.map_err(|_|Failure::Unknown)?.ok_or(Failure::Unknown)
+    }
     // Replays a creating order with the exact original body and idempotency key.
     // An uncertain result leaves the durable creating state intact.
     pub(crate) async fn reserve_hold(&self,client:&Client<'_>,booking:&str,token:&str,offer:&Offer,name:&str,phone:Option<&str>,email:Option<&str>,consent:bool)->Outcome<Order> {
@@ -319,15 +337,21 @@ impl<'a> Journal<'a> {
         client.capabilities().await?;
         let row=self.begin(booking,token,offer,name,phone,email,consent).await?;
         if row.state!="creating" {return Ok(row);}
-        // Only a definite pre-hold rejection can terminate a creating order.
+        let row=self.claim_create(&row).await?;
+        // Only a first, serialized, definite pre-hold rejection can terminate a creating order.
         // Conflict or uncertainty might describe a previously created hold: preserve it.
         match client.hold(offer,&row.external_ref,&row.hold_key,name,phone,email,consent).await {
             Ok(data)=>self.observe(&row,offer.partner,offer,data).await,
-            Err(Failure::Rejected(status,code)) if definitely_no_hold(status,&code)=>{
+            Err(Failure::Rejected(status,code)) if row.send_attempts==1 && definitely_no_hold(status,&code)=>{
                 self.update(&row,"rejected",None,None,None).await?;
                 Err(Failure::Rejected(status,code))
             },
-            Err(e)=>Err(e)
+            Err(e)=>{
+                // Clear the lease for an explicit retry of exactly the same request.
+                // Keep creating, and never infer absence of a hold from a later rejection.
+                let _=self.update(&row,"creating",None,None,None).await;
+                Err(e)
+            }
         }
     }
     // Claim either confirm or release before network I/O; CAS blocks the opposite
@@ -364,7 +388,7 @@ impl<'a> Journal<'a> {
 mod tests {
     use super::*;
     fn selection(p:Partner)->Selection { Selection{start:"2027-01-01".into(),end:(if p==Partner::Hotel{"2027-01-02"}else{"2027-01-01"}).into(),region:"diy:kabupaten-sleman".into(),quantity:1} }
-    fn sample(p:Partner)->Offer { let q=selection(p); Offer::read(p,&json!({"provider":p.name(),"entityType":p.entity(),"offerId":"signed-offer","resourceId":"resource-1","period":{"startDate":q.start,"endDate":q.end},"regionId":q.region,"quantity":1,"remaining":2,"currency":"IDR","priceType":"SIMULATED","simulation":true,"totalPrice":50000,"expiresAt":"2027-01-01T00:05:00Z"}),&q).unwrap() }
+    fn sample(p:Partner)->Offer { let q=selection(p); Offer::read(p,&json!({"provider":p.name(),"entityType":p.entity(),"offerId":"signed-offer","resourceId":"resource-1","name":"Fixture offer","period":{"startDate":q.start,"endDate":q.end},"regionId":q.region,"quantity":1,"remaining":2,"currency":"IDR","priceType":"SIMULATED","simulation":true,"totalPrice":50000,"expiresAt":"2027-01-01T00:05:00Z"}),&q).unwrap() }
     #[test] fn environment_isolation() {
         let stage="jogjatrans-interop-02.jogjawisata.workers.dev";
         assert_eq!(selected_origin(Partner::Hotel,stage,HOTEL_STAGE),Ok(HOTEL_STAGE));
