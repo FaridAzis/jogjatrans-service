@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: c6311aa6c078631463467a6961dfa00ee7ad26ea
+          ref: 38478891edb8726465b0b8035c670e97cf8a1a6f
           path: hotel
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -26,7 +26,7 @@ jobs:
       - name: Verify merged Hotel source
         working-directory: hotel
         run: |
-          test "$(git rev-parse HEAD)" = c6311aa6c078631463467a6961dfa00ee7ad26ea
+          test "$(git rev-parse HEAD)" = 38478891edb8726465b0b8035c670e97cf8a1a6f
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)"
           npm ci --no-audit --no-fund
           npm run check
@@ -49,13 +49,30 @@ jobs:
           const t=await settings('jogjatrans-service','0f30817f-8752-4c67-8864-77565c5335c0'),h=await settings('jogjastay-hotel-service','f125d151-21c3-4867-a0b8-bb3b01f90095');
           const installed=[t.has('INTEROP_PARTNER_HOTEL_TOKEN'),t.has('INTEROP_OFFER_SIGNING_KEY'),h.has('TRANSPORT_PARTNER_TOKEN')];
           if(!installed.every(Boolean))throw Error('Existing partner bindings unavailable');
-          cfg.vars={...cfg.vars,TRANSPORT_INTEROP_ENABLED:'true'};
+          cfg.vars={...cfg.vars,TRANSPORT_INTEROP_ENABLED:'true',LODGING_INTEROP_ENABLED:'false'};
           fs.writeFileSync('wrangler.release.jsonc',JSON.stringify(cfg,null,2));
           console.log('Original Worker and D1 bindings verified. Existing customer records will be retained.');
           JS
           npx wrangler d1 execute jogjastay-db --config wrangler.release.jsonc --remote --file=db/migrations/001_partner_interests.sql
           npx wrangler d1 execute jogjastay-db --config wrangler.release.jsonc --remote --file=db/migrations/002_interop_groups.sql
-          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main c6311aa6c078631463467a6961dfa00ee7ad26ea"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const sql="SELECT (SELECT count(*) FROM hotels) AS hotels, (SELECT count(*) FROM rooms) AS rooms, (SELECT count(*) FROM bookings) AS bookings";
+          const root='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID;
+          const endpoint=root+'/d1/database/f125d151-21c3-4867-a0b8-bb3b01f90095/query';
+          const request={method:'POST',redirect:'error',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({sql})};
+          const counts=async()=>{const r=await fetch(endpoint,request),j=await r.json();if(!r.ok||!j.success)throw Error('Cannot verify original D1 counts');return j.result[0].results[0];};
+          const before=await counts();
+          const {execFileSync}=await import('node:child_process');
+          const migration='db/migrations/003_lodging_holds.sql';
+          const statements=fs.readFileSync(migration,'utf8').replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean);
+          if(statements.length!==4||statements.some(s=>!/^CREATE (TABLE|VIEW|INDEX) IF NOT EXISTS /i.test(s)))throw Error('Unexpected migration operation');
+          execFileSync('node_modules/.bin/wrangler',['d1','execute','jogjastay-db','--config','wrangler.release.jsonc','--remote','--file='+migration],{stdio:'inherit'});
+          const after=await counts();
+          for(const key of ['hotels','rooms','bookings'])if(after[key]<before[key])throw Error('Original row count decreased: '+key);
+          console.log('Verified original hotels, rooms and bookings remain after additive migration.');
+          JS
+          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main 38478891edb8726465b0b8035c670e97cf8a1a6f"
       - name: Verify original sites and active Contract 0.2 (no production bookings)
         shell: bash
         run: |
@@ -84,6 +101,10 @@ jobs:
           assert.ok(offers.data.vehicles.every(v=>typeof v.offerId==='string'&&v.simulation===true));
           const app=await fetch(H+'/app.js',{redirect:'error',signal:AbortSignal.timeout(15000)});
           assert.equal(app.status,200);
+          assert.equal((await call(H,'/interop/capabilities')).status,401);
+          const inventory=await call(H,'/rooms?checkIn='+day(30)+'&checkOut='+day(32));
+          assert.equal(inventory.status,200);
+          assert.ok(inventory.data.some(room=>room.unitsAvailable>0));
           const code=await app.text();
           assert.ok(code.includes('/interop/rental/checkout')&&code.includes('rentalConsent'),'Old Hotel frontend');
           assert.equal(code,(await import('node:fs')).readFileSync('hotel/public/app.js','utf8'));
