@@ -33,6 +33,10 @@ jobs:
         run: |
           npm run test:frontend
           npm run test:contract
+      - name: Verify generated OpenAPI against official Contract 0.2 YAML
+        run: |
+          python -m pip install --disable-pip-version-check PyYAML==6.0.2
+          python tools/regenerate-interop-openapi.py --check
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
