@@ -1,25 +1,46 @@
-name: Deploy and verify JogjaTrans staging handoff
+name: Deploy verified gated JogjaTrans candidate to existing staging
 on:
   push:
     branches: [ops/stage-contract-02-final]
     paths: ['.github/workflows/stage-handoff.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: interop-02-staging
   cancel-in-progress: false
 jobs:
   stage:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 60933edc93dc4780807979ccdcbf0d0df28f36c2
+          ref: 1232b60b7286b84876e816e566da324c6075ed91
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Require exact candidate CI and browser success before any deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const base='https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/';
+          const ids=[45746548497,45746548489];
+          for(let i=0;i<90;i++){
+            const checks=await Promise.all(ids.map(async id=>{
+              const r=await fetch(base+id,{headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+              assert.equal(r.status,200);
+              const j=await r.json();assert.equal(j.head_sha,'1232b60b7286b84876e816e566da324c6075ed91');return j;
+            }));
+            for(const j of checks)if(j.status==='completed')assert.equal(j.conclusion,'success','Candidate CI failed; no deployment');
+            if(checks.every(j=>j.status==='completed')){console.log('Exact candidate passed both workflows');process.exit(0);}
+            await new Promise(r=>setTimeout(r,10000));
+          }
+          throw Error('Candidate verification not complete; no deployment');
+          JS
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -48,10 +69,40 @@ jobs:
           if(db.length!==1||db[0].uuid==='0f30817f-8752-4c67-8864-77565c5335c0'||!bindings.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===db[0].uuid)||!bindings.some(b=>b.type==='service'&&b.name==='HOTEL_SERVICE'&&b.service===peer))throw Error('Unexpected staging D1 or Hotel binding');
           const config={name,main:'build/worker/shim.mjs',compatibility_date:'2026-11-01',workers_dev:true,
             d1_databases:[{binding:'DB',database_name:dbName,database_id:db[0].uuid}],
-            services:[{binding:'HOTEL_SERVICE',service:peer}],vars:{HOTEL_API_BASE_URL:'https://'+peer+'.jogjawisata.workers.dev',WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app'}};
+            services:[{binding:'HOTEL_SERVICE',service:peer}],vars:{HOTEL_API_BASE_URL:'https://'+peer+'.jogjawisata.workers.dev',WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app',INTEROP_CROSS_TEST_APPROVED:'false',HOTEL_DIRECT_BOOKING_ENABLED:'false',WISATA_DIRECT_BOOKING_ENABLED:'false',INTEROP_LOCAL_FIXTURE_ONLY:'false'}};
           fs.writeFileSync('wrangler.staging.jsonc',JSON.stringify(config));
           JS
-          npx wrangler deploy --config wrangler.staging.jsonc --keep-vars --message "GitHub candidate 60933edc93dc4780807979ccdcbf0d0df28f36c2"
+          npx wrangler deploy --config wrangler.staging.jsonc --keep-vars --message "GitHub candidate 1232b60b7286b84876e816e566da324c6075ed91"
+      - name: Verify staging version, isolated database and closed activation gate
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const cfg=JSON.parse(fs.readFileSync('wrangler.staging.jsonc','utf8'));
+          const root='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/workers/scripts/jogjatrans-interop-02/';
+          async function get(p){const r=await fetch(root+p,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});const j=await r.json();assert.ok(r.ok&&j.success);return j.result;}
+          let verified=false;
+          for(let i=0;i<24;i++){
+            const history=await get('deployments'),latest=[...(history.deployments??history)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0];
+            const active=latest?.versions.find(x=>x.percentage===100);
+            if(active){
+              const version=await get('versions/'+active.version_id);
+              if(version.annotations?.['workers/message']==='GitHub candidate 1232b60b7286b84876e816e566da324c6075ed91'){
+                const settings=await get('settings');
+                assert.ok(settings.bindings.some(b=>b.name==='DB'&&b.type==='d1'&&b.id===cfg.d1_databases[0].database_id));
+                assert.ok(settings.bindings.some(b=>b.name==='HOTEL_SERVICE'&&b.type==='service'&&b.service==='jogjastay-interop-02'));
+                for(const flag of ['INTEROP_CROSS_TEST_APPROVED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED','INTEROP_LOCAL_FIXTURE_ONLY'])assert.ok(settings.bindings.some(b=>b.name===flag&&b.text==='false'));
+                console.log('Candidate 1232b60b7286b84876e816e566da324c6075ed91: staging traffic=100%, isolated D1, direct checkout gate=off');verified=true;break;
+              }
+            }
+            await new Promise(r=>setTimeout(r,5000));
+          }
+          assert.ok(verified,'Active staging version not confirmed');
+          const h=await fetch('https://jogjatrans-interop-02.jogjawisata.workers.dev/api/v1/health');assert.equal(h.status,200);assert.equal((await h.json()).status,'ok');
+          JS
       - name: Verify deployed assets and stage-only hotel link in Chromium
         env:
           BASE_URL: https://jogjatrans-interop-02.jogjawisata.workers.dev
