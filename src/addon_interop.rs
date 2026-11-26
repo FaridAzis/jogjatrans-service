@@ -65,7 +65,7 @@ impl Selection {
         let valid_region = matches!(self.region.as_str(), "diy:kota-yogyakarta" | "diy:kabupaten-sleman" | "diy:kabupaten-bantul" | "diy:kabupaten-gunungkidul" | "diy:kabupaten-kulon-progo");
         if !valid_region || !super::valid_date(&self.start) || !super::valid_date(&self.end) || self.quantity == 0 ||
             (p == Partner::Hotel && (self.end <= self.start || self.quantity != 1)) ||
-            (p == Partner::Wisata && self.start != self.end) { return Err(Failure::InvalidInput); }
+            (p == Partner::Wisata && (self.start != self.end || self.quantity > 20)) { return Err(Failure::InvalidInput); }
         Ok(())
     }
 }
@@ -94,12 +94,24 @@ impl Offer {
             total_price:v["totalPrice"].as_u64().ok_or(Failure::Unknown)?, selection:q.clone() })
     }
 }
-fn hold_body(offer: &Offer, external: &str, name: &str, phone: &str, consent: bool) -> Outcome<Value> {
-    if !consent || !valid_id(external,64) || name.trim().is_empty() || name.len()>120 ||
-        phone.trim().is_empty() || phone.len()>50 { return Err(Failure::InvalidInput); }
-    // No email, notes or additional personal fields are forwarded.
+fn hold_body(offer: &Offer, external: &str, name: &str, phone: Option<&str>, email: Option<&str>, consent: bool) -> Outcome<Value> {
+    if !consent || !valid_id(external,64) || name.trim().is_empty() || name.len()>120 { return Err(Failure::InvalidInput); }
+    // Forward only the required contact fields of the selected provider.
+    let customer=match offer.partner {
+        Partner::Hotel=>{
+            let phone=phone.filter(|s|!s.trim().is_empty()&&s.len()<=50).ok_or(Failure::InvalidInput)?;
+            json!({"name":name,"phone":phone})
+        },
+        Partner::Wisata=>{
+            let email=email.map(str::trim).filter(|s|s.len()<=120&&!s.chars().any(char::is_whitespace)).ok_or(Failure::InvalidInput)?;
+            let (local,domain)=email.split_once('@').ok_or(Failure::InvalidInput)?;
+            if name.trim().chars().count()<2||name.chars().count()>100||local.is_empty()||domain.contains('@')||
+                !domain.split_once('.').is_some_and(|(a,b)|!a.is_empty()&&!b.is_empty()) { return Err(Failure::InvalidInput); }
+            json!({"name":name,"email":email})
+        }
+    };
     Ok(json!({"offerId":offer.id,"quantity":offer.selection.quantity,"externalRef":external,
-        "consent":true,"customer":{"name":name,"phone":phone}}))
+        "consent":true,"customer":customer}))
 }
 fn response(status: u16, data: Value) -> Outcome<Value> {
     if !data.is_object() { return Err(Failure::Unknown); }
@@ -147,11 +159,11 @@ impl<'a> Client<'a> {
         let unknown = |_| Failure::Unknown;
         let mut url=Url::parse(&format!("{}{}{}",self.origin,PREFIX,suffix)).map_err(|_|Failure::Unknown)?;
         for (k,v) in query { url.query_pairs_mut().append_pair(k,v); }
-        let headers=Headers::new();
+        let mut headers=Headers::new();
         headers.set("Accept","application/json").map_err(unknown)?;
         headers.set("Authorization",&format!("Bearer {}",self.token)).map_err(unknown)?;
         if let Some(k)=key {
-            if !valid_id(k,128) { return Err(Failure::InvalidInput); }
+            if k.len()<16 || !valid_id(k,100) { return Err(Failure::InvalidInput); }
             headers.set("Idempotency-Key",k).map_err(unknown)?;
         }
         let mut init=RequestInit::new();
@@ -187,9 +199,9 @@ impl<'a> Client<'a> {
     }
     // The caller must persist the exact offer, external reference and idempotency key before calling.
     // Never replace these values on timeout; recover by replay/status, not by creating a second hold.
-    pub(crate) async fn hold(&self,offer:&Offer,external:&str,key:&str,name:&str,phone:&str,consent:bool) -> Outcome<Value> {
+    pub(crate) async fn hold(&self,offer:&Offer,external:&str,key:&str,name:&str,phone:Option<&str>,email:Option<&str>,consent:bool) -> Outcome<Value> {
         if offer.partner!=self.partner { return Err(Failure::InvalidInput); }
-        let body=hold_body(offer,external,name,phone,consent)?;
+        let body=hold_body(offer,external,name,phone,email,consent)?;
         self.capabilities().await?;
         let d=self.request(Method::Post,"/holds",&[],Some(key),Some(body)).await?;
         snapshot(self.partner,d,None,external,offer)
@@ -215,7 +227,7 @@ impl<'a> Client<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn selection(p:Partner)->Selection { Selection{start:"2027-01-01".into(),end:if p==Partner::Hotel{"2027-01-02"}else{"2027-01-01"}.into(),region:"diy:kabupaten-sleman".into(),quantity:1} }
+    fn selection(p:Partner)->Selection { Selection{start:"2027-01-01".into(),end:(if p==Partner::Hotel{"2027-01-02"}else{"2027-01-01"}).into(),region:"diy:kabupaten-sleman".into(),quantity:1} }
     fn sample(p:Partner)->Offer { let q=selection(p); Offer::read(p,&json!({"provider":p.name(),"entityType":p.entity(),"offerId":"signed-offer","resourceId":"resource-1","period":{"startDate":q.start,"endDate":q.end},"regionId":q.region,"quantity":1,"remaining":2,"currency":"IDR","priceType":"SIMULATED","simulation":true,"totalPrice":50000,"expiresAt":"2027-01-01T00:05:00Z"}),&q).unwrap() }
     #[test] fn environment_isolation() {
         let stage="jogjatrans-interop-02.jogjawisata.workers.dev";
@@ -233,11 +245,11 @@ mod tests {
         for p in [Partner::Hotel,Partner::Wisata] {
             assert_eq!(selection(p).validate(p),Ok(()));
             let o=sample(p);
-            assert_eq!(hold_body(&o,"JT-1","Fixture","0800000000",false),Err(Failure::InvalidInput));
-            let b=hold_body(&o,"JT-1","Fixture","0800000000",true).unwrap();
+            assert_eq!(hold_body(&o,"JT-1","Fixture",Some("0800000000"),Some("fixture@example.invalid"),false),Err(Failure::InvalidInput));
+            let b=hold_body(&o,"JT-1","Fixture",Some("0800000000"),Some("fixture@example.invalid"),true).unwrap();
             assert_eq!(b["externalRef"],"JT-1");
-            assert!(b["customer"].get("email").is_none());
-            assert_eq!(hold_body(&o,&"x".repeat(65),"Fixture","0800000000",true),Err(Failure::InvalidInput));
+            if p==Partner::Hotel { assert!(b["customer"].get("email").is_none()); } else { assert_eq!(b["customer"]["email"],"fixture@example.invalid"); assert!(b["customer"].get("phone").is_none()); assert_eq!(hold_body(&o,"JT-1","Fixture",Some("0800000000"),None,true),Err(Failure::InvalidInput)); }
+            assert_eq!(hold_body(&o,&"x".repeat(65),"Fixture",Some("0800000000"),Some("fixture@example.invalid"),true),Err(Failure::InvalidInput));
         }
         let mut q=selection(Partner::Hotel);q.end=q.start.clone();
         assert_eq!(q.validate(Partner::Hotel),Err(Failure::InvalidInput));
