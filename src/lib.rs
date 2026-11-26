@@ -556,6 +556,8 @@ async fn rental_by_key(db:&D1Database,key:&str)->Result<Option<RentalBookingRow>
         .bind(&[d1val(key)])?.first::<RentalBookingRow>(None).await
 }
 async fn rental_create(mut req:Request,env:Env)->Result<Response>{
+    let request_url=req.url()?;
+    let source_host=request_url.host_str().unwrap_or_default();
     let key=req.headers().get("Idempotency-Key")?.unwrap_or_default();
     if key.len()<16||key.len()>100||!key.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'||c==b'_') {
         return error(400,"IDEMPOTENCY_REQUIRED","Idempotency-Key unik 16–100 karakter diperlukan.");
@@ -587,7 +589,7 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
         ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
-        return json_status(&rental_booking_public(&db,&old,true).await?,200);
+        return addon_interop::booking_response(&db,&old,&env,source_host,200).await;
     }
     let booking_id=format!("RT-{}",Uuid::new_v4().simple().to_string()[..10].to_uppercase());
     let access_token=gen_token();
@@ -612,12 +614,12 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     if let Some(row)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
         .bind(&[d1val(&booking_id)])?.first::<RentalBookingRow>(None).await? {
         ensure_rental_payment(&db,&row.booking_id,payment_method).await?;
-        return json_status(&rental_booking_public(&db,&row,true).await?,201);
+        return addon_interop::booking_response(&db,&row,&env,source_host,201).await;
     }
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
         ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
-        return json_status(&rental_booking_public(&db,&old,true).await?,200);
+        return addon_interop::booking_response(&db,&old,&env,source_host,200).await;
     }
     error(409,"FULL","Unit kendaraan tidak tersedia pada rentang tanggal tersebut.")
 }
