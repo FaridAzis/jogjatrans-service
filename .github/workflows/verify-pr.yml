@@ -56,10 +56,11 @@ jobs:
           # External service binding is not needed for the isolated rental transaction.
           sed '/^\[\[services\]\]/,/^$/d' wrangler.toml > "$CFG"
           npx wrangler d1 execute jogjatrans-db --config "$CFG" --local --persist-to "$STATE" --file=db/schema.sql
+          npx wrangler d1 execute jogjatrans-db --config "$CFG" --local --persist-to "$STATE" --file=db/phase2-addon-journal.sql
           export LOCAL_QA_STAFF_PASSWORD="local-ci-fixture-transport-only"
           export LOCAL_QA_INTEROP_HOTEL_TOKEN="local-only-fixture-hotel-partner-token"
           export LOCAL_QA_INTEROP_WISATA_TOKEN="local-only-fixture-wisata-partner-token"
-          npx wrangler dev --config "$CFG" --local --ip 127.0.0.1 --port 8787 --persist-to "$STATE" --var "JOGJATRANS_STAFF_PASSWORD:$LOCAL_QA_STAFF_PASSWORD" --var "INTEROP_PARTNER_HOTEL_TOKEN:$LOCAL_QA_INTEROP_HOTEL_TOKEN" --var "INTEROP_PARTNER_WISATA_TOKEN:$LOCAL_QA_INTEROP_WISATA_TOKEN" --var "INTEROP_OFFER_SIGNING_KEY:local-only-provider-signing-fixture-key" > "$LOG" 2>&1 &
+          npx wrangler dev --config "$CFG" --local --ip 127.0.0.1 --port 8787 --persist-to "$STATE" --var "JOGJATRANS_STAFF_PASSWORD:$LOCAL_QA_STAFF_PASSWORD" --var "INTEROP_PARTNER_HOTEL_TOKEN:$LOCAL_QA_INTEROP_HOTEL_TOKEN" --var "INTEROP_PARTNER_WISATA_TOKEN:$LOCAL_QA_INTEROP_WISATA_TOKEN" --var "INTEROP_OFFER_SIGNING_KEY:local-only-provider-signing-fixture-key" --var "INTEROP_LOCAL_FIXTURE_ONLY:true" --var "HOTEL_DIRECT_BOOKING_ENABLED:true" --var "WISATA_DIRECT_BOOKING_ENABLED:true" --var "HOTEL_API_BASE_URL:http://127.0.0.1:8790" --var "WISATA_API_BASE_URL:http://127.0.0.1:8791" --var "HOTEL_INTEROP_TOKEN:local-fixture-only-hotel-consumer-token" --var "WISATA_INTEROP_TOKEN:local-fixture-only-wisata-consumer-token" > "$LOG" 2>&1 &
           PID=$!
           READY=0
           for i in $(seq 1 120); do
@@ -70,6 +71,7 @@ jobs:
           if [ "$READY" -ne 1 ]; then cat "$LOG"; exit 1; fi
           BASE_URL=http://127.0.0.1:8787 node tests/rental-smoke.mjs
           BASE_URL=http://127.0.0.1:8787 node tests/interop-provider-smoke.mjs
+          BASE_URL=http://127.0.0.1:8787 node tests/addon-consumer-http-smoke.mjs
       - name: Install browser for checkout and handoff regression
         run: |
           npm install --no-save --no-audit --no-fund playwright
