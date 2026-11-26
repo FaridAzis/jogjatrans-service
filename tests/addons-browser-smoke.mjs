@@ -137,7 +137,9 @@ try{
   const hotelHref=await page.locator('#partnerOfferHotelContinue').getAttribute('href');
   const wisataHref=await page.locator('#partnerOfferWisataContinue a').getAttribute('href');
   const hotelURL=new URL(hotelHref),wisataURL=new URL(wisataHref);
-  assert.equal(hotelURL.hostname,'jogjastay-hotel-service.jogjawisata.workers.dev');
+  const hotelHost=new URL(base).hostname==='jogjatrans-interop-02.jogjawisata.workers.dev'
+    ? 'jogjastay-interop-02.jogjawisata.workers.dev' : 'jogjastay-hotel-service.jogjawisata.workers.dev';
+  assert.equal(hotelURL.hostname,hotelHost);
   assert.equal(hotelURL.searchParams.get('hotelId'),'HOTEL-1');
   assert.match(hotelURL.searchParams.get('checkIn')||'',/^\d{4}-\d{2}-\d{2}$/);
   assert.match(hotelURL.searchParams.get('checkOut')||'',/^\d{4}-\d{2}-\d{2}$/);
