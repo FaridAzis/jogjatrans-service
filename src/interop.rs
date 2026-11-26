@@ -1,4 +1,4 @@
-// Contract 0.2 provider. Wire names follow 01_KONTRAK_INTEROP_0.2.md (see docs/INTEROP_0.2_DRAFT.md for the reconciliation list).
+// Implements the team PR and its wire-format patch. See docs/INTEROP_0.2_DRAFT.md.
 // No payment collection; staff fulfillment remains separate.
 const HOLD_MS:i64=15*60*1000;
 fn interop_now()->i64{js_sys::Date::now() as i64}
@@ -28,6 +28,9 @@ fn interop_auth(req:&Request,env:&Env)->Option<String>{
 fn interop_signing_key(env:&Env)->Option<String>{
     let s=env.secret("INTEROP_OFFER_SIGNING_KEY").ok()?.to_string();
     if s.len()<32{return None;}
+    for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN"]{
+        if env.secret(name).is_ok_and(|token| interop_equal(&s,&token.to_string())){return None;}
+    }
     Some(s)
 }
 fn interop_signature(key:&str,message:&str)->String{
@@ -76,6 +79,13 @@ async fn interop_offers(req:Request,env:Env)->Result<Response>{
     let units=q(&req,"quantity").or_else(||q(&req,"units")).unwrap_or_else(||"1".into());
     let Ok(quantity)=units.parse::<i64>() else{return error(400,"INVALID_FILTER","quantity must be a positive integer.");};
     if quantity<1||!["all","mobil","motor"].contains(&kind.as_str())||!["true","false"].contains(&driver.as_str())||q(&req,"entityType").is_some_and(|s|s!="vehicle_rental"){return error(400,"INVALID_FILTER","One vehicle per hold; invalid filter.");}
+    let limit=match q(&req,"limit") {
+        None=>None,
+        Some(value)=>match value.parse::<usize>() {
+            Ok(n) if n>0=>Some(n),
+            _=>return error(400,"INVALID_FILTER","limit must be a positive integer."),
+        }
+    };
     let driver=driver=="true";
     let db=env.d1("DB")?;
     let taken=db.prepare("SELECT vehicle_id,COUNT(*) AS used FROM rental_inventory_commitments WHERE start_date<=?1 AND end_date>=?2 GROUP BY vehicle_id").bind(&[d1val(&end),d1val(&start)])?.all().await?.results::<RentalUsedRow>()?;
@@ -90,21 +100,35 @@ async fn interop_offers(req:Request,env:Env)->Result<Response>{
         let mut offer=rental_vehicle_json(v,&start,&end,days,driver,remaining);
         offer["offerId"]=json!(interop_offer_id(&secret,&partner,v,&start,&end,driver,total,expires));
         offer["expiresAt"]=json!(interop_iso(expires));offer["point"]=Value::Null;
-        offer["units"]=json!(1);
+        offer["units"]=json!(1);offer["quantity"]=json!(1);
         offer["period"]=json!({"startDate":start,"endDate":end});offer["remaining"]=json!(remaining);
         offer["location"]=json!({"lat":null,"lng":null});
         offer["attributes"]=json!({"vehicleType":v.kind,"transmission":v.transmission,"withDriver":driver,"capacity":v.seats});
         offers.push(offer);
     }
-    if let Some(limit)=q(&req,"limit").and_then(|l|l.parse::<usize>().ok()){if limit>0{offers.truncate(limit);}}
+    if let Some(limit)=limit{offers.truncate(limit);}
     Response::from_json(&json!({"provider":"transport","generatedAt":interop_iso(interop_now()),"offers":offers}))
 }
 #[derive(Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-struct InteropCustomer{name:String,phone:String,email:Option<String>}
+struct InteropCustomer{
+    name:String, phone:String,
+    #[serde(skip_serializing_if="Option::is_none")]
+    email:Option<String>,
+}
 #[derive(Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-struct InteropHoldInput{offer_id:String,quantity:Option<i64>,external_ref:String,consent:bool,customer:InteropCustomer,notes:Option<String>}
+struct InteropHoldInput{
+    offer_id:String,
+    #[serde(skip_serializing_if="Option::is_none")]
+    quantity:Option<i64>,
+    external_ref:String,
+    #[serde(default)]
+    consent:bool,
+    customer:InteropCustomer,
+    #[serde(skip_serializing_if="Option::is_none")]
+    notes:Option<String>,
+}
 #[derive(Deserialize)]
 struct InteropHoldRow{hold_id:String,request_fingerprint:String,idempotency_key:String,external_ref:String,offer_id:String,vehicle_id:String,start_date:String,end_date:String,with_driver:i64,total_price:i64,state:String,expires_at_ms:i64,booking_id:String}
 async fn interop_read(db:&D1Database,partner:&str,id:&str)->Result<Option<InteropHoldRow>>{
@@ -124,7 +148,9 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
             voucher=json!({"code":r.booking_id,"note":"Payment at pickup; staff confirms vehicle assignment separately.","bookingId":r.booking_id,"vehicleId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"paymentInstruction":"Payment at pickup; staff confirms vehicle assignment separately."});
         }else{return Err(Error::RustError("Reserved hold without linked booking".into()));}
     }
-    Ok(json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher}))
+    let mut result=json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher});
+    if voucher.is_null(){result.as_object_mut().unwrap().remove("voucher");}
+    Ok(result)
 }
 async fn interop_create(mut req:Request,env:Env)->Result<Response>{
     let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
@@ -135,7 +161,6 @@ async fn interop_create(mut req:Request,env:Env)->Result<Response>{
     let Ok(input)=serde_json::from_slice::<InteropHoldInput>(&bytes) else{return error(400,"BAD_JSON","Invalid hold request.");};
     let ext=&input.external_ref;
     if !input.consent{return error(400,"CONSENT_REQUIRED","consent must be true before customer data is sent.");}
-    if !(1..=64).contains(&ext.len())||!ext.bytes().all(|c|c.is_ascii_alphanumeric()||b"-_".contains(&c)){return error(400,"INVALID_HOLD","externalRef must be 1-64 characters of A-Z a-z 0-9 - _.");}
     if input.quantity.is_some_and(|n|n!=1){return error(400,"INVALID_QUANTITY","Only one vehicle per hold (see capabilities.maxQuantity).");}
     if input.notes.as_ref().is_some_and(|n|n.chars().count()>500)||input.customer.email.as_ref().is_some_and(|e|e.chars().count()>120){return error(400,"INVALID_CUSTOMER","notes or email too long.");}
     let name=input.customer.name.trim();let phone=input.customer.phone.trim();
@@ -146,6 +171,7 @@ async fn interop_create(mut req:Request,env:Env)->Result<Response>{
         if old.request_fingerprint!=fp||old.idempotency_key!=key{return error(409,"IDEMPOTENCY_CONFLICT","Reference or key reused.");}
         return json_status(&interop_value(&db,&old).await?,200);
     }
+    if !(1..=64).contains(&ext.len())||!ext.bytes().all(|c|c.is_ascii_alphanumeric()||b"-_".contains(&c)){return error(400,"INVALID_HOLD","externalRef must be 1-64 characters of A-Z a-z 0-9 - _.");}
     let Some((v,start,end,driver,total,days))=interop_offer_parse(&secret,&partner,&input.offer_id) else{return error(422,"INVALID_OFFER","Offer expired or invalid; obtain a new offer.");};
     let id=format!("IH-{}",Uuid::new_v4().simple());let booking=format!("RT-{}",Uuid::new_v4().simple().to_string()[..10].to_uppercase());
     let now=now_iso();let expiry=interop_now()+HOLD_MS;

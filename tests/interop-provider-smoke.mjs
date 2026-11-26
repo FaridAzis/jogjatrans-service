@@ -15,14 +15,32 @@ async function call(path,{method='GET',auth=token,body,idem}={}){
 assert.equal((await call('capabilities',{auth:''})).status,401);
 assert.equal((await call('capabilities',{auth:'invalid'})).status,401);
 const cap=await call('capabilities');assert.equal(cap.status,200);assert.equal(cap.data.holdTtlMinutes,15);
+assert.equal(cap.data.maxQuantity,1);
+assert.ok(cap.data.optionalCustomerFields.includes('email'));
 const query='offers?startDate='+start+'&endDate='+end+'&type=mobil&units=1';
 const listed=await call(query);assert.equal(listed.status,200);
 const offer=listed.data.offers.find(v=>v.resourceId==='BRIO')||listed.data.offers[0];
 assert.ok(offer);assert.equal(offer.simulation,true);
-const body={offerId:offer.offerId,externalRef:'QA-'+key(),consent:true,customer:{name:'Dummy QA',phone:'0000000000'}};
+const filtered=await call(query+'&quantity=1&limit=1&regionId=diy:kabupaten-sleman&lat=-7.8&lng=110.3&radiusKm=10');
+assert.equal(filtered.data.offers.length,1);
+assert.ok(Number.isFinite(Date.parse(filtered.data.generatedAt)));
+assert.deepEqual(offer.period,{startDate:start,endDate:end});
+assert.deepEqual(offer.location,{lat:null,lng:null});assert.equal(offer.attributes.vehicleType,'mobil');
+assert.equal(offer.remaining,offer.unitsAvailable);
+assert.deepEqual((await call(query+'&quantity=2')).data.offers,[]);
+assert.equal((await call(query+'&limit=0')).status,400);
+const body={offerId:offer.offerId,externalRef:'QA-'+key(),quantity:1,consent:true,notes:'Synthetic fixture',customer:{name:'Dummy QA',phone:'0000000000',email:'fixture@example.test'}};
 const idem=key();
-assert.equal((await call('holds',{method:'POST',body:{...body,consent:false},idem:key()})).status,400);
-assert.equal((await call('holds',{method:'POST',auth:other,body,idem:key()})).status,409);
+for(const [change,status,code] of [
+  [{consent:false},400,'CONSENT_REQUIRED'],[{consent:undefined},400,'CONSENT_REQUIRED'],
+  [{quantity:2},400,'INVALID_QUANTITY'],[{unexpected:true},400,'BAD_JSON'],
+  [{externalRef:'a'.repeat(65)},400,'INVALID_HOLD'],[{offerId:'invalid'},422,'INVALID_OFFER']
+]){
+ const rejected=await call('holds',{method:'POST',body:{...body,...change},idem:key()});
+ assert.deepEqual([rejected.status,rejected.data.code],[status,code]);
+}
+const foreign=await call('holds',{method:'POST',auth:other,body,idem:key()});
+assert.deepEqual([foreign.status,foreign.data.code],[422,'INVALID_OFFER']);
 const first=await call('holds',{method:'POST',body,idem});assert.equal(first.status,201,JSON.stringify(first.data));assert.equal(first.data.reservationState,'awaiting_payment');
 const id=first.data.holdId;assert.ok(id);assert.ok(!JSON.stringify(first.data).includes(body.customer.phone));
 assert.equal((await call('holds/'+id,{auth:other})).status,404);
@@ -30,6 +48,7 @@ const retry=await call('holds',{method:'POST',body,idem});assert.equal(retry.sta
 assert.equal((await call('holds',{method:'POST',body:{...body,customer:{...body.customer,name:'Different'}},idem})).status,409);
 const after=(await call(query)).data.offers.find(x=>x.resourceId===offer.resourceId)?.unitsAvailable||0;assert.equal(after,offer.unitsAvailable-1);
 const c=await call('holds/'+id+'/confirm',{method:'POST',idem:key()});assert.equal(c.status,200,JSON.stringify(c.data));assert.equal(c.data.reservationState,'reserved');assert.equal(c.data.paymentState,'unpaid');assert.equal(c.data.fulfillmentState,'recorded');
+assert.equal(c.data.voucher.code,c.data.voucher.bookingId);assert.ok(c.data.voucher.note);
 const replay=await call('holds/'+id+'/confirm',{method:'POST',idem:key()});assert.equal(replay.data.voucher.bookingId,c.data.voucher.bookingId);
 assert.equal((await call('holds/'+id+'/release',{method:'POST',idem:key()})).status,409);
 const afterConfirm=(await call(query)).data.offers.find(x=>x.resourceId===offer.resourceId)?.unitsAvailable||0;assert.equal(afterConfirm,after);
@@ -39,4 +58,21 @@ const rpath='holds/'+second.data.holdId+'/release';
 assert.equal((await call(rpath,{method:'POST',idem:key()})).data.reservationState,'cancelled');
 assert.equal((await call(rpath,{method:'POST',idem:key()})).status,200);
 assert.equal((await call('holds/'+second.data.holdId)).data.reservationState,'cancelled');
+const releasedConfirm=await call('holds/'+second.data.holdId+'/confirm',{method:'POST',idem:key()});
+assert.deepEqual([releasedConfirm.status,releasedConfirm.data.code],[409,'HOLD_RELEASED']);
+const remainingNow=(await call(query)).data.offers.find(v=>v.resourceId===another.resourceId)?.remaining||0;
+assert.equal(remainingNow,another.remaining);
+
+// Compete for exactly the current stock of one model on an unused date.
+const raceQuery='offers?startDate='+date(86)+'&endDate='+date(86)+'&type=motor&limit=1';
+const candidate=(await call(raceQuery)).data.offers[0];
+assert.ok(candidate?.remaining>0&&candidate.remaining<=100);
+const contestants=await Promise.all(Array.from({length:candidate.remaining+1},()=>call('holds',{
+ method:'POST',idem:key(),body:{...body,offerId:candidate.offerId,externalRef:'R-'+key()}
+})));
+const winners=contestants.filter(r=>r.status===201);
+assert.equal(winners.length,candidate.remaining);
+assert.deepEqual(contestants.filter(r=>r.status!==201).map(r=>[r.status,r.data.code]),[[409,'NOT_AVAILABLE']]);
+await Promise.all(winners.map(r=>call('holds/'+r.data.holdId+'/release',{method:'POST',idem:key()})));
+assert.equal((await call(raceQuery)).data.offers[0].remaining,candidate.remaining);
 console.log('PASS local authenticated hold, replay, ownership, confirm, release and inventory; no live writes.');

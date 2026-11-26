@@ -31,8 +31,8 @@ test('provider contract routes are additive and no private credential literals',
 });
 test('wire names follow Contract 0.2 (quantity/email accepted, contract error codes, voucher code)',()=>{
   // Fields the master contract lets a consumer send must not be rejected by deny_unknown_fields.
-  assert.match(provider,/struct InteropHoldInput\{[^}]*quantity:Option<i64>[^}]*notes:Option<String>\}/);
-  assert.match(provider,/struct InteropCustomer\{name:String,phone:String,email:Option<String>\}/);
+  assert.match(provider,/struct InteropHoldInput\{[^}]*quantity:Option<i64>[^}]*notes:Option<String>,?\s*\}/);
+  assert.match(provider,/struct InteropCustomer\{\s*name:String,\s*phone:String,[^}]*email:Option<String>,?\s*\}/);
   for(const code of ['CONSENT_REQUIRED','HOLD_EXPIRED','HOLD_RELEASED','INVALID_OFFER','IDEMPOTENCY_CONFLICT','ALREADY_CONFIRMED','NOT_AVAILABLE'])assert.ok(provider.includes('"'+code+'"'),code);
   assert.match(provider,/error\(422,"INVALID_OFFER"/);
   assert.match(provider,/\(1\.\.=64\)\.contains\(&ext\.len\(\)\)/);
