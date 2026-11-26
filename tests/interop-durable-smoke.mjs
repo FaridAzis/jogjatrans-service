@@ -1,0 +1,73 @@
+// Exercise the compiled Worker with an isolated on-disk D1 database across runtime restarts.
+import assert from 'node:assert/strict';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import * as miniflare from 'miniflare';
+
+const state=await mkdtemp(join(tmpdir(),'rental-interop-'));
+const randomSecret=()=>randomBytes(32).toString('hex');
+const token=randomSecret();
+const root=resolve('build');
+const options={
+  modulesRoot:root,
+  modules:await Promise.all([['ESModule','index.js'],['CompiledWasm','index_bg.wasm']].map(async([type,name])=>({
+    type,path:join(root,name),contents:await readFile(join(root,name),type==='ESModule'?'utf8':undefined)
+  }))),
+  compatibilityDate:'2026-11-01',cf:false,host:'127.0.0.1',
+  d1Databases:{DB:'transport-regression'},
+  bindings:{INTEROP_PARTNER_HOTEL_TOKEN:token,INTEROP_OFFER_SIGNING_KEY:randomSecret()}
+};
+function start(){
+  return new miniflare.Miniflare(miniflare.convertV4MiniflareOptions
+    ? {...miniflare.convertV4MiniflareOptions(options),resourcePersistencePath:state}
+    : {...options,d1Persist:state});
+}
+let runtime=start();
+async function call(path,method='GET',body,key){
+  const res=await fetch(new URL('/api/v1/interop/'+path,await runtime.ready),{
+    method,redirect:'error',headers:{Authorization:'Bearer '+token,...(key?{'Idempotency-Key':key}:{}),...(body?{'Content-Type':'application/json'}:{})},
+    body:body?JSON.stringify(body):undefined
+  });
+  return {status:res.status,data:await res.json()};
+}
+try{
+  let db=await runtime.getD1Database('DB');
+  const schema=await readFile('db/schema.sql','utf8');
+  for(const sql of schema.replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)) await db.prepare(sql).run();
+  const day=new Date(Date.now()+18*86400000).toISOString().slice(0,10);
+  const query='offers?startDate='+day+'&endDate='+day+'&quantity=1';
+  const offer=(await call(query)).data.offers[0];
+  const key=randomUUID(), customer={name:'Fixture Guest',phone:'0000000000'};
+  const body={offerId:offer.offerId,externalRef:'a'.repeat(64),consent:true,customer};
+  const held=await call('holds','POST',body,key);
+  assert.equal(held.status,201);
+  const ttl=Date.parse(held.data.expiresAt)-Date.now();
+  assert.ok(ttl<=900000&&ttl>890000);
+  const legacy={...body,externalRef:'JS-'+'b'.repeat(64)};
+  // Reproduce the original Rust field order and digest used by the pre-0.2 patch.
+  const digest=createHash('sha256').update(JSON.stringify(legacy)).digest('hex');
+  await db.prepare('UPDATE interop_holds SET external_ref=?,request_fingerprint=? WHERE hold_id=?').bind(legacy.externalRef,digest,held.data.holdId).run();
+  await runtime.dispose();runtime=start();
+  db=await runtime.getD1Database('DB');
+  const replay=await call('holds','POST',legacy,key);
+  assert.equal(replay.status,200);assert.equal(replay.data.holdId,held.data.holdId);
+  assert.equal((await call('holds','POST',legacy,randomUUID())).status,409);
+  assert.equal((await call('holds','POST',{...legacy,externalRef:'x'.repeat(65)},randomUUID())).status,400);
+  assert.equal((await call('holds','POST',{...legacy,notes:'different'},key)).data.code,'IDEMPOTENCY_CONFLICT');
+  const path='holds/'+held.data.holdId;
+  const status=await call(path);
+  assert.equal(status.data.reservationState,'awaiting_payment');assert.equal(status.data.voucher,undefined);
+  // Advance this fixture beyond its deadline without waiting fifteen minutes.
+  await db.prepare('UPDATE interop_holds SET expires_at_ms=? WHERE hold_id=?').bind(Date.now()-1000,held.data.holdId).run();
+  const ended=await call(path+'/confirm','POST',null,randomUUID());
+  assert.deepEqual([ended.status,ended.data.code],[409,'HOLD_EXPIRED']);
+  assert.equal((await call(path)).data.reservationState,'expired');
+  const restored=(await call(query)).data.offers.find(v=>v.resourceId===offer.resourceId);
+  assert.equal(restored.remaining,offer.remaining);
+  const stored=await db.prepare('SELECT customer_name,customer_phone FROM interop_holds WHERE hold_id=?').bind(held.data.holdId).first();
+  assert.deepEqual(stored,{customer_name:null,customer_phone:null});
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,0);
+  console.log('PASS legacy replay after restart, 64-character boundary, hold expiry, restored stock and contact cleanup.');
+}finally{await runtime.dispose();await rm(state,{recursive:true,force:true});}
