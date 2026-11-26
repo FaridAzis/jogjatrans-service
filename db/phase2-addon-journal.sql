@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS rental_addon_orders (
   offer_json TEXT NOT NULL,
   hold_key TEXT NOT NULL UNIQUE,
   state TEXT NOT NULL DEFAULT 'creating'
-    CHECK(state IN ('creating','held','confirming','releasing','reserved','cancelled','expired')),
+    CHECK(state IN ('creating','held','confirming','releasing','reserved','cancelled','expired','rejected')),
   hold_id TEXT,
   voucher_code TEXT,
   payment_state TEXT,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS rental_addon_orders (
   PRIMARY KEY(booking_id,provider),
   UNIQUE(provider,external_ref),
   UNIQUE(provider,hold_id),
-  CHECK(state='creating' OR hold_id IS NOT NULL),
+  CHECK(state IN ('creating','rejected') OR hold_id IS NOT NULL),
   CHECK(state!='reserved' OR voucher_code IS NOT NULL)
 );
 -- Prevent accidental duplicate/new attempts or reversal of a terminal state.
@@ -28,13 +28,13 @@ WHEN NEW.booking_id!=OLD.booking_id OR NEW.provider!=OLD.provider
  OR NEW.external_ref!=OLD.external_ref OR NEW.request_hash!=OLD.request_hash
  OR NEW.offer_json!=OLD.offer_json OR NEW.hold_key!=OLD.hold_key
  OR (OLD.hold_id IS NOT NULL AND NEW.hold_id IS NOT OLD.hold_id)
- OR (OLD.state IN ('reserved','cancelled','expired') AND NEW.state!=OLD.state)
+ OR (OLD.state IN ('reserved','cancelled','expired','rejected') AND NEW.state!=OLD.state)
  OR NEW.revision!=OLD.revision+1
  OR NOT (
-   (OLD.state='creating' AND NEW.state IN ('held','reserved','cancelled','expired'))
+   (OLD.state='creating' AND NEW.state IN ('held','reserved','cancelled','expired','rejected'))
    OR (OLD.state='held' AND NEW.state IN ('held','confirming','releasing','reserved','cancelled','expired'))
    OR (OLD.state='confirming' AND NEW.state IN ('confirming','reserved','cancelled','expired'))
    OR (OLD.state='releasing' AND NEW.state IN ('releasing','reserved','cancelled','expired'))
-   OR (OLD.state=NEW.state AND OLD.state IN ('reserved','cancelled','expired'))
+   OR (OLD.state=NEW.state AND OLD.state IN ('reserved','cancelled','expired','rejected'))
  )
 BEGIN SELECT RAISE(ABORT,'invalid add-on journal transition'); END;
