@@ -1,0 +1,70 @@
+name: Verify live Worker versions against both main branches
+on:
+  push:
+    branches: [ops/release-hotel-main-02]
+    paths: ['.github/workflows/verify-interop-production.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: main
+          path: transport
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: main
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare the active Cloudflare version, original D1, activation gate and served assets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/workers/scripts/';
+          async function cf(url){
+            const r=await fetch(root+url,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});
+            const j=await r.json();if(!r.ok||!j.success)throw Error('Cloudflare read failed: '+r.status);
+            return j.result;
+          }
+          async function verify(folder,name,id,src,path){
+            const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:folder,encoding:'utf8'}).trim();
+            const original='https://'+name+'.jogjawisata.workers.dev';
+            for(let i=0;i<95;i++){
+              const history=await cf(name+'/deployments');
+              const latest=[...(history.deployments??history)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0];
+              const live=latest?.versions.find(v=>v.percentage===100);
+              if(live){
+                const version=await cf(name+'/versions/'+live.version_id);
+                if(version.annotations?.['workers/message']==='GitHub main '+sha){
+                  const settings=await cf(name+'/settings');
+                  assert.ok(settings.bindings.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===id));
+                  if(folder==='hotel')assert.ok(settings.bindings.some(b=>b.name==='LODGING_INTEROP_ENABLED'&&b.text==='false'));
+                  const js=await fetch(original+path,{redirect:'error'});assert.equal(js.status,200);
+                  assert.ok(readFileSync(folder+src).equals(Buffer.from(await js.arrayBuffer())));
+                  const h=await fetch(original+'/api/v1/health',{redirect:'error'});assert.equal(h.status,200);assert.equal((await h.json()).status,'ok');
+                  console.log(name+' main='+sha+' version='+live.version_id+' traffic=100% assets=match health=ok original-D1=match');return;
+                }
+              }
+              await new Promise(resolve=>setTimeout(resolve,12000));
+            }
+            throw Error('Timed out waiting for active deployment of '+name+' at '+sha);
+          }
+          await Promise.all([
+            verify('transport','jogjatrans-service','0f30817f-8752-4c67-8864-77565c5335c0','/web/v2.js','/static/v2.js'),
+            verify('hotel','jogjastay-hotel-service','f125d151-21c3-4867-a0b8-bb3b01f90095','/public/app.js','/app.js')
+          ]);
+          JS
