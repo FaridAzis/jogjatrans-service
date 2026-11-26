@@ -279,6 +279,100 @@
     if(allowed.includes(region))target.searchParams.set('region',region);
     return target.href;
   }
+  // Optional direct checkout. No requests are made unless the server exposes
+  // the approved provider and its authenticated capability probe succeeds.
+  function loadDirectAddons(root,result){
+    const providers=Array.isArray(result.directBookingProviders)?
+      [...new Set(result.directBookingProviders.filter(x=>x==='hotel'||x==='wisata'))]:[];
+    const anchor=root.querySelector('#rentalPartnerOffers');
+    if(!anchor||!providers.length||!result.accessToken)return;
+    const request=(provider,directAction,extra={})=>api('/api/v1/rentals/bookings/'+encodeURIComponent(result.bookingId)+'/options',{
+      method:'POST',headers:{'X-Booking-Token':result.accessToken},body:JSON.stringify({provider,directAction,...extra})
+    });
+    for(const provider of providers)void (async()=>{
+      try{const caps=await request(provider,'capabilities');if(caps.ready!==true||!anchor.isConnected)return;}catch{return;}
+      const hotel=provider==='hotel';
+      const panel=document.createElement('article');panel.className='panel';
+      panel.style.marginTop='16px';
+      panel.innerHTML='<span class="eyebrow">'+(hotel?'JOGJASTAY':'WISATA JOGJA')+'</span><h3>'+(hotel?'Pesan kamar langsung':'Pesan tiket langsung')+'</h3>'+
+        '<p class="form-hint">Opsional. Harga dan pemesanan dikelola penyedia. Pembayaran terpisah dari rental.</p>'+
+        '<div class="form-grid"><label class="field">Wilayah<select data-direct-region><option>Kota Yogyakarta</option><option>Sleman</option><option>Bantul</option><option>Gunungkidul</option><option>Kulon Progo</option></select></label>'+
+        '<label class="field">'+(hotel?'Check-in':'Tanggal kunjungan')+'<input data-direct-start type="date" required></label>'+
+        (hotel?'<label class="field">Check-out<input data-direct-end type="date" required></label>':'<label class="field">Jumlah tiket<input data-direct-qty type="number" min="1" max="20" value="1"></label>')+
+        '<button type="button" data-direct-search class="btn btn-outline">Cari penawaran</button>'+
+        '<label class="field span-2">Penawaran<select data-direct-offer><option value="">Pilih penawaran</option></select></label>'+
+        (hotel?'':'<label class="field span-2">Email penerima tiket<input type="email" data-direct-email maxlength="120" autocomplete="email"></label>')+
+        '<label class="span-2"><input type="checkbox" data-direct-consent> Saya menyetujui pengiriman nama dan '+(hotel?'nomor HP':'email')+' ke penyedia untuk pesanan ini.</label>'+
+        '<div class="span-2 rental-offer-actions"><button type="button" data-direct-hold class="btn" disabled>Tahan penawaran</button><button type="button" data-direct-confirm class="btn" hidden>Konfirmasi pesanan</button><button type="button" data-direct-release class="btn btn-outline" hidden>Lepaskan hold</button><button type="button" data-direct-status class="btn btn-outline">Periksa status</button></div>'+
+        '<p class="span-2 form-status" data-direct-message role="status"></p></div>';
+      anchor.append(panel);
+      const get=n=>panel.querySelector('[data-direct-'+n+']');
+      const search=get('search'),offer=get('offer'),consent=get('consent'),hold=get('hold'),
+        confirm=get('confirm'),release=get('release'),status=get('status'),message=get('message'),email=get('email');
+      get('start').value=result.startDate;
+      get('start').min=dayOffset(0);
+      if(hotel){get('end').value=new Date(Date.parse(result.endDate+'T00:00:00Z')+86400000).toISOString().slice(0,10);get('end').min=dayOffset(0);}
+      let current=null,order=null,busy=false;
+      const setChoices=rows=>{
+        offer.replaceChildren(new Option('Pilih penawaran',''));
+        for(const item of rows){if(item&&typeof item.offerKey==='string'&&typeof item.name==='string'&&Number.isSafeInteger(item.totalPrice)){
+          const opt=new Option(item.name+' — '+money(item.totalPrice),item.offerKey);offer.append(opt);
+        }}
+      };
+      function update(){
+        const state=order?.state;
+        const terminal=['reserved','cancelled','expired','rejected'].includes(state);
+        search.disabled=busy||Boolean(order);
+        for(const el of [get('region'),get('start'),get('end'),get('qty'),offer].filter(Boolean))el.disabled=busy||Boolean(order);
+        hold.hidden=Boolean(state&&state!=='creating');
+        hold.disabled=busy||!consent.checked||!(order?.offer?.offerKey||offer.value)||Boolean(terminal);
+        confirm.hidden=!['held','confirming'].includes(state);
+        release.hidden=!['held','releasing'].includes(state);
+        confirm.disabled=release.disabled=status.disabled=busy;
+        consent.disabled=busy||Boolean(state&&state!=='creating');
+        if(email)email.disabled=busy||Boolean(state&&state!=='creating');
+      }
+      function show(row){
+        order=row||null;
+        if(!row)return;
+        if(row.offer){setChoices([row.offer]);offer.value=row.offer.offerKey;}
+        const labels={creating:'Permintaan belum pasti. Ulangi hold dengan data dan penawaran yang sama.',held:'Hold aktif. Konfirmasi atau lepaskan sebelum kedaluwarsa.',confirming:'Konfirmasi belum pasti. Periksa status atau ulangi konfirmasi yang sama.',releasing:'Pelepasan belum pasti. Periksa status atau ulangi pelepasan.',reserved:'Reservasi berhasil.',cancelled:'Hold dilepas.',expired:'Hold kedaluwarsa.',rejected:'Penawaran ditolak. Pemesanan baru dapat dilanjutkan di aplikasi mitra.'};
+        message.textContent=(labels[row.state]||'Periksa status pemesanan.')+
+          (row.state==='reserved'&&row.voucherCode?' Voucher: '+row.voucherCode+'. Pembayaran: '+(row.paymentState==='paid'?'tercatat lunas':'belum lunas')+'.':'');
+      }
+      async function run(action,extra={}){
+        if(busy)return;busy=true;update();message.textContent='Memeriksa penyedia…';
+        try{
+          const data=await request(provider,action,extra);
+          if(data.order)show(data.order);
+          else if(action==='offers'){setChoices(Array.isArray(data.offers)?data.offers:[]);message.textContent=data.offers?.length?'Pilih penawaran dan setujui pengiriman data.':'Tidak ada penawaran tersedia.';}
+          else if(action==='status'){message.textContent='Belum ada pesanan langsung.';}
+        }catch(e){
+          message.textContent=e.message;
+          if(action!=='status'&&action!=='offers'){
+            try{const latest=await request(provider,'status');if(latest.order)show(latest.order);}catch{}
+          }
+        }finally{busy=false;update();}
+      }
+      search.addEventListener('click',()=>{
+        const startDate=get('start').value,endDate=hotel?get('end').value:startDate,quantity=hotel?1:Number(get('qty').value);
+        if(!validDate(startDate)||!validDate(endDate)||(hotel&&endDate<=startDate)||!Number.isInteger(quantity)||quantity<1||quantity>20){message.textContent='Periksa tanggal dan jumlah.';return;}
+        order=null;setChoices([]);void run('offers',{region:get('region').value,startDate,endDate,quantity});
+      });
+      offer.addEventListener('change',update);consent.addEventListener('change',update);
+      hold.addEventListener('click',()=>{
+        const key=order?.offer?.offerKey||offer.value;
+        if(!consent.checked||!key)return;
+        if(email&&(!email.value.trim()||!email.checkValidity())){message.textContent='Isi email penerima tiket yang valid.';return;}
+        void run('hold',{offerKey:key,consent:true,...(email?{email:email.value.trim()}: {})});
+      });
+      confirm.addEventListener('click',()=>void run('confirm'));
+      release.addEventListener('click',()=>void run('release'));
+      status.addEventListener('click',()=>void run('status'));
+      update();void run('status');
+    })();
+  }
+
   function loadPostRentalOffers(root,bookingId,accessToken,initialPayment,rentalStart,rentalEnd){
     const panel=root.querySelector('#rentalPartnerOffers');if(!panel)return;
     const region=panel.querySelector('#partnerOfferRegion');
@@ -474,6 +568,7 @@
           root.innerHTML=`<div class="success-pane"><header class="booking-success-header"><div class="booking-success-kicker"><span class="success-mark" aria-hidden="true">✓</span><span class="eyebrow">RESERVASI BERHASIL DICATAT</span></div><h1>Reservasi berhasil dicatat</h1><p>Simpan kode booking dan nomor HP pemesan untuk mengecek status. Reservasi menunggu konfirmasi staf.</p></header><div class="booking-receipt-grid"><div class="booking-reference"><span class="eyebrow">KODE RESERVASI</span><p>Simpan kode ini untuk melihat perkembangan pesanan.</p><div class="codes"><div class="code-card"><small>Kode booking</small><code id="resultBookingId">${safe(result.bookingId)}</code><button type="button" data-copy="resultBookingId">Salin kode</button></div></div></div><div class="booking-receipt-details"><span class="eyebrow">RINGKASAN RENTAL</span><h2>${safe(result.vehicleName)}</h2><div class="booking-receipt-fact"><span>Durasi sewa</span><strong>${safe(result.days)} hari</strong></div><div class="booking-receipt-fact"><span>Total biaya rental</span><strong>${money(result.totalPrice)}</strong></div><div class="booking-receipt-fact"><span>Metode pembayaran</span><strong>${safe(({'cash_on_pickup':'Tunai','transfer_on_pickup':'Transfer','qris_on_pickup':'QRIS'})[result.paymentMethod]||'Tunai')} saat serah terima</strong></div><span class="booking-payment-pending">Pembayaran belum diterima</span></div></div><div class="booking-next-step"><div><span class="eyebrow">LANGKAH BERIKUTNYA</span><h2>Tunggu konfirmasi dari staf</h2><p>Pantau status reservasi sebelum mengambil kendaraan.</p></div><div class="booking-next-actions">${waPanel}${buttonLink('Cek status reservasi','/cek-booking','btn btn-outline')}</div></div><section class="rental-partner-offers" id="rentalPartnerOffers" aria-label="Penawaran setelah rental"><div class="rental-partner-head"><span class="eyebrow">PILIHAN UNTUK PERJALANANMU</span><h2>Pilih hotel dan wisata (opsional)</h2><p>Simpan hotel atau wisata pilihanmu agar mudah dibuka kembali. Pesan kamar dan tiket di aplikasi mitra.</p></div><label class="field rental-partner-region">Wilayah tujuan<select id="partnerOfferRegion"><option value="">Pilih kabupaten atau kota</option><option>Kota Yogyakarta</option><option>Sleman</option><option>Bantul</option><option>Gunungkidul</option><option>Kulon Progo</option></select></label><div class="rental-partner-grid"><article><span class="eyebrow">JOGJASTAY</span><h3>Cari tempat menginap</h3><div id="partnerOfferHotelList" aria-live="polite">Pilih wilayah tujuan terlebih dahulu.</div><a id="partnerOfferHotelContinue" target="_blank" rel="noopener noreferrer" hidden>Lihat kamar hotel ↗</a><p class="rental-offer-note">Lanjutkan ke JogjaStay untuk memilih kamar dan memeriksa ketersediaan.</p></article><article><span class="eyebrow">WISATA JOGJA</span><h3>Temukan tempat wisata</h3><div id="partnerOfferWisataList" aria-live="polite">Pilih wilayah tujuan terlebih dahulu.</div><div id="partnerOfferWisataContinue" class="partner-offer-deep-links" hidden></div><p class="rental-offer-note">Lanjutkan ke Wisata Jogja untuk memilih tiket dan tanggal kunjungan.</p></article></div><div class="rental-offer-selected" id="partnerOfferSelected" aria-live="polite">Belum ada hotel atau wisata yang dipilih.</div><div class="rental-offer-selected"><strong>Ingin paket perjalanan terpadu?</strong><p class="rental-offer-note">Buka JogjaTrip untuk menyusun paket baru dengan konteks kendaraan dan tanggal. Periksa kembali pilihan di JogjaTrip. Reservasi ini tidak dipindahkan atau dipesan ulang otomatis.</p><a class="btn btn-outline btn-sm" data-bundling-link href="${safe(bundlingUrl.href)}" target="_blank" rel="noopener noreferrer">Paket Bundling di JogjaTrip ↗</a></div><details class="booking-payment-edit"><summary>Ubah metode pembayaran rental</summary><label class="field rental-partner-region">Metode pembayaran<select id="partnerOfferPaymentMethod"><option value="cash_on_pickup">Tunai saat serah terima</option><option value="transfer_on_pickup">Transfer saat serah terima (konfirmasi staf)</option><option value="qris_on_pickup">QRIS resmi saat serah terima</option></select></label><p class="form-hint">Perubahan cara bayar disimpan bersama pilihan hotel dan wisata. Pembayaran tetap dilakukan saat serah terima.</p></details><div class="rental-offer-actions"><button type="button" class="btn" id="partnerOfferSave" disabled>Simpan pilihan</button><button type="button" class="btn btn-outline btn-sm" id="partnerOfferReload">Perbarui daftar</button></div><p class="rental-offer-note" id="partnerOfferSaveFeedback" role="status"></p><p class="rental-offer-note" id="partnerOfferFeedback" role="status">Pilihan yang disimpan belum menjadi pesanan hotel atau tiket wisata.</p></section><div class="booking-bottom-actions">${buttonLink('Lihat kendaraan lain','/mobil','btn btn-outline')} ${buttonLink('Kembali ke beranda','/','btn btn-outline')}</div></div>`;
           $$('[data-copy]',root).forEach(b=>b.addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('#'+b.dataset.copy).textContent);notice('Kode tersalin')}catch{notice('Pilih dan salin kode secara manual')}}));
           loadPostRentalOffers(root,result.bookingId,result.accessToken,result.paymentMethod,result.startDate,result.endDate);
+          loadDirectAddons(root,result);
         }catch(e){
           if(e.status===409&&['PRICE_CHANGED','FULL'].includes(e.code)){
             pending=null;bookingKey=crypto.randomUUID();
