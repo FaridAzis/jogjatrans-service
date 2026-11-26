@@ -16,13 +16,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjatrans-service
-          ref: 90d8dd16bd1e40a9a99829066b26c0e0d925c16b
+          ref: 517806bd4bf87423a109913a064ac2a95eba6fa2
           path: transport
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 344d24f940dc24c0077e29d9aaad338b44dd36fd
+          ref: 5b962b3e0994224023c6b41c6089ba0dde72721d
           path: hotel
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -73,9 +73,12 @@ jobs:
             const config={name,main:folder==='hotel'?'src/worker.mjs':'build/worker/shim.mjs',compatibility_date:folder==='hotel'?'2026-11-19':'2026-11-01',workers_dev:true,
               d1_databases:[{binding:'DB',database_name:dbName,database_id:id}],
               services:[{binding:peerBinding,service:peer}],
-              vars:folder==='hotel'?{TRANSPORT_ORIGIN:origin(trans),TRANSPORT_INTEROP_ENABLED:'true',WISATA_DESTINATIONS_PATH:'/api/v1/destinations',WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app'}:{HOTEL_API_BASE_URL:origin(hotel),WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app'}};
+              vars:folder==='hotel'?{LODGING_INTEROP_ENABLED:'true',TRANSPORT_ORIGIN:origin(trans),TRANSPORT_INTEROP_ENABLED:'true',WISATA_DESTINATIONS_PATH:'/api/v1/destinations',WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app'}:{HOTEL_API_BASE_URL:origin(hotel),WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app'}};
             if(folder==='hotel')config.assets={directory:'./public',binding:'ASSETS',run_worker_first:true};
             fs.writeFileSync(folder+'/wrangler.staging.jsonc',JSON.stringify(config));
+            if(folder==='hotel'&&!installed.has('LODGING_OFFER_SIGNING_KEY')){
+              execFileSync('node_modules/.bin/wrangler',['secret','put','LODGING_OFFER_SIGNING_KEY','--config','wrangler.staging.jsonc'],{cwd:folder,input:randomBytes(36).toString('base64url'),stdio:['pipe','ignore','inherit']});
+            }
             if(folder==='transport'){
               for(const k of ['INTEROP_PARTNER_WISATA_TOKEN','INTEROP_PARTNER_ITINERARY_TOKEN']){
                 if(installed.has(k))continue;
@@ -84,6 +87,7 @@ jobs:
             }
           }
           JS
+          (cd hotel && npx wrangler d1 execute jogjastay-interop-02-demo-db --config wrangler.staging.jsonc --remote --file=db/migrations/003_lodging_holds.sql)
           (cd transport && npx wrangler deploy --config wrangler.staging.jsonc --keep-vars)
           (cd hotel && npx wrangler deploy --config wrangler.staging.jsonc --keep-vars)
       - name: Verify deployed demo only (synthetic room and vehicle booking, replay and release)
@@ -202,4 +206,37 @@ jobs:
             assert.equal(writes.length,1);
             console.log('PASS Chromium on deployed staging, no checkout without consent, one checkout with consent and returned rental voucher.');
           }finally{await browser.close();}
+          JS
+      - name: Exercise real staging room inventory under two temporary partner identities
+        working-directory: hotel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import {randomBytes,randomUUID,createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+          import {checkStagingLodging} from './test/lodging-staging-smoke.mjs';
+          const cfg=JSON.parse(readFileSync('wrangler.staging.jsonc'));
+          if(cfg.name!=='jogjastay-interop-02'||cfg.d1_databases[0].database_name!=='jogjastay-interop-02-demo-db'||cfg.d1_databases[0].database_id==='f125d151-21c3-4867-a0b8-bb3b01f90095')throw Error('Unexpected target');
+          const url='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/d1/database/'+cfg.d1_databases[0].database_id+'/query';
+          async function query(sql,params){
+            const r=await fetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({sql,params})});
+            const j=await r.json();if(!r.ok||!j.success||!j.result?.[0]?.success)throw Error('Stage D1 query failed: '+r.status);
+            return j.result[0].results;
+          }
+          const clients=[0,1].map(()=>({name:'lodging-qa-'+randomUUID(),token:randomBytes(32).toString('base64url')}));
+          try{
+            for(const {name,token} of clients)await query('INSERT INTO api_clients(name,token_hash,token_prefix) VALUES(?,?,?)',[name,createHash('sha256').update(token).digest('hex'),'stage-test']);
+            const booking=await checkStagingLodging(...clients.map(c=>c.token));
+            const rows=await query('SELECT status,payment_status FROM bookings WHERE id=? AND source=?',[booking,clients[0].name]);
+            if(rows.length!==1||rows[0].status!=='confirmed'||rows[0].payment_status!=='unpaid')throw Error('Unexpected native booking');
+            console.log('PASS staging D1: exactly one confirmed, unpaid native booking for the replayed voucher.');
+          }finally{
+            for(const {name} of clients){
+              await query("UPDATE bookings SET status='cancelled' WHERE source=? AND status='confirmed'",[name]);
+              await query("UPDATE lodging_holds SET state='cancelled',customer_phone=NULL,customer_name=NULL WHERE state='awaiting_payment' AND partner_id IN(SELECT id FROM api_clients WHERE name=?)",[name]);
+              await query('UPDATE api_clients SET active=0 WHERE name=?',[name]);
+            }
+          }
           JS
