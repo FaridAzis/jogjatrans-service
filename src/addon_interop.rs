@@ -466,8 +466,7 @@ fn reply_error(e:Failure)->worker::Result<worker::Response>{
 pub(crate) fn configured_partners(env:&Env,host:&str)->Vec<&'static str>{
     [Partner::Hotel,Partner::Wisata].into_iter().filter(|p|Client::new(env,*p,host).is_ok()).map(Partner::name).collect()
 }
-pub(crate) async fn booking_response(db:&worker::D1Database,row:&super::RentalBookingRow,env:&Env,host:&str,status:u16)->worker::Result<worker::Response>{
-    let mut data=super::rental_booking_public(db,row,true).await?;
+pub(crate) fn booking_response(mut data:Value,env:&Env,host:&str,status:u16)->worker::Result<worker::Response>{
     let enabled=configured_partners(env,host);
     if !enabled.is_empty(){data["directBookingProviders"]=json!(enabled);}
     super::json_status(&data,status)
