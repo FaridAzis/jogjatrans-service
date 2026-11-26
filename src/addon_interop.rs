@@ -261,6 +261,10 @@ fn order_reference(booking:&str)->String { format!("JT-{}",&digest(&format!("add
 fn order_key(external:&str,provider:&str,action:&str)->String {
     format!("JT-{}",&digest(&format!("{external}:{provider}:{action}"))[..32])
 }
+fn definitely_no_hold(status:u16,code:&str)->bool {
+    matches!((status,code),(400,"CONSENT_REQUIRED"|"INVALID_HOLD"|"INVALID_CUSTOMER"|"INVALID_QUANTITY"|"BAD_JSON"|"IDEMPOTENCY_REQUIRED") |
+        (409,"NOT_AVAILABLE") | (415,"UNSUPPORTED_MEDIA_TYPE") | (422,"INVALID_OFFER"))
+}
 fn state_from_snapshot(current:&str,provider_state:&str)->Outcome<&'static str> {
     match (current,provider_state) {
         ("creating"|"held","awaiting_payment")=>Ok("held"),
@@ -315,8 +319,16 @@ impl<'a> Journal<'a> {
         client.capabilities().await?;
         let row=self.begin(booking,token,offer,name,phone,email,consent).await?;
         if row.state!="creating" {return Ok(row);}
-        let data=client.hold(offer,&row.external_ref,&row.hold_key,name,phone,email,consent).await?;
-        self.observe(&row,offer.partner,offer,data).await
+        // Only a definite pre-hold rejection can terminate a creating order.
+        // Conflict or uncertainty might describe a previously created hold: preserve it.
+        match client.hold(offer,&row.external_ref,&row.hold_key,name,phone,email,consent).await {
+            Ok(data)=>self.observe(&row,offer.partner,offer,data).await,
+            Err(Failure::Rejected(status,code)) if definitely_no_hold(status,&code)=>{
+                self.update(&row,"rejected",None,None,None).await?;
+                Err(Failure::Rejected(status,code))
+            },
+            Err(e)=>Err(e)
+        }
     }
     // Claim either confirm or release before network I/O; CAS blocks the opposite
     // concurrent action. Timeout keeps that intent. Retry uses the same stable key.
@@ -340,7 +352,7 @@ impl<'a> Journal<'a> {
     }
     pub(crate) async fn reconcile(&self,client:&Client<'_>,booking:&str,token:&str)->Outcome<Order> {
         let row=self.load(booking,token,client.partner).await?;
-        if matches!(row.state.as_str(),"reserved"|"cancelled"|"expired"){return Ok(row);}
+        if matches!(row.state.as_str(),"reserved"|"cancelled"|"expired"|"rejected"){return Ok(row);}
         let id=row.hold_id.as_deref().ok_or(Failure::Unknown)?;
         let offer:Offer=serde_json::from_str(&row.offer_json).map_err(|_|Failure::Unknown)?;
         let data=client.status(id,&row.external_ref,&offer).await?;
@@ -395,6 +407,9 @@ mod tests {
         assert_eq!(response(409,json!({"code":"NEW_CODE"})),Err(Failure::Unknown));
         assert_eq!(response(504,json!({"code":"NOT_AVAILABLE"})),Err(Failure::Unknown));
         assert_eq!(response(302,json!({})),Err(Failure::Unknown));
+        assert!(definitely_no_hold(422,"INVALID_OFFER"));
+        assert!(!definitely_no_hold(409,"IDEMPOTENCY_CONFLICT"));
+        assert!(!definitely_no_hold(503,"INTEROP_NOT_CONFIGURED"));
     }
     #[test] fn rejects_mismatched_snapshot_and_missing_voucher() {
         for p in [Partner::Hotel,Partner::Wisata] {
