@@ -1,20 +1,13 @@
-# Phase 2 add-on consumer preparation (not activated)
+# Phase 2 direct add-on consumer candidate (not activated)
 
-This draft is restricted to JogjaTrans. PR_TRANSPORTASI.md explicitly places the booking clients after successful cross-service staging tests. This branch does not expose any HTTP route, change existing rental checkout, write to a database, modify the other team's repositories, or enable production/staging booking. Keep it as a draft until the gate is met.
+The official master YAML and checker were not supplied in the original ZIP. PR_TRANSPORTASI.md places Phase 2 after successful cross-service staging checks; do not activate this candidate on public staging or production before that gate.
 
-The server-only Rust adapter implements the six provider operations using the current JogjaStay lodging provider and the supplied Wisata patch. The master YAML is missing: the observed wire format and fixtures are provisional, not Contract 0.2 certification.
+- Existing rental options route has a feature-gated private directAction branch. No new public interoperability endpoint; legacy interest selection and payment remain unchanged. The browser displays direct checkout only when the provider is configured and capabilities report the expected durable contract.
+- Signed provider offers are validated and cached per rental. No client price is trusted. Explicit consent and only the provider's required contact fields are forwarded.
+- Additive D1 journal in db/phase2-addon-journal.sql stores stable shared externalRef, stable per-provider action keys, immutable offer/request fingerprint, provider hold ID, action intent, status and voucher. No new raw contact data. CAS and dispatch lease serialize competing actions; timeout retains the original intent. Only an unambiguous first-send rejection may terminate a creating order. Later uncertain retries never create a new reference.
+- Read-only Cek Booking displays last recorded add-on status without private token or partner credentials. No provider writes.
+- Candidate direct purchase is one order per provider per rental. Legacy selection of up to three destinations and partner handoffs remains unchanged. No silent replacement of rejected/expired/released orders. Further rebooking or multi-destination direct order semantics require agreement against the missing master contract.
+- Production/staging requires explicit INTEROP_CROSS_TEST_APPROVED=true and HOTEL_DIRECT_BOOKING_ENABLED / WISATA_DIRECT_BOOKING_ENABLED with scoped tokens and exact configured origins. Wisata staging origin has not been supplied. Never fall back from staging to production.
+- Loopback-only fixture mode is pinned to 127.0.0.1 ports 8790/8791, and is never enabled in deployed environments. Fixtures exercise real Rust Worker, local D1, mock providers, consent, price cache, replay, confirm, release, and definite rejection.
 
-- Hotel dates are checkout-exclusive and quantity is one. Ticket dates are single-day with quantity 1–20 (from the patch).
-- Hotel needs name and phone; Wisata needs name and email. Only those required fields are sent, with affirmative consent.
-- A fixed approved origin is required, with a separate token per partner. Staging Hotel cannot fall back to production; Wisata staging origin has not been provided.
-- No requests are issued without INTEROP_CROSS_TEST_APPROVED=true plus HOTEL_DIRECT_BOOKING_ENABLED=true or WISATA_DIRECT_BOOKING_ENABLED=true. No flags are set in Wrangler configuration. Secret bindings HOTEL_INTEROP_TOKEN and WISATA_INTEROP_TOKEN must be provisioned only by authorized maintainers after the gate.
-- Validate readiness, durable storage, provider/entity, offer period, stock, simulated prices, response identity and voucher. Reject redirects; classify unexpected results as unknown rather than retry blindly.
-- The adapter accepts the caller's stable externalRef and idempotency key. The draft D1 journal (db/phase2-addon-journal.sql) stores immutable offer, request hash, provider hold ID, voucher code and action intent, without raw contact data. Rust reserve_hold/finish/reconcile use stable keys and CAS revisions; a timeout retains the pending action and status is checked before retries. The migration is not applied and no public checkout wiring exists. One order per provider per rental is a conservative provisional constraint until the master contract clarifies multiple tickets or rebooking.
-
-Remaining acceptance work after the team gate:
-1. Obtain authoritative YAML, checker and scenarios. Reconcile this provisional adapter against them.
-2. Confirm approved provider origins, bindings and scoped credentials. Do not use production for synthetic bookings.
-3. Apply the draft journal only to isolated staging after approval. Wire the adapter and journal into the rental checkout with consent UI, explicit price selection and stable keys. Do not add endpoints outside the agreed contract. Reconcile UNKNOWN outcomes through status/replay; release only active holds; never auto-cancel a confirmed booking.
-4. Exercise real cross-provider staging and browser flows, including retries, partial failure, expiry and stock. Only then enable and release the approved functionality.
-
-SQLite fixtures test the additive journal schema, restart persistence and concurrent confirm/release rejection. Native fixtures in src/addon_interop.rs cover origin isolation, capabilities, date/consent/contact validation, response classification and mismatched hold/voucher identity. Existing PR CI retains frontend, contract, Worker build and disposable D1 regressions.
+Pending after team gate: authoritative YAML/checker/scenarios and actual approved partner origins/credentials; apply additive migration to isolated staging; exercise actual cross-provider and browser checkout on staging; only then merge/enable and deploy approved functionality. The journal migration is not applied to deployed D1s. Fixture results are not official Contract 0.2 certification.

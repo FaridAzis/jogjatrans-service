@@ -463,6 +463,23 @@ fn reply_error(e:Failure)->worker::Result<worker::Response>{
     };
     super::error(status,&code,message)
 }
+// Local, read-only snapshot. Never call provider writes or expose credentials.
+pub(crate) async fn recorded_orders(db:&worker::D1Database,booking_id:&str)->worker::Result<Vec<Value>>{
+    #[derive(Deserialize)] struct SchemaRow { name:String }
+    let exists=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='rental_addon_orders'").first::<SchemaRow>(None).await?;
+    if !exists.is_some_and(|r|r.name=="rental_addon_orders"){return Ok(Vec::new());}
+    let rows=db.prepare("SELECT * FROM rental_addon_orders WHERE booking_id=?1 ORDER BY provider")
+        .bind(&[super::d1val(booking_id)])?.all().await?.results::<Order>()?;
+    let mut public=Vec::new();
+    for row in rows{
+        let offer:Offer=serde_json::from_str(&row.offer_json).map_err(|_|worker::Error::RustError("Invalid add-on journal snapshot".into()))?;
+        public.push(json!({"provider":row.provider,"state":row.state,"paymentState":row.payment_state,
+            "voucherCode":row.voucher_code,"name":offer.name,"startDate":offer.selection.start,
+            "endDate":offer.selection.end,"quantity":offer.selection.quantity,"totalPrice":offer.total_price,
+            "currency":"IDR","simulation":true}));
+    }
+    Ok(public)
+}
 pub(crate) fn configured_partners(env:&Env,host:&str)->Vec<&'static str>{
     [Partner::Hotel,Partner::Wisata].into_iter().filter(|p|Client::new(env,*p,host).is_ok()).map(Partner::name).collect()
 }

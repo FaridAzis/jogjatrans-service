@@ -691,12 +691,14 @@ async fn rental_lookup_phone(mut req:Request,env:Env)->Result<Response>{
     }
     let full=rental_booking_public(&db,&row,false).await?;
     // Deliberately omit customer name, contact number, private token, and write credentials.
+    let addon_orders=addon_interop::recorded_orders(&db,&booking_id).await?;
     Response::from_json(&json!({
         "bookingId":full["bookingId"],"vehicleName":full["vehicleName"],
         "startDate":full["startDate"],"endDate":full["endDate"],
         "totalPrice":full["totalPrice"],"status":full["status"],
         "reservationState":full["reservationState"],"paymentMethod":full["paymentMethod"],
-        "paymentState":full["paymentState"],"addonInterests":full["addonInterests"]
+        "paymentState":full["paymentState"],"addonInterests":full["addonInterests"],
+        "addonOrders":addon_orders
     }))
 }
 async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
