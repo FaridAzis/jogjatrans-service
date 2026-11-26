@@ -589,7 +589,7 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
         ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
-        return addon_interop::booking_response(&db,&old,&env,source_host,200).await;
+        return addon_interop::booking_response(rental_booking_public(&db,&old,true).await?,&env,source_host,200);
     }
     let booking_id=format!("RT-{}",Uuid::new_v4().simple().to_string()[..10].to_uppercase());
     let access_token=gen_token();
@@ -614,12 +614,12 @@ async fn rental_create(mut req:Request,env:Env)->Result<Response>{
     if let Some(row)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 LIMIT 1")
         .bind(&[d1val(&booking_id)])?.first::<RentalBookingRow>(None).await? {
         ensure_rental_payment(&db,&row.booking_id,payment_method).await?;
-        return addon_interop::booking_response(&db,&row,&env,source_host,201).await;
+        return addon_interop::booking_response(rental_booking_public(&db,&row,true).await?,&env,source_host,201);
     }
     if let Some(old)=rental_by_key(&db,&key).await?{
         if old.request_fingerprint!=fingerprint {return error(409,"IDEMPOTENCY_CONFLICT","Kunci digunakan untuk pemesanan berbeda.");}
         ensure_rental_payment(&db,&old.booking_id,payment_method).await?;
-        return addon_interop::booking_response(&db,&old,&env,source_host,200).await;
+        return addon_interop::booking_response(rental_booking_public(&db,&old,true).await?,&env,source_host,200);
     }
     error(409,"FULL","Unit kendaraan tidak tersedia pada rentang tanggal tersebut.")
 }
