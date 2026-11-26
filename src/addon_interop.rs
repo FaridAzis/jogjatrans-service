@@ -3,6 +3,7 @@
 //! Wire shapes are based on JogjaStay's lodging provider and the supplied Wisata patch;
 //! they are not a substitute for the missing master YAML.
 #![allow(dead_code)]
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use wasm_bindgen::JsValue;
 use worker::{Env, Fetch, Headers, Method, Request, RequestInit, RequestRedirect, Url};
@@ -12,7 +13,8 @@ const HOTEL_PROD: &str = "https://jogjastay-hotel-service.jogjawisata.workers.de
 const HOTEL_STAGE: &str = "https://jogjastay-interop-02.jogjawisata.workers.dev";
 const WISATA_PROD: &str = "https://wisata-jogja-ten.vercel.app";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="lowercase")]
 pub(crate) enum Partner { Hotel, Wisata }
 impl Partner {
     fn name(self) -> &'static str { match self { Self::Hotel => "hotel", Self::Wisata => "wisata" } }
@@ -53,7 +55,7 @@ fn ready(p: Partner, data: &Value) -> Outcome<()> {
     Ok(())
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Selection {
     pub(crate) start: String,
     pub(crate) end: String,
@@ -69,7 +71,7 @@ impl Selection {
         Ok(())
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Offer {
     partner: Partner,
     id: String,
@@ -135,8 +137,17 @@ fn snapshot(p: Partner, data: Value, id: Option<&str>, external: &str, offer: &O
         data["simulation"]!=true || !matches!(state,"awaiting_payment"|"reserved"|"cancelled"|"expired") {
         return Err(Failure::Unknown);
     }
-    let _ = field(&data,"expiresAt")?;
-    if state=="reserved" && field(&data["voucher"],"code").is_err() { return Err(Failure::Unknown); }
+    // Wisata clears expiresAt on confirm/release. Only live holds require expiry.
+    if state=="awaiting_payment" { let _ = field(&data,"expiresAt")?; }
+    if state=="reserved" {
+        let v=&data["voucher"];
+        if field(v,"code").is_err() || v["totalPrice"].as_u64()!=Some(offer.total_price) ||
+           v["currency"]!="IDR" || (p==Partner::Hotel && v["roomId"]!=offer.resource_id) ||
+           (p==Partner::Wisata && (v["visitDate"]!=offer.selection.start ||
+              v["quantity"].as_u64()!=Some(offer.selection.quantity as u64))) {
+            return Err(Failure::Unknown);
+        }
+    }
     Ok(data)
 }
 pub(crate) struct Client<'a> {
@@ -270,7 +281,12 @@ mod tests {
             assert_eq!(snapshot(p,d.clone(),Some("hold-2"),"JT-1",&o),Err(Failure::Unknown));
             d["reservationState"]=json!("reserved");
             assert_eq!(snapshot(p,d.clone(),Some("hold-1"),"JT-1",&o),Err(Failure::Unknown));
-            d["voucher"]=json!({"code":"fixture-voucher"});
+            d["voucher"]=if p==Partner::Hotel {
+                json!({"code":"fixture-voucher","roomId":o.resource_id,"totalPrice":50000,"currency":"IDR"})
+            } else {
+                d["expiresAt"]=Value::Null;
+                json!({"code":"fixture-voucher","visitDate":o.selection.start,"quantity":1,"totalPrice":50000,"currency":"IDR"})
+            };
             assert!(snapshot(p,d.clone(),Some("hold-1"),"JT-1",&o).is_ok());
             d["totalPrice"]=json!(51000);
             assert_eq!(snapshot(p,d,Some("hold-1"),"JT-1",&o),Err(Failure::Unknown));
