@@ -640,7 +640,7 @@
     "/api/v1/interop/capabilities": {
       "get": {
         "summary": "Discover provider capabilities",
-        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "description": "Features of the authenticated vehicle rental provider.",
         "security": [
           {
             "interopPartner": []
@@ -649,25 +649,34 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Success"
-          },
-          "201": {
-            "description": "Hold created"
-          },
-          "400": {
-            "description": "Invalid request"
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropCapabilities"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Partner token required"
-          },
-          "404": {
-            "description": "Unknown or unowned hold"
-          },
-          "409": {
-            "description": "Conflict or expired offer/hold"
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Provider not configured"
+            "description": "INTEROP_NOT_CONFIGURED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           }
         }
       }
@@ -675,7 +684,7 @@
     "/api/v1/interop/offers": {
       "get": {
         "summary": "List simulated rental offers",
-        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "description": "Inclusive rental dates, 1–30 days. Signed offers expire after five minutes. Quantity above one matches no vehicles. Coordinates and region do not restrict the rental catalog.",
         "security": [
           {
             "interopPartner": []
@@ -687,7 +696,8 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
@@ -695,23 +705,28 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
-            "name": "type",
+            "name": "entityType",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "vehicle_rental"
+              ]
             }
           },
           {
-            "name": "withDriver",
+            "name": "quantity",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1
             }
           },
           {
@@ -719,31 +734,114 @@
             "in": "query",
             "required": false,
             "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Legacy alias for quantity."
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "mobil",
+                "motor"
+              ]
+            }
+          },
+          {
+            "name": "withDriver",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "regionId",
+            "in": "query",
+            "required": false,
+            "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lng",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "radiusKm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Success"
-          },
-          "201": {
-            "description": "Hold created"
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropOffers"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Invalid request"
+            "description": "INVALID_DATES, INVALID_FILTER",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Partner token required"
-          },
-          "404": {
-            "description": "Unknown or unowned hold"
-          },
-          "409": {
-            "description": "Conflict or expired offer/hold"
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Provider not configured"
+            "description": "INTEROP_NOT_CONFIGURED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           }
         }
       }
@@ -751,7 +849,7 @@
     "/api/v1/interop/holds": {
       "post": {
         "summary": "Create a 15-minute rental hold",
-        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "description": "Hold one vehicle for 15 minutes after user consent. Replaying the same partner key and payload returns the existing hold.",
         "security": [
           {
             "interopPartner": []
@@ -765,7 +863,8 @@
             "schema": {
               "type": "string",
               "minLength": 16,
-              "maxLength": 100
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9_-]{16,100}$"
             }
           }
         ],
@@ -774,64 +873,101 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "offerId",
-                  "externalRef",
-                  "consent",
-                  "customer"
-                ],
-                "properties": {
-                  "offerId": {
-                    "type": "string"
-                  },
-                  "externalRef": {
-                    "type": "string"
-                  },
-                  "consent": {
-                    "type": "boolean"
-                  },
-                  "customer": {
-                    "type": "object",
-                    "required": [
-                      "name",
-                      "phone"
-                    ],
-                    "properties": {
-                      "name": {
-                        "type": "string"
-                      },
-                      "phone": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                }
+                "$ref": "#/components/schemas/InteropCreateHold"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropHold"
+                }
+              }
+            }
           },
           "201": {
-            "description": "Hold created"
+            "description": "Vehicle held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropHold"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Invalid request"
+            "description": "BAD_JSON, CONSENT_REQUIRED, INVALID_HOLD, INVALID_QUANTITY, INVALID_CUSTOMER, IDEMPOTENCY_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Partner token required"
-          },
-          "404": {
-            "description": "Unknown or unowned hold"
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Conflict or expired offer/hold"
+            "description": "IDEMPOTENCY_CONFLICT, NOT_AVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA_TYPE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_OFFER",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Provider not configured"
+            "description": "INTEROP_NOT_CONFIGURED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           }
         }
       }
@@ -839,7 +975,7 @@
     "/api/v1/interop/holds/{holdId}": {
       "get": {
         "summary": "Get partner-owned hold",
-        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "description": "Only the owning partner may read this status.",
         "security": [
           {
             "interopPartner": []
@@ -857,25 +993,34 @@
         ],
         "responses": {
           "200": {
-            "description": "Success"
-          },
-          "201": {
-            "description": "Hold created"
-          },
-          "400": {
-            "description": "Invalid request"
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropHold"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Partner token required"
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Unknown or unowned hold"
-          },
-          "409": {
-            "description": "Conflict or expired offer/hold"
-          },
-          "503": {
-            "description": "Provider not configured"
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           }
         }
       }
@@ -883,7 +1028,7 @@
     "/api/v1/interop/holds/{holdId}/confirm": {
       "post": {
         "summary": "Confirm held rental, not payment or staff dispatch",
-        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "description": "Atomically record a rental. Payment and staff assignment remain separate. Repeated confirm returns the same voucher.",
         "security": [
           {
             "interopPartner": []
@@ -905,31 +1050,61 @@
             "schema": {
               "type": "string",
               "minLength": 16,
-              "maxLength": 100
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9_-]{16,100}$"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Success"
-          },
-          "201": {
-            "description": "Hold created"
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropHold"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Invalid request"
+            "description": "IDEMPOTENCY_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Partner token required"
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Unknown or unowned hold"
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Conflict or expired offer/hold"
-          },
-          "503": {
-            "description": "Provider not configured"
+            "description": "HOLD_EXPIRED, HOLD_RELEASED, HOLD_NOT_ACTIVE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           }
         }
       }
@@ -937,7 +1112,7 @@
     "/api/v1/interop/holds/{holdId}/release": {
       "post": {
         "summary": "Release unconfirmed hold",
-        "description": "Draft Contract 0.2 wire representation pending shared contract verification.",
+        "description": "Release an active hold. A confirmed rental cannot be released.",
         "security": [
           {
             "interopPartner": []
@@ -959,31 +1134,61 @@
             "schema": {
               "type": "string",
               "minLength": 16,
-              "maxLength": 100
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9_-]{16,100}$"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Success"
-          },
-          "201": {
-            "description": "Hold created"
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropHold"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Invalid request"
+            "description": "IDEMPOTENCY_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Partner token required"
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Unknown or unowned hold"
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Conflict or expired offer/hold"
-          },
-          "503": {
-            "description": "Provider not configured"
+            "description": "ALREADY_CONFIRMED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InteropError"
+                }
+              }
+            }
           }
         }
       }
@@ -994,6 +1199,542 @@
       "interopPartner": {
         "type": "http",
         "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "InteropCapabilities": {
+        "type": "object",
+        "properties": {
+          "contract": {
+            "type": "string",
+            "enum": [
+              "0.2.0"
+            ]
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "transport"
+            ]
+          },
+          "entityTypes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "vehicle_rental"
+              ]
+            }
+          },
+          "holds": {
+            "type": "boolean"
+          },
+          "holdTtlMinutes": {
+            "type": "integer",
+            "enum": [
+              15
+            ]
+          },
+          "durableStorage": {
+            "type": "boolean"
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "region"
+            ]
+          },
+          "requiredCustomerFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "optionalCustomerFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxQuantity": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "paymentSupported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contract",
+          "provider",
+          "entityTypes",
+          "holds",
+          "holdTtlMinutes",
+          "durableStorage",
+          "location",
+          "requiredCustomerFields",
+          "optionalCustomerFields",
+          "maxQuantity",
+          "paymentSupported"
+        ]
+      },
+      "InteropOffer": {
+        "type": "object",
+        "properties": {
+          "offerId": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "transport"
+            ]
+          },
+          "entityType": {
+            "type": "string",
+            "enum": [
+              "vehicle_rental"
+            ]
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "regionId": {
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "imageUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "price": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "priceUnit": {
+            "type": "string",
+            "enum": [
+              "day"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "IDR"
+            ]
+          },
+          "simulation": {
+            "type": "boolean"
+          },
+          "priceType": {
+            "type": "string",
+            "enum": [
+              "SIMULATED"
+            ]
+          },
+          "totalPrice": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "period": {
+            "type": "object",
+            "properties": {
+              "startDate": {
+                "type": "string",
+                "format": "date"
+              },
+              "endDate": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "required": [
+              "startDate",
+              "endDate"
+            ]
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quantity": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "lat": {
+                "type": "number",
+                "nullable": true
+              },
+              "lng": {
+                "type": "number",
+                "nullable": true
+              }
+            },
+            "required": [
+              "lat",
+              "lng"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "properties": {
+              "vehicleType": {
+                "type": "string",
+                "enum": [
+                  "mobil",
+                  "motor"
+                ]
+              },
+              "transmission": {
+                "type": "string"
+              },
+              "withDriver": {
+                "type": "boolean"
+              },
+              "capacity": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "vehicleType",
+              "transmission",
+              "withDriver",
+              "capacity"
+            ]
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "unitsAvailable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "withDriver": {
+            "type": "boolean"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "mobil",
+              "motor"
+            ]
+          }
+        },
+        "required": [
+          "offerId",
+          "expiresAt",
+          "provider",
+          "entityType",
+          "resourceId",
+          "regionId",
+          "name",
+          "description",
+          "imageUrl",
+          "price",
+          "priceUnit",
+          "currency",
+          "simulation",
+          "priceType",
+          "totalPrice",
+          "available",
+          "period",
+          "remaining",
+          "quantity",
+          "location",
+          "attributes",
+          "startDate",
+          "endDate",
+          "unitsAvailable",
+          "withDriver",
+          "type"
+        ]
+      },
+      "InteropOffers": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "transport"
+            ]
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InteropOffer"
+            }
+          }
+        },
+        "required": [
+          "provider",
+          "generatedAt",
+          "offers"
+        ]
+      },
+      "InteropVoucher": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "bookingId": {
+            "type": "string"
+          },
+          "vehicleId": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "withDriver": {
+            "type": "boolean"
+          },
+          "totalPrice": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "IDR"
+            ]
+          },
+          "simulation": {
+            "type": "boolean"
+          },
+          "priceType": {
+            "type": "string",
+            "enum": [
+              "SIMULATED"
+            ]
+          },
+          "paymentInstruction": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "note",
+          "bookingId",
+          "vehicleId",
+          "startDate",
+          "endDate",
+          "withDriver",
+          "totalPrice",
+          "currency",
+          "simulation",
+          "priceType",
+          "paymentInstruction"
+        ]
+      },
+      "InteropHold": {
+        "type": "object",
+        "properties": {
+          "holdId": {
+            "type": "string"
+          },
+          "offerId": {
+            "type": "string"
+          },
+          "externalRef": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "transport"
+            ]
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "withDriver": {
+            "type": "boolean"
+          },
+          "totalPrice": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "IDR"
+            ]
+          },
+          "priceType": {
+            "type": "string",
+            "enum": [
+              "SIMULATED"
+            ]
+          },
+          "simulation": {
+            "type": "boolean"
+          },
+          "reservationState": {
+            "type": "string",
+            "enum": [
+              "awaiting_payment",
+              "reserved",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "paymentState": {
+            "type": "string",
+            "enum": [
+              "unpaid",
+              "paid"
+            ]
+          },
+          "fulfillmentState": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "voucher": {
+            "$ref": "#/components/schemas/InteropVoucher"
+          }
+        },
+        "required": [
+          "holdId",
+          "offerId",
+          "externalRef",
+          "provider",
+          "resourceId",
+          "startDate",
+          "endDate",
+          "withDriver",
+          "totalPrice",
+          "currency",
+          "priceType",
+          "simulation",
+          "reservationState",
+          "paymentState",
+          "fulfillmentState",
+          "expiresAt"
+        ]
+      },
+      "InteropCreateHold": {
+        "type": "object",
+        "properties": {
+          "offerId": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "externalRef": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "consent": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "customer": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 100
+              },
+              "phone": {
+                "type": "string",
+                "pattern": "^[+0-9 -]{9,20}$"
+              },
+              "email": {
+                "type": "string",
+                "maxLength": 120,
+                "description": "Accepted but not stored."
+              }
+            },
+            "required": [
+              "name",
+              "phone"
+            ],
+            "additionalProperties": false
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "offerId",
+          "externalRef",
+          "consent",
+          "customer"
+        ],
+        "additionalProperties": false
+      },
+      "InteropError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
       }
     }
   }

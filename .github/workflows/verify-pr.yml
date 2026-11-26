@@ -35,7 +35,9 @@ jobs:
       - name: Install Workers build tool
         run: cargo install worker-build --version 0.8.7 --locked
       - name: Build Cloudflare Worker (no deployment)
-        run: worker-build --release
+        run: |
+          worker-build --release
+          node tests/interop-durable-smoke.mjs
       - name: Test real rental API on disposable local D1 (no production writes)
         shell: bash
         run: |

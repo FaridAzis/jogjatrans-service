@@ -1,11 +1,19 @@
-# Contract 0.2 — provider draft
+# Contract 0.2 — transport provider
 
-Source: PR Jogja Trans.md supplied 25 November 2026, not the missing master 01_KONTRAK_INTEROP_0.2.md. This branch is **draft, not approved for production**. Do not merge before cross-team agreement on wire names and staging validation.
+Wire fields below come from PR_TRANSPORTASI.md and the supplied patch. Verification against interop-contract.yaml and the official staging checker is pending. Provider scope: `vehicle_rental`, one vehicle per hold, 15-minute hold, 5-minute signed offer, partner-owned idempotency and `externalRef` (1-64 chars `[A-Za-z0-9_-]`). Inventory is shared with legacy bookings, active holds and staff stock. Confirm is one atomic D1 batch; payment stays `unpaid` (pay at pickup). No cancellation after confirm. Customer name/phone are erased from `interop_holds` on confirm, release and expiry.
 
-Implemented: six authenticated routes; one vehicle per hold, 15-minute hold, 5-minute signed offer; partner-owned idempotency/externalRef; shared inventory including legacy bookings, active holds and staff stock checks; atomic D1 hold-to-booking batch; confirm leaves staff status recorded and payment unpaid. No destination, PII in provider response, payment collection or cancellation after confirmation. Release is not rollback of confirmed rental.
+Reconciled against the first draft:
 
-Provisional wire choices to verify: GET offers uses startDate/endDate/type/withDriver/units=1 and returns {provider, offers}; POST holds accepts {offerId, externalRef, consent, customer:{name,phone}}; status response uses reservationState/paymentState/fulfillmentState, expiresAt, voucher; confirm/release are POST with stable Idempotency-Key. Offer expiry 5 min is an implementation choice, not specified in the supplied PR. Same externalRef per partner maps to a single vehicle hold. Current catalog capacity and inclusive rental-date rules retained. Offer signing uses a separate provider secret.
+| Topic | Now |
+|---|---|
+| `POST holds` body | accepts `quantity` (only 1), `customer.email` (not stored), `notes`; unknown fields still `400 BAD_JSON` |
+| Missing consent | `400 CONSENT_REQUIRED` |
+| Bad or expired offer | `422 INVALID_OFFER` |
+| Confirm after expiry / release | `409 HOLD_EXPIRED` / `409 HOLD_RELEASED` |
+| `GET offers` | accepts `quantity` (legacy `units`), `limit`, `type`, `withDriver`; `regionId/lat/lng/radiusKm` are ignored (vehicles are not region-bound); response adds `generatedAt`, `period`, `remaining`, `location`, `attributes` |
+| `voucher` | `{code, note}` plus legacy `bookingId`, `vehicleId`, `startDate`, `endDate`, `withDriver`, `totalPrice`, `paymentInstruction` |
+| `capabilities` | adds `optionalCustomerFields`, `maxQuantity` |
 
-Secrets (configure only in staging/approved Cloudflare deployment): INTEROP_PARTNER_HOTEL_TOKEN, INTEROP_PARTNER_WISATA_TOKEN, INTEROP_PARTNER_ITINERARY_TOKEN, INTEROP_OFFER_SIGNING_KEY (separate random signing key >=32 characters). Never expose token values or share in chat. No production deployment is requested by this draft. Existing schema deploy is additive. Local CI fixtures are not real credentials.
+Secrets (configure only in staging or the approved Cloudflare deployment): `INTEROP_PARTNER_HOTEL_TOKEN`, `INTEROP_PARTNER_WISATA_TOKEN`, `INTEROP_PARTNER_ITINERARY_TOKEN`, `INTEROP_OFFER_SIGNING_KEY` (>=32 chars). Never share token values in chat.
 
-Outstanding gates: obtain authoritative Contract 0.2 and agree reserved vs operational dispatch mapping, validate exact enum/offer shape and customer fields, local CI, real staging cross-test with dummy customer, evidence persistence after restart, no production transaction. Existing endpoints are retained. Full Saga and after-confirm cancellation remain outside provider scope.
+Existing holds retain their original request fingerprint when the optional fields are absent. An existing longer externalRef can replay only with the original partner, key and payload. New holds require 1–64 characters. Run `tools/interop-contract-check.mjs` (shared contract test) against staging before merging.
