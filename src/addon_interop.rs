@@ -63,7 +63,7 @@ pub(crate) struct Selection {
 impl Selection {
     fn validate(&self, p: Partner) -> Outcome<()> {
         let valid_region = matches!(self.region.as_str(), "diy:kota-yogyakarta" | "diy:kabupaten-sleman" | "diy:kabupaten-bantul" | "diy:kabupaten-gunungkidul" | "diy:kabupaten-kulon-progo");
-        if !valid_region || !super::valid_date(&self.start) || !super::valid_date(&self.end) || self.quantity == 0 ||
+        if !valid_region || super::parsed_day(&self.start).is_none() || super::parsed_day(&self.end).is_none() || self.quantity == 0 ||
             (p == Partner::Hotel && (self.end <= self.start || self.quantity != 1)) ||
             (p == Partner::Wisata && (self.start != self.end || self.quantity > 20)) { return Err(Failure::InvalidInput); }
         Ok(())
@@ -189,6 +189,7 @@ impl<'a> Client<'a> {
     }
     pub(crate) async fn offers(&self,q:&Selection) -> Outcome<Vec<Offer>> {
         q.validate(self.partner)?;
+        if !super::valid_date(&q.start) || !super::valid_date(&q.end) { return Err(Failure::InvalidInput); }
         self.capabilities().await?;
         let quantity=q.quantity.to_string();
         let query=[("startDate",q.start.as_str()),("endDate",q.end.as_str()),("regionId",q.region.as_str()),
@@ -200,7 +201,7 @@ impl<'a> Client<'a> {
     // The caller must persist the exact offer, external reference and idempotency key before calling.
     // Never replace these values on timeout; recover by replay/status, not by creating a second hold.
     pub(crate) async fn hold(&self,offer:&Offer,external:&str,key:&str,name:&str,phone:Option<&str>,email:Option<&str>,consent:bool) -> Outcome<Value> {
-        if offer.partner!=self.partner { return Err(Failure::InvalidInput); }
+        if offer.partner!=self.partner || key.len()<16 || !valid_id(key,100) { return Err(Failure::InvalidInput); }
         let body=hold_body(offer,external,name,phone,email,consent)?;
         self.capabilities().await?;
         let d=self.request(Method::Post,"/holds",&[],Some(key),Some(body)).await?;
