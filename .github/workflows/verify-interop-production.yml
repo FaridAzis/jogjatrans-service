@@ -42,7 +42,7 @@ jobs:
           }
           async function verify(folder,name,id,src,path){
             const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:folder,encoding:'utf8'}).trim();
-            assert.equal(sha,folder==='transport'?'47c3a7c04f8e8e393e76a52ddf8c954d127a6384':'38478891edb8726465b0b8035c670e97cf8a1a6f');
+            assert.equal(sha,folder==='transport'?'bc36b36b5c03598e04e9808b0c252dba488a46ae':'bff65a42fddfceecde7990c5f9037da4148831ad');
             const original='https://'+name+'.jogjawisata.workers.dev';
             for(let i=0;i<95;i++){
               const history=await cf(name+'/deployments');
@@ -54,6 +54,7 @@ jobs:
                   const settings=await cf(name+'/settings');
                   assert.ok(settings.bindings.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===id));
                   if(folder==='hotel')assert.ok(settings.bindings.some(b=>b.name==='LODGING_INTEROP_ENABLED'&&b.text==='false'));
+                  else for(const flag of ['INTEROP_CROSS_TEST_APPROVED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED','INTEROP_LOCAL_FIXTURE_ONLY'])assert.ok(!settings.bindings.some(b=>b.name===flag&&b.text!=='false'),'Unexpected enabled flag: '+flag);
                   const js=await fetch(original+path,{redirect:'error'});assert.equal(js.status,200);
                   assert.ok(readFileSync(folder+src).equals(Buffer.from(await js.arrayBuffer())));
                   const h=await fetch(original+'/api/v1/health',{redirect:'error'});assert.equal(h.status,200);assert.equal((await h.json()).status,'ok');
