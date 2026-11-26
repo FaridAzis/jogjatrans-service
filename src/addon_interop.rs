@@ -384,6 +384,150 @@ impl<'a> Journal<'a> {
     }
 }
 
+// Private application action inside the existing rental options endpoint.
+// No additional public Contract 0.2 provider endpoint is introduced.
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct DirectInput {
+    direct_action:String,
+    provider:Partner,
+    region:Option<String>,
+    start_date:Option<String>,
+    end_date:Option<String>,
+    quantity:Option<u32>,
+    offer_key:Option<String>,
+    consent:Option<bool>,
+    email:Option<String>,
+}
+fn offer_key(o:&Offer)->String{digest(&format!("{}:{}",o.partner.name(),o.id))}
+fn offer_public(o:&Offer)->Value{
+    json!({"offerKey":offer_key(o),"name":o.name,"resourceId":o.resource_id,
+        "startDate":o.selection.start,"endDate":o.selection.end,"regionId":o.selection.region,
+        "quantity":o.selection.quantity,"totalPrice":o.total_price,"expiresAt":o.expires_at,
+        "currency":"IDR","simulation":true})
+}
+fn order_public(row:&Order)->Outcome<Value>{
+    let offer:Offer=serde_json::from_str(&row.offer_json).map_err(|_|Failure::Unknown)?;
+    Ok(json!({"provider":row.provider,"externalRef":row.external_ref,"state":row.state,
+        "paymentState":row.payment_state,"voucherCode":row.voucher_code,
+        "offer":offer_public(&offer)}))
+}
+impl<'a> Journal<'a>{
+    async fn find(&self,booking:&str,token:&str,p:Partner)->Outcome<Option<Order>>{
+        self.db.prepare("SELECT a.* FROM rental_addon_orders a JOIN rental_bookings b ON b.booking_id=a.booking_id WHERE a.booking_id=?1 AND a.provider=?2 AND b.access_token=?3")
+            .bind(&[super::d1val(booking),super::d1val(p.name()),super::d1val(token)]).map_err(|_|Failure::Unknown)?
+            .first::<Order>(None).await.map_err(|_|Failure::Unknown)
+    }
+    async fn cache_offers(&self,booking:&str,offers:&[Offer])->Outcome<Vec<Value>>{
+        let now=js_sys::Date::now() as i64;
+        self.db.prepare("DELETE FROM rental_addon_offers WHERE rowid IN (SELECT rowid FROM rental_addon_offers WHERE expires_at_ms<=?1 LIMIT 200)")
+            .bind(&[super::d1num(now)]).map_err(|_|Failure::Unknown)?.run().await.map_err(|_|Failure::Unknown)?;
+        let mut visible=Vec::new();
+        let mut stmts=Vec::new();
+        for o in offers.iter().take(40){
+            let expiry=js_sys::Date::parse(&o.expires_at);
+            if !expiry.is_finite()||expiry<=now as f64||expiry>(now+600_000) as f64{continue;}
+            let key=offer_key(o);
+            let serialized=serde_json::to_string(o).map_err(|_|Failure::Unknown)?;
+            stmts.push(self.db.prepare("INSERT INTO rental_addon_offers(booking_id,provider,offer_key,offer_json,expires_at_ms) VALUES(?1,?2,?3,?4,?5) ON CONFLICT DO NOTHING")
+                .bind(&[super::d1val(booking),super::d1val(o.partner.name()),super::d1val(&key),super::d1val(&serialized),super::d1num(expiry as i64)])
+                .map_err(|_|Failure::Unknown)?);
+            visible.push(offer_public(o));
+        }
+        if !stmts.is_empty(){self.db.batch(stmts).await.map_err(|_|Failure::Unknown)?;}
+        Ok(visible)
+    }
+    async fn selected(&self,booking:&str,token:&str,p:Partner,key:&str)->Outcome<Offer>{
+        if key.len()!=64||!key.bytes().all(|b|b.is_ascii_hexdigit()){return Err(Failure::InvalidInput);}
+        if let Some(row)=self.find(booking,token,p).await?{
+            let offer:Offer=serde_json::from_str(&row.offer_json).map_err(|_|Failure::Unknown)?;
+            if offer_key(&offer)!=key{return Err(Failure::Rejected(409,"IDEMPOTENCY_CONFLICT".into()));}
+            return Ok(offer);
+        }
+        #[derive(Deserialize)] struct Cached{offer_json:String}
+        let row=self.db.prepare("SELECT offer_json FROM rental_addon_offers WHERE booking_id=?1 AND provider=?2 AND offer_key=?3 AND expires_at_ms>?4")
+            .bind(&[super::d1val(booking),super::d1val(p.name()),super::d1val(key),super::d1num(js_sys::Date::now() as i64)])
+            .map_err(|_|Failure::Unknown)?.first::<Cached>(None).await.map_err(|_|Failure::Unknown)?
+            .ok_or(Failure::Rejected(422,"INVALID_OFFER".into()))?;
+        let offer:Offer=serde_json::from_str(&row.offer_json).map_err(|_|Failure::Unknown)?;
+        if offer.partner!=p||offer_key(&offer)!=key{return Err(Failure::Unknown);}
+        Ok(offer)
+    }
+}
+fn reply_error(e:Failure)->worker::Result<worker::Response>{
+    let (status,code,message)=match e {
+        Failure::Disabled|Failure::NotReady=>(503,"DIRECT_BOOKING_NOT_READY".to_string(),"Reservasi langsung belum tersedia. Gunakan tautan mitra."),
+        Failure::InvalidInput=>(400,"INVALID_ADDON".to_string(),"Periksa pilihan, tanggal, dan data persetujuan."),
+        Failure::Rejected(status,code)=>(status,code,"Permintaan ditolak penyedia. Periksa status sebelum membuat pesanan lain."),
+        Failure::Unknown=>(502,"ADDON_UNKNOWN".to_string(),"Status belum dapat dipastikan. Periksa atau ulangi permintaan yang sama, jangan membuat pesanan baru."),
+    };
+    super::error(status,&code,message)
+}
+pub(crate) fn configured_partners(env:&Env,host:&str)->Vec<&'static str>{
+    [Partner::Hotel,Partner::Wisata].into_iter().filter(|p|Client::new(env,*p,host).is_ok()).map(Partner::name).collect()
+}
+pub(crate) async fn booking_response(db:&worker::D1Database,row:&super::RentalBookingRow,env:&Env,host:&str,status:u16)->worker::Result<worker::Response>{
+    let mut data=super::rental_booking_public(db,row,true).await?;
+    let enabled=configured_partners(env,host);
+    if !enabled.is_empty(){data["directBookingProviders"]=json!(enabled);}
+    super::json_status(&data,status)
+}
+pub(crate) async fn route(req:&Request,env:&Env,booking_id:&str,token:&str,body:&[u8])->worker::Result<worker::Response>{
+    let url=req.url()?;
+    if req.headers().get("Origin")?.as_deref()!=Some(url.origin().ascii_serialization().as_str()){
+        return super::error(403,"INVALID_ORIGIN","Permintaan harus dari situs JogjaTrans.");
+    }
+    let input:DirectInput=match serde_json::from_slice(body){Ok(v)=>v,Err(_)=>return reply_error(Failure::InvalidInput)};
+    let host=url.host_str().unwrap_or_default();
+    let client=match Client::new(env,input.provider,host){Ok(v)=>v,Err(e)=>return reply_error(e)};
+    let db=env.d1("DB")?;
+    let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2")
+        .bind(&[super::d1val(booking_id),super::d1val(token)])?.first::<super::RentalBookingRow>(None).await?;
+    let Some(row)=row else{return super::error(404,"NOT_FOUND","Booking atau kode akses tidak cocok.");};
+    if row.status=="cancelled"&&matches!(input.direct_action.as_str(),"offers"|"hold"|"confirm"){
+        return super::error(409,"CANCELLED","Rental telah dibatalkan.");
+    }
+    let journal=Journal::new(&db);
+    let result:Outcome<Value>=async {
+        match input.direct_action.as_str() {
+            "capabilities"=>{client.capabilities().await?; Ok(json!({"ready":true}))},
+            "offers"=>{
+                // An open or terminal order is never silently replaced by new offers.
+                if let Some(old)=journal.find(booking_id,token,input.provider).await?{
+                    return Ok(json!({"order":order_public(&old)?,"offers":[]}));
+                }
+                let city=super::region(input.region.as_deref().ok_or(Failure::InvalidInput)?).ok_or(Failure::InvalidInput)?;
+                let selection=Selection{start:input.start_date.clone().ok_or(Failure::InvalidInput)?,
+                    end:input.end_date.clone().ok_or(Failure::InvalidInput)?,
+                    region:super::region_concept_id(city).ok_or(Failure::InvalidInput)?.into(),
+                    quantity:input.quantity.unwrap_or(1)};
+                let offers=client.offers(&selection).await?;
+                Ok(json!({"offers":journal.cache_offers(booking_id,&offers).await?}))
+            },
+            "hold"=>{
+                if input.consent!=Some(true){return Err(Failure::Rejected(400,"CONSENT_REQUIRED".into()));}
+                let offer=journal.selected(booking_id,token,input.provider,input.offer_key.as_deref().ok_or(Failure::InvalidInput)?).await?;
+                let order=journal.reserve_hold(&client,booking_id,token,&offer,&row.customer_name,Some(&row.customer_phone),input.email.as_deref(),true).await?;
+                Ok(json!({"order":order_public(&order)?}))
+            },
+            "confirm"|"release"=>{
+                let order=journal.finish(&client,booking_id,token,input.direct_action=="confirm").await?;
+                Ok(json!({"order":order_public(&order)?}))
+            },
+            "status"=>{
+                let Some(order)=journal.find(booking_id,token,input.provider).await? else{return Ok(json!({"order":null}));};
+                if order.state=="creating"||matches!(order.state.as_str(),"reserved"|"cancelled"|"expired"|"rejected"){
+                    return Ok(json!({"order":order_public(&order)?}));
+                }
+                let order=journal.reconcile(&client,booking_id,token).await?;
+                Ok(json!({"order":order_public(&order)?}))
+            },
+            _=>Err(Failure::InvalidInput)
+        }
+    }.await;
+    match result{Ok(v)=>worker::Response::from_json(&v),Err(e)=>reply_error(e)}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
