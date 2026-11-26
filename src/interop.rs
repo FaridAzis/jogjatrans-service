@@ -1,4 +1,4 @@
-// Implements the team PR and its wire-format patch. See docs/INTEROP_0.2_DRAFT.md.
+// Official contract: interop-contract.yaml. Historical patch notes: docs/INTEROP_0.2_DRAFT.md.
 // No payment collection; staff fulfillment remains separate.
 const HOLD_MS:i64=15*60*1000;
 fn interop_now()->i64{js_sys::Date::now() as i64}
@@ -23,12 +23,27 @@ fn interop_auth(req:&Request,env:&Env)->Option<String>{
             }
         }
     }
+    // Two isolated checker identities are available only on the dedicated staging host.
+    // They are provisioned temporarily by CI and never replace the three partner secrets.
+    let qa=env.var("INTEROP_STAGING_CHECKER_ENABLED").ok().is_some_and(|v|v.to_string()=="true") &&
+        req.url().ok().is_some_and(|u|u.scheme()=="https"&&u.host_str()==Some("jogjatrans-interop-02.jogjawisata.workers.dev"));
+    if qa {
+        for (id,key) in [("checker_a","INTEROP_CHECKER_A_TOKEN"),("checker_b","INTEROP_CHECKER_B_TOKEN")] {
+            if let Ok(secret)=env.secret(key){
+                let secret=secret.to_string();
+                if secret.len()>=24&&interop_equal(token,&secret){
+                    if found.is_some(){return None;}
+                    found=Some(id.to_string());
+                }
+            }
+        }
+    }
     found
 }
 fn interop_signing_key(env:&Env)->Option<String>{
     let s=env.secret("INTEROP_OFFER_SIGNING_KEY").ok()?.to_string();
     if s.len()<32{return None;}
-    for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN"]{
+    for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN"]{
         if env.secret(name).is_ok_and(|token| interop_equal(&s,&token.to_string())){return None;}
     }
     Some(s)
@@ -80,9 +95,9 @@ async fn interop_offers(req:Request,env:Env)->Result<Response>{
     let Ok(quantity)=units.parse::<i64>() else{return error(400,"INVALID_FILTER","quantity must be a positive integer.");};
     if quantity<1||!["all","mobil","motor"].contains(&kind.as_str())||!["true","false"].contains(&driver.as_str())||q(&req,"entityType").is_some_and(|s|s!="vehicle_rental"){return error(400,"INVALID_FILTER","One vehicle per hold; invalid filter.");}
     let limit=match q(&req,"limit") {
-        None=>None,
+        None=>Some(50),
         Some(value)=>match value.parse::<usize>() {
-            Ok(n) if n>0=>Some(n),
+            Ok(n) if n>0=>Some(n.min(100)),
             _=>return error(400,"INVALID_FILTER","limit must be a positive integer."),
         }
     };
