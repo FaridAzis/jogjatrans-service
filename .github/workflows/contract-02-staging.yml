@@ -16,13 +16,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjatrans-service
-          ref: 186f197ef0632a4a63365f24affb458742590dde
+          ref: 90d8dd16bd1e40a9a99829066b26c0e0d925c16b
           path: transport
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: b6715d9ba981719afcf173a8034dec11def4b4f0
+          ref: 344d24f940dc24c0077e29d9aaad338b44dd36fd
           path: hotel
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -120,4 +120,86 @@ jobs:
           assert.equal((await call(H,'/hotel-bookings/'+a.data.bookingId)).status,403);
           console.log('PASS staging actual Hotel -> Transport booking, replay and authorized voucher. Synthetic fixture retained only in dedicated demo DB.');
           console.log('Hotel demo: '+H);console.log('Transport demo: '+T);
+          JS
+      - name: Verify staging release and consent against both dedicated databases
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {createHash,randomUUID} from 'node:crypto';
+          const hotel='https://jogjastay-interop-02.jogjawisata.workers.dev';
+          const cf='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID);
+          const auth={Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};
+          async function query(service,sql,...params){
+            const r=await fetch(cf+'/d1/database?name='+service+'-interop-02-demo-db',{headers:auth,redirect:'error'});
+            const rows=(await r.json()).result.filter(x=>x.name===service+'-interop-02-demo-db');
+            assert.equal(rows.length,1);
+            const res=await fetch(cf+'/d1/database/'+rows[0].uuid+'/query',{method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({sql,params}),redirect:'error'});
+            const j=await res.json();assert.equal(j.success,true);return j.result[0].results;
+          }
+          async function api(path,init={}){const res=await fetch(hotel+'/api/v1'+path,{...init,redirect:'error'});return [res.status,await res.json()];}
+          const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10),checkIn=day(69),checkOut=day(70);
+          const [,rooms]=await api('/rooms?checkIn='+checkIn+'&checkOut='+checkOut);
+          const room=rooms.find(r=>r.capacity<30&&r.unitsAvailable>0);assert.ok(room);
+          const [,offers]=await api('/interop/rental/offers?checkIn='+checkIn+'&checkOut='+checkOut+'&type=mobil');const v=offers.vehicles[0];assert.ok(v);
+          for(const consent of [false,true]){
+            const key=randomUUID(),id=createHash('sha256').update('hotel-transport-v1:'+key).digest('hex'),ref='JS-'+id.slice(0,32);
+            const body={hotel:{hotelId:room.hotelId,roomId:room.roomId,guestName:'Staging QA',guestEmail:'qa@example.test',guestPhone:'0000000000',guests:room.capacity+1,checkIn,checkOut,paymentMethod:'tunai'},rental:{offerId:v.offerId,expectedTotalPrice:v.totalPrice,consent}};
+            const [http,result]=await api('/interop/rental/checkout',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(body)});
+            assert.equal(http,400);assert.equal(result.code,consent?'OVER_CAPACITY':'CONSENT_REQUIRED');
+            const journal=await query('jogjastay','SELECT external_ref,state,hotel_booking_id FROM booking_interop_groups WHERE id=?',id);
+            const holds=await query('jogjatrans',"SELECT state,customer_name IS NULL AS erased_name,customer_phone IS NULL AS erased_phone FROM interop_holds WHERE partner_id='hotel' AND external_ref=?",ref);
+            if(consent){
+              assert.deepEqual(journal,[{external_ref:ref,state:'RELEASED',hotel_booking_id:null}]);
+              assert.deepEqual(holds,[{state:'cancelled',erased_name:1,erased_phone:1}]);
+            }else{assert.equal(journal.length,0);assert.equal(holds.length,0);}
+          }
+          console.log('PASS staging consent denied before hold; room rejection released the vehicle; 35-character reference matched both databases.');
+          JS
+      - name: Verify room and vehicle checkout in the staging browser
+        working-directory: hotel
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {chromium} from 'playwright';
+          const H='https://jogjastay-interop-02.jogjawisata.workers.dev';
+          const day=n=>new Date(Date.now()+86400000*n).toISOString().slice(0,10),d1=day(71),d2=day(72);
+          const rooms=await (await fetch(H+'/api/v1/rooms?checkIn='+d1+'&checkOut='+d2)).json();
+          const room=rooms.find(r=>r.unitsAvailable>0&&r.capacity>=2);assert.ok(room);
+          const browser=await chromium.launch();
+          try{
+            const page=await browser.newPage({timezoneId:'Asia/Jakarta'}),writes=[];
+            await page.route('**/*',route=>{
+              const req=route.request(),url=new URL(req.url());
+              if(!['GET','HEAD','OPTIONS'].includes(req.method())){
+                if(url.origin!==H||url.pathname!=='/api/v1/interop/rental/checkout')return route.abort();
+                writes.push(url.pathname);
+              }
+              return route.continue();
+            });
+            await page.goto(H+'/?'+new URLSearchParams({hotelId:room.hotelId,checkIn:d1,checkOut:d2}));
+            await page.locator('[data-book="'+room.roomId+'"]').click();
+            await page.fill('#bookForm [name=guestName]','Synthetic Staging');
+            await page.fill('#bookForm [name=guestEmail]','qa@example.test');
+            await page.fill('#bookForm [name=guestPhone]','0000000000');
+            await page.selectOption('#bookForm [name=paymentMethod]','tunai');
+            await page.locator('#preBookingRental summary').click();
+            await page.selectOption('#preBookingRental [data-rental-kind]','mobil');
+            const model=page.locator('#preBookingRental [data-rental-model]');
+            await model.locator('option[value]:not([value=""])').first().waitFor({state:'attached'});
+            await model.selectOption({index:1});
+            assert.equal(await page.locator('[name=rentalConsent]').isChecked(),false);
+            await page.click('#bookBtn');
+            await page.getByText('Setujui pengiriman kontak',{exact:false}).waitFor();
+            assert.equal(writes.length,0);
+            await page.locator('[name=rentalConsent]').check();await page.click('#bookBtn');
+            await page.getByText('Reservasi kendaraan tercatat',{exact:true}).waitFor();
+            assert.match(await page.locator('.booking-added-plan').innerText(),/RT-/);
+            assert.equal(writes.length,1);
+            console.log('PASS Chromium on deployed staging, no checkout without consent, one checkout with consent and returned rental voucher.');
+          }finally{await browser.close();}
           JS
