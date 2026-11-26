@@ -292,7 +292,7 @@
     for(const provider of providers)void (async()=>{
       try{const caps=await request(provider,'capabilities');if(caps.ready!==true||!anchor.isConnected)return;}catch{return;}
       const hotel=provider==='hotel';
-      const panel=document.createElement('article');panel.className='panel';
+      const panel=document.createElement('article');panel.className='panel';panel.dataset.directProvider=provider;
       panel.style.marginTop='16px';
       panel.innerHTML='<span class="eyebrow">'+(hotel?'JOGJASTAY':'WISATA JOGJA')+'</span><h3>'+(hotel?'Pesan kamar langsung':'Pesan tiket langsung')+'</h3>'+
         '<p class="form-hint">Opsional. Harga dan pemesanan dikelola penyedia. Pembayaran terpisah dari rental.</p>'+

@@ -2,7 +2,11 @@
 // Never send these transactions to a deployed Worker or real partner.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 const base=new URL(process.env.BASE_URL||'http://127.0.0.1:8787');
 assert.equal(base.origin,'http://127.0.0.1:8787');
 const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
@@ -127,4 +131,51 @@ try{
  console.log('PASS local Worker/D1 + isolated provider fixtures: gate, booking token/origin, consent, price cache, unknown replay, shared reference, confirm/release, payment and rejection.');
 }finally{
  await Promise.all([h,w].map(f=>new Promise(resolve=>f.server.close(resolve))));
+}
+
+// When CI supplies the pinned Hotel candidate, replace the mock Hotel server
+// with the real worker module and a disposable SQLite D1 adapter.
+if(process.env.LOCAL_QA_HOTEL_SOURCE){
+ const dir=resolve(process.env.LOCAL_QA_HOTEL_SOURCE);
+ const {default:worker}=await import(pathToFileURL(resolve(dir,'src/worker.mjs')).href);
+ const db=new DatabaseSync(':memory:');
+ db.exec(readFileSync(resolve(dir,'db/schema.sql'),'utf8'));
+ db.exec(readFileSync(resolve(dir,'db/seed.sql'),'utf8'));
+ db.prepare('INSERT INTO api_clients(name,token_hash,token_prefix) VALUES(?,?,?)')
+   .run('transport-fixture',createHash('sha256').update(tokenFor('hotel')).digest('hex'),'local-test');
+ const D1={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{
+   first:async()=>s.get(...args)||null,all:async()=>({results:s.all(...args)}),
+   run:async()=>{const r=s.run(...args);return{meta:{changes:Number(r.changes),last_row_id:Number(r.lastInsertRowid)}};}
+ };}};},async batch(stmts){db.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}};
+ const env={DB:D1,LODGING_INTEROP_ENABLED:'true',LODGING_OFFER_SIGNING_KEY:'local-fixture-only-lodging-signing-key'};
+ const server=createServer(async(req,res)=>{
+   try{
+     let body='';for await(const chunk of req)body+=chunk;
+     const headers=new Headers();for(const [k,val] of Object.entries(req.headers)){if(typeof val==='string')headers.set(k,val);}
+     const request=new Request('http://127.0.0.1:8790'+req.url,{method:req.method,headers,...(body?{body}:{})});
+     const result=await worker.fetch(request,env,{waitUntil:p=>p.catch(()=>{})});
+     res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());
+   }catch(e){console.error('Real Hotel fixture error:',e.message);res.writeHead(500,{'Content-Type':'application/json'});res.end('{"code":"FIXTURE_FAILURE"}');}
+ });
+ await new Promise((resolve,reject)=>server.listen(8790,'127.0.0.1',resolve).on('error',reject));
+ try{
+   const b=await rental();
+   const found=await search(b,'hotel');assert.equal(found.status,200,JSON.stringify(found.data));assert.ok(found.data.offers.length);
+   const offer=found.data.offers[0],payload={offerKey:offer.offerKey,consent:true};
+   const held=await direct(b,'hotel','hold',payload);assert.equal(held.status,200,JSON.stringify(held.data));assert.equal(held.data.order.state,'held');
+   const confirmed=await direct(b,'hotel','confirm');assert.equal(confirmed.status,200,JSON.stringify(confirmed.data));assert.equal(confirmed.data.order.state,'reserved');
+   assert.equal(confirmed.data.order.paymentState,'unpaid');assert.match(confirmed.data.order.voucherCode,/^HB-[A-F0-9]{16}$/);
+   assert.equal((await direct(b,'hotel','confirm')).data.order.voucherCode,confirmed.data.order.voucherCode);
+   const saved=db.prepare('SELECT * FROM lodging_holds WHERE external_ref=?').get(confirmed.data.order.externalRef);
+   assert.equal(saved.state,'reserved');assert.equal(saved.customer_name,null);assert.equal(saved.customer_phone,null);
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM bookings WHERE id=?').get(confirmed.data.order.voucherCode).n,1);
+   const lookup=await call('/api/v1/rentals/lookup',{bookingId:b.bookingId,customerPhone:'080000000000'});
+   assert.equal(lookup.status,200,JSON.stringify(lookup.data));assert.equal(lookup.data.addonOrders[0].voucherCode,confirmed.data.order.voucherCode);
+   assert.equal(lookup.data.accessToken,undefined);assert.equal(lookup.data.customerPhone,undefined);
+   const b2=await rental(),offer2=(await search(b2,'hotel')).data.offers[0];
+   const h2=await direct(b2,'hotel','hold',{offerKey:offer2.offerKey,consent:true});assert.equal(h2.status,200,JSON.stringify(h2.data));
+   const released=await direct(b2,'hotel','release');assert.equal(released.data.order.state,'cancelled');
+   assert.equal(db.prepare('SELECT state FROM lodging_holds WHERE external_ref=?').get(released.data.order.externalRef).state,'cancelled');
+   console.log('PASS actual JogjaStay lodging source + actual Rust Worker HTTP: hold, confirm, replay, release, persisted voucher and masked lookup; disposable databases only.');
+ }finally{await new Promise(resolve=>server.close(resolve));db.close();}
 }

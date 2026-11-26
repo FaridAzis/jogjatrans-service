@@ -16,6 +16,13 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+      - name: Checkout pinned JogjaStay provider candidate for isolated reverse integration
+        uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: 26c1617380ee3204e8b885c8d6ea4392f8bff4ef
+          path: qa-hotel
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -71,7 +78,7 @@ jobs:
           if [ "$READY" -ne 1 ]; then cat "$LOG"; exit 1; fi
           BASE_URL=http://127.0.0.1:8787 node tests/rental-smoke.mjs
           BASE_URL=http://127.0.0.1:8787 node tests/interop-provider-smoke.mjs
-          BASE_URL=http://127.0.0.1:8787 node tests/addon-consumer-http-smoke.mjs
+          BASE_URL=http://127.0.0.1:8787 LOCAL_QA_HOTEL_SOURCE="$PWD/qa-hotel" node tests/addon-consumer-http-smoke.mjs
       - name: Install browser for checkout and handoff regression
         run: |
           npm install --no-save --no-audit --no-fund playwright

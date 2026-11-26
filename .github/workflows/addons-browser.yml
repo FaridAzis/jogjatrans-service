@@ -11,6 +11,7 @@ on:
       - 'tests/phone-lookup-browser-smoke.mjs'
       - 'tests/phone-lookup-contract.test.mjs'
       - 'tests/addons-browser-smoke.mjs'
+      - 'tests/direct-addon-browser-smoke.mjs'
       - 'tests/staff-dashboard-browser-smoke.mjs'
       - '.github/workflows/addons-browser.yml'
   workflow_dispatch:
@@ -34,6 +35,8 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Verify add-on selection and save without real bookings
         run: node tests/addons-browser-smoke.mjs
+      - name: Verify gated direct checkout UI with isolated fixture responses
+        run: node tests/direct-addon-browser-smoke.mjs
       - name: Verify staging handoff with synthetic browser traffic
         run: BASE_URL=https://jogjatrans-interop-02.jogjawisata.workers.dev node tests/addons-browser-smoke.mjs
       - name: Verify staff dashboard in Chromium (mock writes)
@@ -47,6 +50,7 @@ jobs:
           name: addons-browser-failure
           path: |
             addons-browser-failure.png
+            direct-addon-browser-failure.png
             staff-browser-failure.png
             phone-lookup-browser-failure.png
           if-no-files-found: ignore
