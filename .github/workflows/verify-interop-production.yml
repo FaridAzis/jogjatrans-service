@@ -42,6 +42,7 @@ jobs:
           }
           async function verify(folder,name,id,src,path){
             const sha=execFileSync('git',['rev-parse','HEAD'],{cwd:folder,encoding:'utf8'}).trim();
+            assert.equal(sha,folder==='transport'?'47c3a7c04f8e8e393e76a52ddf8c954d127a6384':'38478891edb8726465b0b8035c670e97cf8a1a6f');
             const original='https://'+name+'.jogjawisata.workers.dev';
             for(let i=0;i<95;i++){
               const history=await cf(name+'/deployments');
@@ -67,4 +68,27 @@ jobs:
             verify('transport','jogjatrans-service','0f30817f-8752-4c67-8864-77565c5335c0','/web/v2.js','/static/v2.js'),
             verify('hotel','jogjastay-hotel-service','f125d151-21c3-4867-a0b8-bb3b01f90095','/public/app.js','/app.js')
           ]);
+          JS
+      - name: Verify actual Hotel room selection and Transport handoff links in Chromium
+        working-directory: hotel
+        run: |
+          npm ci --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          node test/deep-link-live-smoke.mjs
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch();
+          try{
+            for(const [name,peer] of [['jogjatrans-service','jogjastay-hotel-service'],['jogjatrans-interop-02','jogjastay-interop-02']]){
+              const page=await browser.newPage();
+              await page.route('**/*',r=>['GET','HEAD','OPTIONS'].includes(r.request().method())?r.continue():r.abort());
+              await page.goto('https://'+name+'.jogjawisata.workers.dev/layanan',{waitUntil:'domcontentloaded'});
+              const link=page.getByRole('link',{name:'Lanjut ke JogjaStay',exact:false}).first();
+              await link.waitFor();const url=new URL(await link.getAttribute('href'));
+              assert.equal(url.origin,'https://'+peer+'.jogjawisata.workers.dev');
+              console.log('PASS deployed Chromium link '+name+' -> '+peer);await page.close();
+            }
+          }finally{await browser.close();}
           JS
