@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 38478891edb8726465b0b8035c670e97cf8a1a6f
+          ref: bff65a42fddfceecde7990c5f9037da4148831ad
           path: hotel
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -26,7 +26,7 @@ jobs:
       - name: Verify merged Hotel source
         working-directory: hotel
         run: |
-          test "$(git rev-parse HEAD)" = 38478891edb8726465b0b8035c670e97cf8a1a6f
+          test "$(git rev-parse HEAD)" = bff65a42fddfceecde7990c5f9037da4148831ad
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)"
           npm ci --no-audit --no-fund
           npm run check
@@ -72,7 +72,7 @@ jobs:
           for(const key of ['hotels','rooms','bookings'])if(after[key]<before[key])throw Error('Original row count decreased: '+key);
           console.log('Verified original hotels, rooms and bookings remain after additive migration.');
           JS
-          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main 38478891edb8726465b0b8035c670e97cf8a1a6f"
+          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main bff65a42fddfceecde7990c5f9037da4148831ad"
       - name: Verify original sites and active Contract 0.2 (no production bookings)
         shell: bash
         run: |
@@ -109,4 +109,22 @@ jobs:
           assert.ok(code.includes('/interop/rental/checkout')&&code.includes('rentalConsent'),'Old Hotel frontend');
           assert.equal(code,(await import('node:fs')).readFileSync('hotel/public/app.js','utf8'));
           console.log('Verified main frontend, Hotel health, protected Transport provider and authenticated live offers');
+          JS
+      - name: Verify Hotel active version, preserved database and disabled lodging gate
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/jogjastay-hotel-service/';
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});const j=await r.json();if(!r.ok||!j.success)throw Error('Cloudflare verification failed: '+r.status);return j.result;}
+          let matched=false;
+          for(let i=0;i<24;i++){
+            const history=await get('deployments'),latest=[...(history.deployments??history)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0];
+            const live=latest?.versions.find(v=>v.percentage===100);
+            if(live){const version=await get('versions/'+live.version_id);if(version.annotations?.['workers/message']==='GitHub main bff65a42fddfceecde7990c5f9037da4148831ad'){const settings=await get('settings');assert.ok(settings.bindings.some(b=>b.type==='d1'&&b.name==='DB'&&b.id==='f125d151-21c3-4867-a0b8-bb3b01f90095'));assert.ok(settings.bindings.some(b=>b.name==='LODGING_INTEROP_ENABLED'&&b.text==='false'));console.log('JogjaStay verified main=bff65a42fddfceecde7990c5f9037da4148831ad traffic=100% original-D1=match lodging-gate=off');matched=true;break;}}
+            await new Promise(r=>setTimeout(r,5000));
+          }
+          assert.ok(matched,'Active Hotel version not confirmed');
           JS
