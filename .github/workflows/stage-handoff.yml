@@ -1,0 +1,63 @@
+name: Deploy and verify JogjaTrans staging handoff
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/stage-handoff.yml']
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 60933edc93dc4780807979ccdcbf0d0df28f36c2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Compile candidate and test handoff contracts
+        run: |
+          npm install --no-audit --no-fund
+          npm run test:frontend
+          npm run test:contract
+          cargo install worker-build --version 0.8.7 --locked
+          worker-build --release
+      - name: Deploy only the existing staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const name='jogjatrans-interop-02',peer='jogjastay-interop-02',dbName=name+'-demo-db';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID;
+          async function cf(path){
+            const r=await fetch(root+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});
+            const j=await r.json();if(!r.ok||!j.success)throw Error('Cannot verify existing staging target');return j.result;
+          }
+          const db=(await cf('/d1/database?name='+dbName)).filter(d=>d.name===dbName);
+          const {bindings}=await cf('/workers/scripts/'+name+'/settings');
+          if(db.length!==1||db[0].uuid==='0f30817f-8752-4c67-8864-77565c5335c0'||!bindings.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===db[0].uuid)||!bindings.some(b=>b.type==='service'&&b.name==='HOTEL_SERVICE'&&b.service===peer))throw Error('Unexpected staging D1 or Hotel binding');
+          const config={name,main:'build/worker/shim.mjs',compatibility_date:'2026-11-01',workers_dev:true,
+            d1_databases:[{binding:'DB',database_name:dbName,database_id:db[0].uuid}],
+            services:[{binding:'HOTEL_SERVICE',service:peer}],vars:{HOTEL_API_BASE_URL:'https://'+peer+'.jogjawisata.workers.dev',WISATA_API_BASE_URL:'https://wisata-jogja-ten.vercel.app'}};
+          fs.writeFileSync('wrangler.staging.jsonc',JSON.stringify(config));
+          JS
+          npx wrangler deploy --config wrangler.staging.jsonc --keep-vars --message "GitHub candidate 60933edc93dc4780807979ccdcbf0d0df28f36c2"
+      - name: Verify deployed assets and stage-only hotel link in Chromium
+        env:
+          BASE_URL: https://jogjatrans-interop-02.jogjawisata.workers.dev
+        run: |
+          curl --retry 4 --fail --silent --show-error "$BASE_URL/static/v2.js" -o "$RUNNER_TEMP/deployed-v2.js"
+          cmp "$RUNNER_TEMP/deployed-v2.js" web/v2.js
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          node tests/addons-browser-smoke.mjs
