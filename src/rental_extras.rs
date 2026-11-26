@@ -1,4 +1,5 @@
-// Rental add-on interests and payment choice: never a booking or payment at partner apps.
+// This journal records rental add-on interests and the payment choice at pickup.
+// A partner handoff opens the chosen resource for the customer to complete there.
 // Kept separate from legacy booking tables to preserve historical reservations.
 fn rental_payment_method_valid(m:&str)->bool{
     matches!(m,"cash_on_pickup"|"transfer_on_pickup"|"qris_on_pickup")

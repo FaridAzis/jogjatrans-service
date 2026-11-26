@@ -3,6 +3,11 @@
 (() => {
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+  const PARTNER_APPS = Object.freeze({
+    hotel: 'https://jogjastay-hotel-service.jogjawisata.workers.dev/',
+    wisata: 'https://wisata-jogja-ten.vercel.app/',
+    itinerary: 'https://jogjatrip-itinerary.azzahraghania110.workers.dev/',
+  });
   const main = $('#main');
   const money = value => 'Rp' + Number(value || 0).toLocaleString('id-ID');
   const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -255,9 +260,7 @@
     if(kind!=='hotel'&&kind!=='wisata')return null;
     const resource=String(id??'').trim();
     if(kind==='hotel'?!/^[A-Za-z0-9_-]{1,60}$/.test(resource):!/^[1-9]\d{0,14}$/.test(resource))return null;
-    const target=new URL(kind==='hotel'
-      ?'https://jogjastay-hotel-service.jogjawisata.workers.dev/'
-      :'https://wisata-jogja-ten.vercel.app/');
+    const target=new URL(PARTNER_APPS[kind]);
     if(kind==='hotel'){
       target.searchParams.set('hotelId',resource);
       if(validDay(from)&&validDay(to)&&to>=from){
@@ -462,7 +465,7 @@
           $('#bookingMessage').textContent='Mencatat reservasi…';
           const result=await api('/api/v1/rentals/bookings',{method:'POST',headers:{'Idempotency-Key':bookingKey},body:JSON.stringify(pending)});
           if(!result.bookingId||!result.accessToken)throw Error('Respons reservasi belum dapat dipastikan.');
-          const bundlingUrl=new URL('https://jogjatrip-itinerary.azzahraghania110.workers.dev/');
+          const bundlingUrl=new URL(PARTNER_APPS.itinerary);
           for(const [key,value] of Object.entries({from:'jogjatrans',vehicleId:pending.vehicleId,startDate:pending.startDate,endDate:pending.endDate,withDriver:String(pending.withDriver)}))bundlingUrl.searchParams.set(key,value);
           const wa=whatsappUrl(result);
           const waPanel=wa?`<div class="wa-confirm"><a class="btn wa-btn" id="confirmWA" href="${safe(wa)}" target="_blank" rel="noopener noreferrer">Hubungi staf lewat WhatsApp ↗</a><small>Pesan WhatsApp sudah disiapkan. Kirim untuk menanyakan konfirmasi reservasi kepada staf.</small></div>`:'';
@@ -576,11 +579,11 @@
       '<article><span class="eyebrow">HOTEL JOGJASTAY</span><h2>Penginapan di wilayah ini</h2>'+
       '<div id="interopSourceHotel" class="interop-offer-status"><small>Belum memilih wilayah</small></div>'+
       '<div id="interopHotelResults" aria-live="polite">Pilih wilayah terlebih dahulu.</div>'+
-      '<a href="https://jogjastay-hotel-service.jogjawisata.workers.dev" target="_blank" rel="noopener noreferrer">Lanjut ke JogjaStay ↗</a></article>'+
+      '<a href="'+PARTNER_APPS.hotel+'" target="_blank" rel="noopener noreferrer">Lanjut ke JogjaStay ↗</a></article>'+
       '<article><span class="eyebrow">WISATA JOGJA</span><h2>Tempat yang bisa dikunjungi</h2>'+
       '<div id="interopSourceWisata" class="interop-offer-status"><small>Belum memilih wilayah</small></div>'+
       '<div id="interopWisataResults" aria-live="polite">Pilih wilayah terlebih dahulu.</div>'+
-      '<a href="https://wisata-jogja-ten.vercel.app" target="_blank" rel="noopener noreferrer">Lanjut ke Wisata Jogja ↗</a></article>'+
+      '<a href="'+PARTNER_APPS.wisata+'" target="_blank" rel="noopener noreferrer">Lanjut ke Wisata Jogja ↗</a></article>'+
       '</div>'+
       '<div class="interop-disclaimer"><strong>Penawaran opsional</strong><p>Hotel dan wisata memiliki pemesanan serta pembayaran masing-masing. Pilih layanan di aplikasi mitra untuk melihat harga, ketersediaan, dan menyelesaikan pesanan.</p></div>'+
       '<div class="hero-actions"><a class="btn" href="/mobil">Lihat Rental Mobil ↗</a> <a class="btn btn-outline" href="/motor">Lihat Rental Motor ↗</a></div>'+
