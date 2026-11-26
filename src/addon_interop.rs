@@ -1,0 +1,266 @@
+//! Preparatory server-only consumer for PR_TRANSPORTASI, phase 2.
+//! No route or checkout invokes this module until the team's cross-test gate passes.
+//! Wire shapes are based on JogjaStay's lodging provider and the supplied Wisata patch;
+//! they are not a substitute for the missing master YAML.
+#![allow(dead_code)]
+use serde_json::{json, Value};
+use wasm_bindgen::JsValue;
+use worker::{Env, Fetch, Headers, Method, Request, RequestInit, RequestRedirect, Url};
+
+const PREFIX: &str = "/api/v1/interop";
+const HOTEL_PROD: &str = "https://jogjastay-hotel-service.jogjawisata.workers.dev";
+const HOTEL_STAGE: &str = "https://jogjastay-interop-02.jogjawisata.workers.dev";
+const WISATA_PROD: &str = "https://wisata-jogja-ten.vercel.app";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Partner { Hotel, Wisata }
+impl Partner {
+    fn name(self) -> &'static str { match self { Self::Hotel => "hotel", Self::Wisata => "wisata" } }
+    fn entity(self) -> &'static str { match self { Self::Hotel => "lodging", Self::Wisata => "tourist_attraction" } }
+    fn flag(self) -> &'static str { match self { Self::Hotel => "HOTEL_DIRECT_BOOKING_ENABLED", Self::Wisata => "WISATA_DIRECT_BOOKING_ENABLED" } }
+    fn token(self) -> &'static str { match self { Self::Hotel => "HOTEL_INTEROP_TOKEN", Self::Wisata => "WISATA_INTEROP_TOKEN" } }
+    fn origin_var(self) -> &'static str { match self { Self::Hotel => "HOTEL_API_BASE_URL", Self::Wisata => "WISATA_API_BASE_URL" } }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failure { Disabled, InvalidInput, NotReady, Rejected(u16, String), Unknown }
+type Outcome<T> = std::result::Result<T, Failure>;
+
+fn valid_id(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+fn field<'a>(v: &'a Value, key: &str) -> Outcome<&'a str> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or(Failure::Unknown)
+}
+fn selected_origin(partner: Partner, source_host: &str, configured: &str) -> Outcome<&'static str> {
+    let expected = match (partner, source_host) {
+        (Partner::Hotel, "jogjatrans-service.jogjawisata.workers.dev") => HOTEL_PROD,
+        (Partner::Hotel, "jogjatrans-interop-02.jogjawisata.workers.dev") => HOTEL_STAGE,
+        (Partner::Wisata, "jogjatrans-service.jogjawisata.workers.dev") => WISATA_PROD,
+        // No approved Wisata staging origin was provided: never fall back to production.
+        _ => return Err(Failure::Disabled),
+    };
+    if configured != expected { return Err(Failure::Disabled); }
+    Ok(expected)
+}
+fn ready(p: Partner, data: &Value) -> Outcome<()> {
+    if data["contract"] != "0.2.0" || data["provider"] != p.name() ||
+        data["holds"] != true || data["durableStorage"] != true ||
+        data["holdTtlMinutes"].as_u64() != Some(15) ||
+        !data["entityTypes"].as_array().is_some_and(|a| a.iter().any(|v| v == p.entity())) ||
+        (p == Partner::Hotel && data["endDateExclusive"] != true) {
+        return Err(Failure::NotReady);
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+pub(crate) struct Selection {
+    pub(crate) start: String,
+    pub(crate) end: String,
+    pub(crate) region: String,
+    pub(crate) quantity: u32,
+}
+impl Selection {
+    fn validate(&self, p: Partner) -> Outcome<()> {
+        let valid_region = matches!(self.region.as_str(), "diy:kota-yogyakarta" | "diy:kabupaten-sleman" | "diy:kabupaten-bantul" | "diy:kabupaten-gunungkidul" | "diy:kabupaten-kulon-progo");
+        if !valid_region || !super::valid_date(&self.start) || !super::valid_date(&self.end) || self.quantity == 0 ||
+            (p == Partner::Hotel && (self.end <= self.start || self.quantity != 1)) ||
+            (p == Partner::Wisata && self.start != self.end) { return Err(Failure::InvalidInput); }
+        Ok(())
+    }
+}
+#[derive(Clone)]
+pub(crate) struct Offer {
+    partner: Partner,
+    id: String,
+    resource_id: String,
+    total_price: u64,
+    selection: Selection,
+}
+impl Offer {
+    fn read(p: Partner, v: &Value, q: &Selection) -> Outcome<Self> {
+        let id = field(v, "offerId")?;
+        let resource = field(v, "resourceId")?;
+        if id.len() > 2048 || resource.len() > 128 ||
+            v["provider"] != p.name() || v["entityType"] != p.entity() ||
+            v["period"]["startDate"] != q.start || v["period"]["endDate"] != q.end ||
+            v["regionId"] != q.region || v["quantity"].as_u64() != Some(q.quantity as u64) ||
+            v["remaining"].as_u64().unwrap_or(0) < q.quantity as u64 ||
+            v["currency"] != "IDR" || v["priceType"] != "SIMULATED" || v["simulation"] != true {
+            return Err(Failure::Unknown);
+        }
+        let _ = field(v, "expiresAt")?;
+        Ok(Self { partner:p, id:id.into(), resource_id:resource.into(),
+            total_price:v["totalPrice"].as_u64().ok_or(Failure::Unknown)?, selection:q.clone() })
+    }
+}
+fn hold_body(offer: &Offer, external: &str, name: &str, phone: &str, consent: bool) -> Outcome<Value> {
+    if !consent || !valid_id(external,64) || name.trim().is_empty() || name.len()>120 ||
+        phone.trim().is_empty() || phone.len()>50 { return Err(Failure::InvalidInput); }
+    // No email, notes or additional personal fields are forwarded.
+    Ok(json!({"offerId":offer.id,"quantity":offer.selection.quantity,"externalRef":external,
+        "consent":true,"customer":{"name":name,"phone":phone}}))
+}
+fn response(status: u16, data: Value) -> Outcome<Value> {
+    if !data.is_object() { return Err(Failure::Unknown); }
+    if (200..300).contains(&status) { return Ok(data); }
+    let code = data["code"].as_str().unwrap_or("");
+    let known = matches!((status,code),
+        (400,"CONSENT_REQUIRED"|"INVALID_HOLD"|"INVALID_CUSTOMER"|"INVALID_QUANTITY"|"BAD_JSON"|"IDEMPOTENCY_REQUIRED") |
+        (401,"UNAUTHORIZED") | (409,"NOT_AVAILABLE"|"HOLD_EXPIRED"|"HOLD_RELEASED"|"HOLD_NOT_ACTIVE"|"IDEMPOTENCY_CONFLICT"|"ALREADY_CONFIRMED") |
+        (415,"UNSUPPORTED_MEDIA_TYPE") | (422,"INVALID_OFFER") | (503,"INTEROP_NOT_CONFIGURED"));
+    if known { Err(Failure::Rejected(status,code.into())) } else { Err(Failure::Unknown) }
+}
+fn snapshot(p: Partner, data: Value, id: Option<&str>, external: &str, offer: &Offer) -> Outcome<Value> {
+    let hold = field(&data,"holdId")?;
+    let state = field(&data,"reservationState")?;
+    if p != offer.partner || !valid_id(hold,100) || id.is_some_and(|x|x!=hold) ||
+        data["provider"] != p.name() || data["entityType"] != p.entity() ||
+        data["externalRef"] != external || data["offerId"] != offer.id ||
+        data["resourceId"] != offer.resource_id || data["quantity"].as_u64()!=Some(offer.selection.quantity as u64) ||
+        data["startDate"] != offer.selection.start || data["endDate"] != offer.selection.end ||
+        data["totalPrice"].as_u64()!=Some(offer.total_price) || data["currency"]!="IDR" ||
+        data["simulation"]!=true || !matches!(state,"awaiting_payment"|"reserved"|"cancelled"|"expired") {
+        return Err(Failure::Unknown);
+    }
+    let _ = field(&data,"expiresAt")?;
+    if state=="reserved" && field(&data["voucher"],"code").is_err() { return Err(Failure::Unknown); }
+    Ok(data)
+}
+pub(crate) struct Client<'a> {
+    env: &'a Env,
+    partner: Partner,
+    origin: &'static str,
+    token: String,
+}
+impl<'a> Client<'a> {
+    pub(crate) fn new(env: &'a Env, partner: Partner, source_host: &str) -> Outcome<Self> {
+        let enabled = |name: &str| env.var(name).ok().is_some_and(|v| v.to_string()=="true");
+        if !enabled("INTEROP_CROSS_TEST_APPROVED") || !enabled(partner.flag()) { return Err(Failure::Disabled); }
+        let configured=env.var(partner.origin_var()).map_err(|_|Failure::Disabled)?.to_string();
+        let origin=selected_origin(partner,source_host,&configured)?;
+        let token=env.secret(partner.token()).map_err(|_|Failure::Disabled)?.to_string();
+        if token.len()<24 || token.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) { return Err(Failure::Disabled); }
+        Ok(Self{env,partner,origin,token})
+    }
+    async fn request(&self, method: Method, suffix: &str, query: &[(&str,&str)], key: Option<&str>, body: Option<Value>) -> Outcome<Value> {
+        let unknown = |_| Failure::Unknown;
+        let mut url=Url::parse(&format!("{}{}{}",self.origin,PREFIX,suffix)).map_err(|_|Failure::Unknown)?;
+        for (k,v) in query { url.query_pairs_mut().append_pair(k,v); }
+        let headers=Headers::new();
+        headers.set("Accept","application/json").map_err(unknown)?;
+        headers.set("Authorization",&format!("Bearer {}",self.token)).map_err(unknown)?;
+        if let Some(k)=key {
+            if !valid_id(k,128) { return Err(Failure::InvalidInput); }
+            headers.set("Idempotency-Key",k).map_err(unknown)?;
+        }
+        let mut init=RequestInit::new();
+        if let Some(v)=body {
+            headers.set("Content-Type","application/json").map_err(unknown)?;
+            init.with_body(Some(JsValue::from_str(&v.to_string())));
+        }
+        init.with_method(method).with_headers(headers).with_redirect(RequestRedirect::Manual);
+        let req=Request::new_with_init(url.as_str(),&init).map_err(unknown)?;
+        let mut res=if self.partner==Partner::Hotel {
+            self.env.service("HOTEL_SERVICE").map_err(unknown)?.fetch_request(req).await.map_err(unknown)?
+        } else { Fetch::Request(req).send().await.map_err(unknown)? };
+        let status=res.status_code();
+        if (300..400).contains(&status) { return Err(Failure::Unknown); }
+        let kind=res.headers().get("content-type").map_err(unknown)?.unwrap_or_default();
+        if !kind.to_ascii_lowercase().contains("application/json") { return Err(Failure::Unknown); }
+        let raw=res.bytes().await.map_err(unknown)?;
+        if raw.len()>512_000 { return Err(Failure::Unknown); }
+        response(status,serde_json::from_slice(&raw).map_err(|_|Failure::Unknown)?)
+    }
+    pub(crate) async fn capabilities(&self) -> Outcome<()> {
+        ready(self.partner,&self.request(Method::Get,"/capabilities",&[],None,None).await?)
+    }
+    pub(crate) async fn offers(&self,q:&Selection) -> Outcome<Vec<Offer>> {
+        q.validate(self.partner)?;
+        self.capabilities().await?;
+        let quantity=q.quantity.to_string();
+        let query=[("startDate",q.start.as_str()),("endDate",q.end.as_str()),("regionId",q.region.as_str()),
+            ("entityType",self.partner.entity()),("quantity",quantity.as_str()),("limit","40")];
+        let d=self.request(Method::Get,"/offers",&query,None,None).await?;
+        if d["provider"]!=self.partner.name() { return Err(Failure::Unknown); }
+        d["offers"].as_array().ok_or(Failure::Unknown)?.iter().map(|v|Offer::read(self.partner,v,q)).collect()
+    }
+    // The caller must persist the exact offer, external reference and idempotency key before calling.
+    // Never replace these values on timeout; recover by replay/status, not by creating a second hold.
+    pub(crate) async fn hold(&self,offer:&Offer,external:&str,key:&str,name:&str,phone:&str,consent:bool) -> Outcome<Value> {
+        if offer.partner!=self.partner { return Err(Failure::InvalidInput); }
+        let body=hold_body(offer,external,name,phone,consent)?;
+        self.capabilities().await?;
+        let d=self.request(Method::Post,"/holds",&[],Some(key),Some(body)).await?;
+        snapshot(self.partner,d,None,external,offer)
+    }
+    async fn action(&self,id:&str,external:&str,offer:&Offer,key:Option<&str>,action:Option<&str>) -> Outcome<Value> {
+        if !valid_id(id,100) || offer.partner!=self.partner || !valid_id(external,64) { return Err(Failure::InvalidInput); }
+        let path=match action { Some(a)=>format!("/holds/{id}/{a}"),None=>format!("/holds/{id}") };
+        let method=if action.is_some(){Method::Post}else{Method::Get};
+        let d=self.request(method,&path,&[],key,None).await?;
+        snapshot(self.partner,d,Some(id),external,offer)
+    }
+    pub(crate) async fn status(&self,id:&str,external:&str,offer:&Offer) -> Outcome<Value> {
+        self.action(id,external,offer,None,None).await
+    }
+    pub(crate) async fn confirm(&self,id:&str,external:&str,offer:&Offer,key:&str) -> Outcome<Value> {
+        self.action(id,external,offer,Some(key),Some("confirm")).await
+    }
+    pub(crate) async fn release(&self,id:&str,external:&str,offer:&Offer,key:&str) -> Outcome<Value> {
+        self.action(id,external,offer,Some(key),Some("release")).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn selection(p:Partner)->Selection { Selection{start:"2027-01-01".into(),end:if p==Partner::Hotel{"2027-01-02"}else{"2027-01-01"}.into(),region:"diy:kabupaten-sleman".into(),quantity:1} }
+    fn sample(p:Partner)->Offer { let q=selection(p); Offer::read(p,&json!({"provider":p.name(),"entityType":p.entity(),"offerId":"signed-offer","resourceId":"resource-1","period":{"startDate":q.start,"endDate":q.end},"regionId":q.region,"quantity":1,"remaining":2,"currency":"IDR","priceType":"SIMULATED","simulation":true,"totalPrice":50000,"expiresAt":"2027-01-01T00:05:00Z"}),&q).unwrap() }
+    #[test] fn environment_isolation() {
+        let stage="jogjatrans-interop-02.jogjawisata.workers.dev";
+        assert_eq!(selected_origin(Partner::Hotel,stage,HOTEL_STAGE),Ok(HOTEL_STAGE));
+        assert_eq!(selected_origin(Partner::Hotel,stage,HOTEL_PROD),Err(Failure::Disabled));
+        assert_eq!(selected_origin(Partner::Wisata,stage,WISATA_PROD),Err(Failure::Disabled));
+        assert_eq!(selected_origin(Partner::Hotel,"other.example",HOTEL_PROD),Err(Failure::Disabled));
+    }
+    #[test] fn durable_capability_required() {
+        let mut d=json!({"contract":"0.2.0","provider":"hotel","holds":true,"durableStorage":true,"holdTtlMinutes":15,"entityTypes":["lodging"],"endDateExclusive":true});
+        assert_eq!(ready(Partner::Hotel,&d),Ok(()));
+        d["durableStorage"]=json!(false); assert_eq!(ready(Partner::Hotel,&d),Err(Failure::NotReady));
+    }
+    #[test] fn date_semantics_and_consent() {
+        for p in [Partner::Hotel,Partner::Wisata] {
+            assert_eq!(selection(p).validate(p),Ok(()));
+            let o=sample(p);
+            assert_eq!(hold_body(&o,"JT-1","Fixture","0800000000",false),Err(Failure::InvalidInput));
+            let b=hold_body(&o,"JT-1","Fixture","0800000000",true).unwrap();
+            assert_eq!(b["externalRef"],"JT-1");
+            assert!(b["customer"].get("email").is_none());
+            assert_eq!(hold_body(&o,&"x".repeat(65),"Fixture","0800000000",true),Err(Failure::InvalidInput));
+        }
+        let mut q=selection(Partner::Hotel);q.end=q.start.clone();
+        assert_eq!(q.validate(Partner::Hotel),Err(Failure::InvalidInput));
+    }
+    #[test] fn error_classification() {
+        assert_eq!(response(422,json!({"code":"INVALID_OFFER"})),Err(Failure::Rejected(422,"INVALID_OFFER".into())));
+        assert_eq!(response(503,json!({"code":"INTEROP_NOT_CONFIGURED"})),Err(Failure::Rejected(503,"INTEROP_NOT_CONFIGURED".into())));
+        assert_eq!(response(409,json!({"code":"NEW_CODE"})),Err(Failure::Unknown));
+        assert_eq!(response(504,json!({"code":"NOT_AVAILABLE"})),Err(Failure::Unknown));
+        assert_eq!(response(302,json!({})),Err(Failure::Unknown));
+    }
+    #[test] fn rejects_mismatched_snapshot_and_missing_voucher() {
+        for p in [Partner::Hotel,Partner::Wisata] {
+            let o=sample(p);
+            let mut d=json!({"provider":p.name(),"entityType":p.entity(),"holdId":"hold-1","externalRef":"JT-1","offerId":o.id,"resourceId":o.resource_id,"quantity":1,"startDate":o.selection.start,"endDate":o.selection.end,"totalPrice":50000,"currency":"IDR","simulation":true,"expiresAt":"2027-01-01T00:15:00Z","reservationState":"awaiting_payment"});
+            assert!(snapshot(p,d.clone(),Some("hold-1"),"JT-1",&o).is_ok());
+            assert_eq!(snapshot(p,d.clone(),Some("hold-2"),"JT-1",&o),Err(Failure::Unknown));
+            d["reservationState"]=json!("reserved");
+            assert_eq!(snapshot(p,d.clone(),Some("hold-1"),"JT-1",&o),Err(Failure::Unknown));
+            d["voucher"]=json!({"code":"fixture-voucher"});
+            assert!(snapshot(p,d.clone(),Some("hold-1"),"JT-1",&o).is_ok());
+            d["totalPrice"]=json!(51000);
+            assert_eq!(snapshot(p,d,Some("hold-1"),"JT-1",&o),Err(Failure::Unknown));
+        }
+    }
+}
