@@ -1,0 +1,181 @@
+// Real local Rust Worker + disposable D1; providers are loopback-only fixtures.
+// Never send these transactions to a deployed Worker or real partner.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {randomUUID,createHash} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const base=new URL(process.env.BASE_URL||'http://127.0.0.1:8787');
+assert.equal(base.origin,'http://127.0.0.1:8787');
+const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
+const tokenFor=p=>'local-fixture-only-'+p+'-consumer-token';
+async function fixture(p,port){
+ const entity=p==='hotel'?'lodging':'tourist_attraction',resource=p==='hotel'?'room-fixture':'1001';
+ const offers=new Map(),holds=new Map(),keys=new Map();
+ const count={post:0,created:0,confirm:0,release:0};
+ let failNextHold=p==='hotel',rejectNext=false,ready=true;
+ function snapshot(h){
+   const {offer:o}=h;
+   const reserved=h.state==='reserved';
+   const voucher=reserved?{code:'V-'+h.id,totalPrice:o.totalPrice,currency:'IDR',
+     ...(p==='hotel'?{roomId:o.resourceId}:{visitDate:o.startDate,quantity:o.quantity})}:null;
+   return {provider:p,entityType:entity,holdId:h.id,externalRef:h.externalRef,offerId:o.offerId,
+     resourceId:o.resourceId,startDate:o.startDate,endDate:o.endDate,quantity:o.quantity,
+     totalPrice:o.totalPrice,currency:'IDR',priceType:'SIMULATED',simulation:true,
+     reservationState:h.state,paymentState:reserved&&p==='wisata'?'paid':'unpaid',
+     expiresAt:p==='wisata'&&h.state!=='awaiting_payment'?null:h.expiry,voucher};
+ }
+ const server=createServer(async(req,res)=>{
+   const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
+   try{
+     if(req.headers.authorization!=='Bearer '+tokenFor(p))return send(401,{code:'UNAUTHORIZED'});
+     const u=new URL(req.url,'http://127.0.0.1'),path=u.pathname.replace('/api/v1/interop','');
+     if(req.method==='GET'&&path==='/capabilities')return send(200,{contract:'0.2.0',provider:p,entityTypes:[entity],holds:true,durableStorage:ready,holdTtlMinutes:15,endDateExclusive:p==='hotel'});
+     if(req.method==='GET'&&path==='/offers'){
+       const startDate=u.searchParams.get('startDate'),endDate=u.searchParams.get('endDate'),quantity=Number(u.searchParams.get('quantity'));
+       const o={provider:p,entityType:entity,resourceId:resource,offerId:'offer-'+randomUUID(),name:p==='hotel'?'Kamar fixture':'Tiket fixture',
+         regionId:u.searchParams.get('regionId'),startDate,endDate,period:{startDate,endDate},quantity,remaining:5,totalPrice:123000*quantity,
+         currency:'IDR',priceType:'SIMULATED',simulation:true,expiresAt:new Date(Date.now()+300000).toISOString()};
+       offers.set(o.offerId,o);return send(200,{provider:p,generatedAt:new Date().toISOString(),offers:[o]});
+     }
+     if(req.method==='POST'){
+       count.post++;
+       const key=req.headers['idempotency-key'];
+       if(!/^[A-Za-z0-9_-]{16,100}$/.test(key||''))return send(400,{code:'IDEMPOTENCY_REQUIRED'});
+       if(path==='/holds'){
+         let raw='';for await(const chunk of req)raw+=chunk;const b=JSON.parse(raw);
+         if(b.consent!==true)return send(400,{code:'CONSENT_REQUIRED'});
+         assert.equal(b.customer.name,'Local Addon QA');
+         if(p==='hotel'){assert.equal(b.customer.phone,'080000000000');assert.equal(b.customer.email,undefined);}
+         else{assert.equal(b.customer.email,'fixture@example.invalid');assert.equal(b.customer.phone,undefined);}
+         if(keys.has(key)){
+           const old=keys.get(key);assert.equal(old.body,raw);return send(200,snapshot(old));
+         }
+         if(rejectNext){rejectNext=false;return send(409,{code:'NOT_AVAILABLE'});}
+         const o=offers.get(b.offerId);if(!o)return send(422,{code:'INVALID_OFFER'});
+         assert.equal(b.quantity,o.quantity);assert.match(b.externalRef,/^JT-[a-f0-9]{32}$/);
+         const h={id:'hold-'+randomUUID(),offer:o,externalRef:b.externalRef,body:raw,state:'awaiting_payment',expiry:new Date(Date.now()+900000).toISOString()};
+         keys.set(key,h);holds.set(h.id,h);count.created++;
+         if(failNextHold){failNextHold=false;return send(503,{code:'UNKNOWN_FIXTURE_OUTCOME'});}
+         return send(201,snapshot(h));
+       }
+       const [,id,action]=path.match(/^\/holds\/([^/]+)\/(confirm|release)$/)||[];
+       const h=holds.get(id);if(!h)return send(404,{code:'NOT_FOUND'});
+       if(action==='confirm'){
+         if(h.state==='cancelled')return send(409,{code:'HOLD_RELEASED'});
+         if(h.state==='awaiting_payment'){h.state='reserved';count.confirm++;}
+       }else{
+         if(h.state==='reserved')return send(409,{code:'ALREADY_CONFIRMED'});
+         if(h.state==='awaiting_payment'){h.state='cancelled';count.release++;}
+       }
+       return send(200,snapshot(h));
+     }
+     const h=holds.get(path.split('/').pop());
+     return h?send(200,snapshot(h)):send(404,{code:'NOT_FOUND'});
+   }catch(e){console.error('Fixture assertion failed:',e.message);send(500,{code:'FIXTURE_FAILURE'});}
+ });
+ await new Promise((resolve,reject)=>server.listen(port,'127.0.0.1',resolve).on('error',reject));
+ return {server,count,disable(){ready=false;},enable(){ready=true;},rejectNext(){rejectNext=true;}};
+}
+const h=await fixture('hotel',8790),w=await fixture('wisata',8791);
+async function call(path,body,headers={}){
+ const res=await fetch(new URL(path,base),{method:'POST',headers:{'Content-Type':'application/json',Origin:base.origin,...headers},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(30000)});
+ const raw=await res.text();let data;try{data=JSON.parse(raw);}catch{throw Error('Non-JSON response '+res.status);}
+ return {status:res.status,data};
+}
+async function rental(){
+ const from=day(90),to=day(91);
+ const response=await fetch(new URL('/api/v1/rentals/vehicles?'+new URLSearchParams({startDate:from,endDate:to,type:'motor',withDriver:'false'}),base));
+ const {vehicles}=await response.json();const v=vehicles.find(x=>x.available&&x.unitsAvailable>0);
+ const b=await call('/api/v1/rentals/bookings',{vehicleId:v.id,startDate:from,endDate:to,withDriver:false,
+   customerName:'Local Addon QA',customerPhone:'080000000000',expectedTotalPrice:v.totalPrice},{'Idempotency-Key':randomUUID()});
+ assert.equal(b.status,201,JSON.stringify(b.data));assert.deepEqual(b.data.directBookingProviders,['hotel','wisata']);
+ return b.data;
+}
+const direct=(b,provider,directAction,extra={},headers={})=>call('/api/v1/rentals/bookings/'+b.bookingId+'/options',{provider,directAction,...extra},{'X-Booking-Token':b.accessToken,...headers});
+const search=(b,p)=>direct(b,p,'offers',{region:'Sleman',startDate:b.startDate,endDate:p==='hotel'?b.endDate:b.startDate,quantity:p==='hotel'?1:2});
+try{
+ const b=await rental();
+ assert.equal((await direct(b,'hotel','capabilities')).data.ready,true);
+ assert.equal((await direct(b,'hotel','capabilities',{}, {'X-Booking-Token':'invalid-token-long-enough'})).status,404);
+ assert.equal((await direct(b,'hotel','capabilities',{}, {Origin:'https://not-approved.example'})).status,403);
+ w.disable();assert.equal((await direct(b,'wisata','capabilities')).status,503);w.enable();
+ const offer=(await search(b,'hotel')).data.offers[0];assert.ok(offer?.offerKey);
+ assert.equal(offer.totalPrice,123000);
+ assert.equal((await direct(b,'hotel','hold',{offerKey:offer.offerKey,consent:false})).data.code,'CONSENT_REQUIRED');assert.equal(h.count.post,0);
+ assert.equal((await direct(b,'hotel','hold',{offerKey:'a'.repeat(64),consent:true})).status,422);assert.equal(h.count.post,0);
+ const payload={offerKey:offer.offerKey,consent:true};
+ assert.equal((await direct(b,'hotel','hold',payload)).data.code,'ADDON_UNKNOWN');
+ assert.equal(h.count.created,1);
+ const pending=await direct(b,'hotel','status');assert.equal(pending.data.order.state,'creating');
+ const held=await direct(b,'hotel','hold',payload);assert.equal(held.status,200,JSON.stringify(held.data));assert.equal(held.data.order.state,'held');
+ assert.equal(h.count.created,1);
+ const confirm=await direct(b,'hotel','confirm');assert.equal(confirm.status,200,JSON.stringify(confirm.data));assert.equal(confirm.data.order.state,'reserved');assert.equal(confirm.data.order.paymentState,'unpaid');
+ assert.ok(confirm.data.order.voucherCode);assert.equal((await direct(b,'hotel','confirm')).data.order.voucherCode,confirm.data.order.voucherCode);assert.equal(h.count.confirm,1);
+ assert.equal((await direct(b,'hotel','release')).status,409);assert.equal(h.count.release,0);
+ const ticket=(await search(b,'wisata')).data.offers[0];assert.equal(ticket.totalPrice,246000);
+ assert.equal((await direct(b,'wisata','hold',{offerKey:ticket.offerKey,consent:true})).status,400);assert.equal(w.count.post,0);
+ const t=await direct(b,'wisata','hold',{offerKey:ticket.offerKey,consent:true,email:'fixture@example.invalid'});
+ assert.equal(t.status,200,JSON.stringify(t.data));assert.equal(t.data.order.externalRef,confirm.data.order.externalRef);
+ const release=await direct(b,'wisata','release');assert.equal(release.data.order.state,'cancelled');
+ assert.equal((await direct(b,'wisata','release')).data.order.state,'cancelled');assert.equal(w.count.release,1);
+ assert.equal((await direct(b,'wisata','confirm')).status,409);
+ const b2=await rental(),ticket2=(await search(b2,'wisata')).data.offers[0];
+ assert.equal((await direct(b2,'wisata','hold',{offerKey:ticket2.offerKey,consent:true,email:'fixture@example.invalid'})).status,200);
+ const paid=await direct(b2,'wisata','confirm');assert.equal(paid.data.order.state,'reserved');assert.equal(paid.data.order.paymentState,'paid');
+ const b3=await rental(),room3=(await search(b3,'hotel')).data.offers[0];h.rejectNext();
+ const rejected=await direct(b3,'hotel','hold',{offerKey:room3.offerKey,consent:true});assert.equal(rejected.status,409,JSON.stringify(rejected.data));
+ assert.equal((await direct(b3,'hotel','status')).data.order.state,'rejected');
+ console.log('PASS local Worker/D1 + isolated provider fixtures: gate, booking token/origin, consent, price cache, unknown replay, shared reference, confirm/release, payment and rejection.');
+}finally{
+ await Promise.all([h,w].map(f=>new Promise(resolve=>f.server.close(resolve))));
+}
+
+// When CI supplies the pinned Hotel candidate, replace the mock Hotel server
+// with the real worker module and a disposable SQLite D1 adapter.
+if(process.env.LOCAL_QA_HOTEL_SOURCE){
+ const dir=resolve(process.env.LOCAL_QA_HOTEL_SOURCE);
+ const {default:worker}=await import(pathToFileURL(resolve(dir,'src/worker.mjs')).href);
+ const db=new DatabaseSync(':memory:');
+ db.exec(readFileSync(resolve(dir,'db/schema.sql'),'utf8'));
+ db.exec(readFileSync(resolve(dir,'db/seed.sql'),'utf8'));
+ db.prepare('INSERT INTO api_clients(name,token_hash,token_prefix) VALUES(?,?,?)')
+   .run('transport-fixture',createHash('sha256').update(tokenFor('hotel')).digest('hex'),'local-test');
+ const D1={prepare(sql){return{bind(...args){const s=db.prepare(sql);return{
+   first:async()=>s.get(...args)||null,all:async()=>({results:s.all(...args)}),
+   run:async()=>{const r=s.run(...args);return{meta:{changes:Number(r.changes),last_row_id:Number(r.lastInsertRowid)}};}
+ };}};},async batch(stmts){db.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}};
+ const env={DB:D1,LODGING_INTEROP_ENABLED:'true',LODGING_OFFER_SIGNING_KEY:'local-fixture-only-lodging-signing-key'};
+ const server=createServer(async(req,res)=>{
+   try{
+     let body='';for await(const chunk of req)body+=chunk;
+     const headers=new Headers();for(const [k,val] of Object.entries(req.headers)){if(typeof val==='string')headers.set(k,val);}
+     const request=new Request('http://127.0.0.1:8790'+req.url,{method:req.method,headers,...(body?{body}:{})});
+     const result=await worker.fetch(request,env,{waitUntil:p=>p.catch(()=>{})});
+     res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());
+   }catch(e){console.error('Real Hotel fixture error:',e.message);res.writeHead(500,{'Content-Type':'application/json'});res.end('{"code":"FIXTURE_FAILURE"}');}
+ });
+ await new Promise((resolve,reject)=>server.listen(8790,'127.0.0.1',resolve).on('error',reject));
+ try{
+   const b=await rental();
+   const found=await search(b,'hotel');assert.equal(found.status,200,JSON.stringify(found.data));assert.ok(found.data.offers.length);
+   const offer=found.data.offers[0],payload={offerKey:offer.offerKey,consent:true};
+   const held=await direct(b,'hotel','hold',payload);assert.equal(held.status,200,JSON.stringify(held.data));assert.equal(held.data.order.state,'held');
+   const confirmed=await direct(b,'hotel','confirm');assert.equal(confirmed.status,200,JSON.stringify(confirmed.data));assert.equal(confirmed.data.order.state,'reserved');
+   assert.equal(confirmed.data.order.paymentState,'unpaid');assert.match(confirmed.data.order.voucherCode,/^HB-[A-F0-9]{16}$/);
+   assert.equal((await direct(b,'hotel','confirm')).data.order.voucherCode,confirmed.data.order.voucherCode);
+   const saved=db.prepare('SELECT * FROM lodging_holds WHERE external_ref=?').get(confirmed.data.order.externalRef);
+   assert.equal(saved.state,'reserved');assert.equal(saved.customer_name,null);assert.equal(saved.customer_phone,null);
+   assert.equal(db.prepare('SELECT COUNT(*) n FROM bookings WHERE id=?').get(confirmed.data.order.voucherCode).n,1);
+   const lookup=await call('/api/v1/rentals/lookup',{bookingId:b.bookingId,customerPhone:'080000000000'});
+   assert.equal(lookup.status,200,JSON.stringify(lookup.data));assert.equal(lookup.data.addonOrders[0].voucherCode,confirmed.data.order.voucherCode);
+   assert.equal(lookup.data.accessToken,undefined);assert.equal(lookup.data.customerPhone,undefined);
+   const b2=await rental(),offer2=(await search(b2,'hotel')).data.offers[0];
+   const h2=await direct(b2,'hotel','hold',{offerKey:offer2.offerKey,consent:true});assert.equal(h2.status,200,JSON.stringify(h2.data));
+   const released=await direct(b2,'hotel','release');assert.equal(released.data.order.state,'cancelled');
+   assert.equal(db.prepare('SELECT state FROM lodging_holds WHERE external_ref=?').get(released.data.order.externalRef).state,'cancelled');
+   console.log('PASS actual JogjaStay lodging source + actual Rust Worker HTTP: hold, confirm, replay, release, persisted voucher and masked lookup; disposable databases only.');
+ }finally{await new Promise(resolve=>server.close(resolve));db.close();}
+}

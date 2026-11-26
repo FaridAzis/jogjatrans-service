@@ -13,6 +13,7 @@ const expectedCode='RT-AAAAAAAAAA';
 const masked={
  bookingId:expectedCode,vehicleName:'Honda Brio',startDate:'2026-12-01',endDate:'2026-12-03',
  totalPrice:600000,status:'confirmed',paymentMethod:'transfer_on_pickup',paymentState:'unpaid',
+ addonOrders:[{provider:'hotel',state:'reserved',paymentState:'unpaid',voucherCode:'HB-FIXTURE',name:'Kamar fixture',totalPrice:120000}],
  addonInterests:{region:'Sleman',hotelId:'HOTEL-1',hotelName:'Hotel Contoh',wisata:[{id:101,name:'Wisata Contoh'}]}
 };
 await page.route('**/static/v2.js*',route=>route.fulfill({
@@ -50,6 +51,8 @@ try{
  assert.match(summary,/Hotel Contoh/);
  assert.match(summary,/Wisata Contoh/);
  assert.match(summary,/Pilihan tersimpan/);
+ assert.match(summary,/Status pesanan tambahan terakhir/);
+ assert.match(summary,/HB-FIXTURE/);
  assert.doesNotMatch(summary,/\+62 812|private-token|Penguji/i);
  const links=await page.locator('#lookupResult a.saved-partner-link').evaluateAll(els=>els.map(x=>x.href));
  assert.equal(links.length,2,'Saved hotel and wisata each have a clear next action');

@@ -1,0 +1,13 @@
+# Phase 2 direct add-on consumer candidate (not activated)
+
+The official master YAML and checker were not supplied in the original ZIP. PR_TRANSPORTASI.md places Phase 2 after successful cross-service staging checks; do not activate this candidate on public staging or production before that gate.
+
+- Existing rental options route has a feature-gated private directAction branch. No new public interoperability endpoint; legacy interest selection and payment remain unchanged. The browser displays direct checkout only when the provider is configured and capabilities report the expected durable contract.
+- Signed provider offers are validated and cached per rental. No client price is trusted. Explicit consent and only the provider's required contact fields are forwarded.
+- Additive D1 journal in db/phase2-addon-journal.sql stores stable shared externalRef, stable per-provider action keys, immutable offer/request fingerprint, provider hold ID, action intent, status and voucher. No new raw contact data. CAS and dispatch lease serialize competing actions; timeout retains the original intent. Only an unambiguous first-send rejection may terminate a creating order. Later uncertain retries never create a new reference.
+- Read-only Cek Booking displays last recorded add-on status without private token or partner credentials. No provider writes.
+- Candidate direct purchase is one order per provider per rental. Legacy selection of up to three destinations and partner handoffs remains unchanged. No silent replacement of rejected/expired/released orders. Further rebooking or multi-destination direct order semantics require agreement against the missing master contract.
+- Production/staging requires explicit INTEROP_CROSS_TEST_APPROVED=true and HOTEL_DIRECT_BOOKING_ENABLED / WISATA_DIRECT_BOOKING_ENABLED with scoped tokens and exact configured origins. Wisata staging origin has not been supplied. Never fall back from staging to production.
+- Loopback-only fixture mode is pinned to 127.0.0.1 ports 8790/8791, and is never enabled in deployed environments. Fixtures exercise real Rust Worker, local D1, mock providers, consent, price cache, replay, confirm, release, and definite rejection.
+
+Pending after team gate: authoritative YAML/checker/scenarios and actual approved partner origins/credentials; apply additive migration to isolated staging; exercise actual cross-provider and browser checkout on staging; only then merge/enable and deploy approved functionality. The journal migration is not applied to deployed D1s. Fixture results are not official Contract 0.2 certification.
