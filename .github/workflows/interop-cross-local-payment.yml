@@ -1,0 +1,92 @@
+name: Verify payment of an already reserved rental through actual local providers
+on:
+  push:
+    branches: [ops/verify-existing-rental-pay-20261127]
+    paths: ['.github/workflows/interop-cross-local-payment.yml']
+permissions:
+  contents: read
+jobs:
+  cross-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: 97e81ff0de05bfa2196de66104541897fa2400b6
+          path: hotel
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: b23261a407ac0c59224d020380c16fcd38c35851
+          path: transport
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install Rust build tool
+        run: cargo install worker-build --version 0.8.7 --locked
+      - name: Build provider locally (no deploy)
+        working-directory: transport
+        run: |
+          npm install --no-audit --no-fund
+          worker-build --release
+      - name: Run cross-provider checkout against disposable inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATE=$(mktemp -d)
+          LOG=$(mktemp)
+          PID=
+          cleanup() {
+            if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; fi
+            rm -rf "$STATE" "$LOG" transport/.wrangler-cross.toml
+          }
+          trap cleanup EXIT
+          export LOCAL_QA_INTEROP_HOTEL_TOKEN="local-cross-fixture-hotel-partner-token"
+          (
+            cd transport
+            sed '/^\[\[services\]\]/,/^$/d' wrangler.toml > .wrangler-cross.toml
+            npx wrangler d1 execute jogjatrans-db --config .wrangler-cross.toml --local --persist-to "$STATE" --file=db/schema.sql
+          )
+          (
+            cd transport
+            exec npx wrangler dev --config .wrangler-cross.toml --local --ip 127.0.0.1 --port 8787 --persist-to "$STATE" --var "INTEROP_PARTNER_HOTEL_TOKEN:$LOCAL_QA_INTEROP_HOTEL_TOKEN" --var "INTEROP_OFFER_SIGNING_KEY:local-only-cross-provider-signing-key" --var "INTEROP_SIMULATED_PAYMENT_ENABLED:true"
+          ) > "$LOG" 2>&1 &
+          PID=$!
+          READY=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8787/api/v1/health >/dev/null 2>&1; then READY=1; break; fi
+            if ! kill -0 "$PID" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then cat "$LOG"; exit 1; fi
+          cd hotel
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          let s=fs.readFileSync('test/interop-cross-local.mjs','utf8');
+          const before=",...(paidMode?{payNow:true}:{})";
+          if(!s.includes(before))throw Error('Missing fixture marker');
+          s=s.replace(before,'');
+          s=s.replace("assert.equal(confirmed.data.paymentState,paidMode?'paid':'unpaid');assert.equal(first.data.rentalInterop.voucher.paymentState,paidMode?'paid':'unpaid');","assert.equal(confirmed.data.paymentState,'unpaid');assert.equal(first.data.rentalInterop.voucher.paymentState,'unpaid');");
+          const mark="assert.equal(confirmed.data.externalRef,journal.external_ref);";
+          if(!s.includes(mark))throw Error('Missing provider check');
+          s=s.replace(mark,mark+`
+          const payPath='/hotel-bookings/'+first.data.bookingId+'/rental-pay';
+          const payment={method:'simulated',consent:true,expectedTotalPrice:offer.totalPrice},headers={'X-Booking-Email':encodeURIComponent(hotel.guestEmail)};
+          const result=await call(payPath,{method:'POST',body:payment,headers});
+          assert.equal(result.status,200,JSON.stringify(result.data));
+          assert.equal(result.data.voucher.paymentState,'paid');
+          assert.equal(result.data.voucher.bookingId,first.data.rentalInterop.voucher.bookingId);
+          assert.equal((await call(payPath,{method:'POST',body:payment,headers})).data.voucher.paymentState,'paid');
+          const paid=await provider('holds/'+journal.hold_id);assert.equal(paid.data.paymentState,'paid');
+          assert.equal(paid.data.voucher.bookingId,confirmed.data.voucher.bookingId);
+          console.log('PASS actual provider payment after reservation, same rental ID, no duplicate');
+          `);
+          fs.writeFileSync('test/interop-cross-local.mjs',s);
+          JS
+          LOCAL_QA_SIMULATED_PAYMENT=true LOCAL_TRANSPORT_BASE_URL=http://127.0.0.1:8787 node test/interop-cross-local.mjs
