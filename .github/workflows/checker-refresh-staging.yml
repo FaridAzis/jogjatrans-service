@@ -1,0 +1,145 @@
+name: Re-run the updated official checker against existing staging providers
+on:
+  push:
+    branches: [ops/offer-shape-staging-20261127]
+    paths: ['.github/workflows/checker-refresh-staging.yml']
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  checker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: eb4d31131386c863d0fda2b84b5c1923c1231c91
+          path: transport
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: ae97e4ffe23f70c95d96b33d15ec632c794bc6da
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install exact checker dependencies only
+        run: |
+          (cd transport/tools && npm ci --no-audit --no-fund)
+          (cd hotel/tools && npm ci --no-audit --no-fund)
+      - name: Run the unmodified official checker against both deployed staging providers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {randomBytes,randomUUID,createHash} from 'node:crypto';
+          import {spawnSync} from 'node:child_process';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID);
+          const auth={Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};
+          const prod=new Set(['0f30817f-8752-4c67-8864-77565c5335c0','f125d151-21c3-4867-a0b8-bb3b01f90095']);
+          async function cf(path,method='GET',body){
+            const res=await fetch(root+path,{method,headers:{...auth,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error'});
+            const j=await res.json();if(!res.ok||!j.success)throw Error('Cloudflare stage operation failed: '+method+' '+path+' '+res.status);
+            return j.result;
+          }
+          const cfg={};
+          for(const [folder,name] of [['transport','jogjatrans-interop-02'],['hotel','jogjastay-interop-02']]){
+            const dbName=name+'-demo-db';
+            const matches=(await cf('/d1/database?name='+dbName)).filter(d=>d.name===dbName);
+            assert.equal(matches.length,1);
+            const id=matches[0].uuid;
+            assert.ok(!prod.has(id));
+            const bindings=(await cf('/workers/scripts/'+name+'/settings')).bindings;
+            assert.ok(bindings.some(b=>b.name==='DB'&&b.type==='d1'&&b.id===id));
+            cfg[folder]={name,d1_databases:[{database_name:dbName,database_id:id}],bindings};
+          }
+          const sha=b=>createHash('sha256').update(b).digest('hex');
+          for(const folder of ['transport','hotel']){
+            assert.equal(sha(readFileSync(folder+'/interop-contract.yaml')),'4e08b7735689aabf76661ac52b222c3e7a7ad54bd568ef1b5ba98610e1170b6f');
+            assert.equal(sha(readFileSync(folder+'/tools/interop-contract-check.mjs')),'776bbcb7955982134a558b1a8919937cf4b5f65cdff648a1e88ab588df5878ac');
+          }
+          async function query(folder,sql,params=[]){
+            const result=await cf('/d1/database/'+cfg[folder].d1_databases[0].database_id+'/query','POST',{sql,params});
+            if(!result?.[0]?.success)throw Error('Stage D1 query failed');
+            return result[0].results;
+          }
+          const tokens=()=>[randomBytes(32).toString('base64url'),randomBytes(32).toString('base64url')];
+          const t=tokens(),h=tokens(),clients=h.map(token=>({name:'official-qa-'+randomUUID(),token}));
+          for(const token of [...t,...h])console.log('::add-mask::'+token);
+          const tNames=['INTEROP_CHECKER_A_TOKEN','INTEROP_CHECKER_B_TOKEN'];
+          const createdSecrets=[],createdClients=[];
+          function run(folder,entity,values){
+            const base='https://'+cfg[folder].name+'.jogjawisata.workers.dev';
+            assert.ok(['https://jogjatrans-interop-02.jogjawisata.workers.dev','https://jogjastay-interop-02.jogjawisata.workers.dev'].includes(base));
+            const day=new Date(Date.now()+120*86400000).toISOString().slice(0,10);
+            const r=spawnSync('node',['tools/interop-contract-check.mjs','--base',base,'--token',values[0],'--token2',values[1],'--entity',entity,'--region','diy:kabupaten-sleman','--start',day,'--confirm'],{cwd:folder,encoding:'utf8',timeout:180000});
+            const output=(r.stdout||'')+'\n'+(r.stderr||'');
+            for(const token of values)assert.ok(!output.includes(token),'Unexpected token in checker output');
+            console.log(output);
+            return r.status===0&&/26 passed, 0 failed, 0 skipped against /.test(output);
+          }
+          let passedT=false,passedH=false;
+          try{
+            assert.ok(cfg.transport.bindings.some(b=>b.name==='INTEROP_STAGING_CHECKER_ENABLED'&&b.text==='true'));
+            for(const name of tNames)assert.ok(!cfg.transport.bindings.some(b=>b.name===name),'Previous checker token exists; review before replacing');
+            for(let i=0;i<tNames.length;i++){
+              await cf('/workers/scripts/'+cfg.transport.name+'/secrets','PUT',{name:tNames[i],text:t[i],type:'secret_text'});
+              createdSecrets.push(tNames[i]);
+            }
+            for(const {name,token} of clients){
+              await query('hotel','INSERT INTO api_clients(name,token_hash,token_prefix) VALUES(?,?,?)',[name,sha(token),'official-qa']);
+              createdClients.push(name);
+            }
+            // Wait only for authenticated read-only readiness after staging deployment and secret provisioning.
+            // The official checker itself is not modified or retried.
+            async function ready(folder,values){
+              const base='https://'+cfg[folder].name+'.jogjawisata.workers.dev/api/v1/interop';
+              const expected=folder==='transport'?'transport':'hotel';
+              const entity=folder==='transport'?'vehicle_rental':'lodging';
+              const date=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
+              const qs=new URLSearchParams({startDate:date(120),endDate:date(121),entityType:entity,regionId:'diy:kabupaten-sleman'});
+              for(let i=0;i<30;i++){
+                let ok=true;
+                for(const token of values){
+                  try{
+                    const opts={headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)};
+                    const cap=await fetch(base+'/capabilities',opts),c=await cap.json();
+                    if(cap.status!==200||c.contract!=='0.2.0'||c.provider!==expected||c.holds!==true){console.log(folder+' readiness capabilities HTTP '+cap.status+' code '+(c.code||'none'));ok=false;continue;}
+                    const res=await fetch(base+'/offers?'+qs,opts),o=await res.json();
+                    if(res.status!==200||!o.offers?.length||!o.generatedAt||!o.offers.every(x=>typeof x.description==='string'&&Object.hasOwn(x,'imageUrl')&&Object.hasOwn(x,'regionId')&&x.attributes)){console.log(folder+' readiness offers HTTP '+res.status+' count '+(o.offers?.length||0));ok=false;}
+                  }catch(e){console.log(folder+' readiness request failed');ok=false;}
+                }
+                if(ok){console.log(folder+' authenticated readiness confirmed for both tokens');return true;}
+                await new Promise(r=>setTimeout(r,5000));
+              }
+              return false;
+            }
+            const readyT=await ready('transport',t),readyH=await ready('hotel',h);
+            console.log('Readiness result transport='+readyT+' hotel='+readyH);
+            passedT=run('transport','vehicle_rental',t);
+            passedH=run('hotel','lodging',h);
+            assert.ok(passedT&&passedH,'Official checker must report 26/26 with zero skips for both providers');
+          }finally{
+            // Preserve all records; cancel only the synthetic bookings/holds of dedicated checker identities.
+            // Never change a real partner credential or production database.
+            for(const name of createdClients){
+              await query('hotel',"UPDATE bookings SET status='cancelled' WHERE source=? AND status='confirmed'",[name]);
+              await query('hotel',"UPDATE lodging_holds SET state='cancelled',customer_phone=NULL,customer_name=NULL WHERE state='awaiting_payment' AND partner_id IN(SELECT id FROM api_clients WHERE name=?)",[name]);
+              await query('hotel','UPDATE api_clients SET active=0 WHERE name=?',[name]);
+            }
+            if(createdSecrets.length){
+              await query('transport',"UPDATE rental_bookings SET status='cancelled' WHERE status IN ('recorded','contacted','confirmed') AND booking_id IN(SELECT booking_id FROM interop_holds WHERE partner_id IN ('checker_a','checker_b') AND external_ref LIKE 'CT-%')");
+              await query('transport',"UPDATE interop_holds SET state='cancelled',customer_name=NULL,customer_phone=NULL WHERE state='awaiting_payment' AND partner_id IN ('checker_a','checker_b') AND external_ref LIKE 'CT-%'");
+            }
+            for(const name of createdSecrets)await cf('/workers/scripts/'+cfg.transport.name+'/secrets/'+name,'DELETE');
+          }
+          console.log('PASS: both official checkers 26/26, temporary identities revoked, synthetic staging bookings retained as cancelled; no production writes.');
+          JS
