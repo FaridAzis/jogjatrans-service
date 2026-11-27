@@ -9,13 +9,14 @@ struct RentalOptionsRow{
     payment_method:String,
     payment_status:String,
     paid_at:Option<String>,
+    paid_by:Option<String>,
     addon_region:Option<String>,
     addon_hotel_id:Option<String>,
     addon_hotel_name:Option<String>,
     addon_wisata:String,
 }
 async fn rental_options_row(db:&D1Database,id:&str)->Result<Option<RentalOptionsRow>>{
-    db.prepare("SELECT payment_method,payment_status,paid_at,addon_region,addon_hotel_id,addon_hotel_name,addon_wisata FROM rental_booking_options WHERE booking_id=?1 LIMIT 1")
+    db.prepare("SELECT payment_method,payment_status,paid_at,paid_by,addon_region,addon_hotel_id,addon_hotel_name,addon_wisata FROM rental_booking_options WHERE booking_id=?1 LIMIT 1")
       .bind(&[d1val(id)])?.first::<RentalOptionsRow>(None).await
 }
 async fn ensure_rental_payment(db:&D1Database,id:&str,method:&str)->Result<()>{
@@ -29,6 +30,7 @@ async fn rental_booking_public(db:&D1Database,row:&RentalBookingRow,include_toke
         value["paymentMethod"]=json!(o.payment_method);
         value["paymentState"]=json!(o.payment_status);
         value["paymentVerifiedAt"]=json!(o.paid_at);
+        value["paymentChannel"]=json!(if o.payment_status=="paid"&&o.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"});
         value["addonInterests"]=json!({"region":o.addon_region,"hotelId":o.addon_hotel_id,
             "hotelName":o.addon_hotel_name,
             "wisata":serde_json::from_str::<Value>(&o.addon_wisata).unwrap_or(json!([]))});

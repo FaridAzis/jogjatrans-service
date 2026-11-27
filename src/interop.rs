@@ -73,6 +73,20 @@ fn interop_offer_parse(key:&str,partner:&str,id:&str)->Option<(RentalVehicle,Str
     if expiry<=interop_now()||total!=rental_price(v,days,driver)||(driver&&v.kind!="mobil"){return None;}
     Some((v,start,end,driver,total,days))
 }
+fn interop_payment_enabled(env:&Env)->bool{
+    env.var("INTEROP_SIMULATED_PAYMENT_ENABLED").ok().is_some_and(|v|v.to_string()=="true")
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InteropPayment { method:String, reference:String, amount:i64 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InteropConfirmPayment { payment:InteropPayment }
+#[derive(Deserialize)]
+struct InteropPaymentReceipt { reference:String, amount:i64, confirm_key:String }
+async fn interop_payment_receipt(db:&D1Database,id:&str)->Result<Option<InteropPaymentReceipt>>{
+    db.prepare("SELECT reference,amount,confirm_key FROM interop_simulated_payments WHERE hold_id=?1").bind(&[d1val(id)])?.first::<InteropPaymentReceipt>(None).await
+}
 fn interop_key(req:&Request)->Option<String>{
     let k=req.headers().get("Idempotency-Key").ok()??;
     if (16..=100).contains(&k.len())&&k.bytes().all(|x|x.is_ascii_alphanumeric()||x==b'-'||x==b'_'){Some(k)}else{None}
@@ -83,7 +97,8 @@ async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
     let db=env.d1("DB")?;
     // A missing schema must fail closed rather than advertise usable holds.
     db.prepare("SELECT hold_id FROM interop_holds LIMIT 1").first::<Value>(None).await?;
-    Response::from_json(&json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"optionalCustomerFields":["email"],"maxQuantity":1,"paymentSupported":false}))
+    let pay=interop_payment_enabled(&env)&&db.prepare("SELECT hold_id FROM interop_simulated_payments LIMIT 1").first::<Value>(None).await.is_ok();
+    Response::from_json(&json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"optionalCustomerFields":["email"],"maxQuantity":1,"paymentSupported":pay,"paymentMode":if pay{"simulated"}else{"none"}}))
 }
 async fn interop_offers(req:Request,env:Env)->Result<Response>{
     let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
@@ -160,7 +175,12 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
         if let Some(b)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1").bind(&[d1val(&r.booking_id)])?.first::<RentalBookingRow>(None).await?{
             fulfillment=b.status.clone();if b.status=="cancelled"{state="cancelled".into();}
             if let Some(o)=rental_options_row(db,&r.booking_id).await?{payment=o.payment_status;}
-            voucher=json!({"code":r.booking_id,"note":"Payment at pickup; staff confirms vehicle assignment separately.","bookingId":r.booking_id,"vehicleId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"paymentInstruction":"Payment at pickup; staff confirms vehicle assignment separately."});
+            let mut channel="pickup";
+            if payment=="paid"{
+                if let Some(o)=rental_options_row(db,&r.booking_id).await?{if o.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){channel="partner_simulated";}}
+            }
+            let note=if channel=="partner_simulated"{"Simulated partner payment recorded; staff confirms vehicle assignment separately."}else if payment=="paid"{"Payment recorded by staff; vehicle assignment is separate."}else{"Payment at pickup; staff confirms vehicle assignment separately."};
+            voucher=json!({"code":r.booking_id,"note":note,"bookingId":r.booking_id,"vehicleId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"paymentInstruction":note,"paymentChannel":channel});
         }else{return Err(Error::RustError("Reserved hold without linked booking".into()));}
     }
     let mut result=json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher});
@@ -202,17 +222,43 @@ async fn interop_create(mut req:Request,env:Env)->Result<Response>{
     }
     error(409,"NOT_AVAILABLE","Vehicle unavailable.")
 }
-async fn interop_action(req:Request,env:Env,id:&str,action:&str)->Result<Response>{
+async fn interop_action(mut req:Request,env:Env,id:&str,action:&str)->Result<Response>{
     let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
     if action!="get"&&interop_key(&req).is_none(){return error(400,"IDEMPOTENCY_REQUIRED","Valid Idempotency-Key required.");}
     let db=env.d1("DB")?;
     let Some(old)=interop_read(&db,&partner,id).await? else{return error(404,"NOT_FOUND","Hold not found.");};
     let now=now_iso();
     if action=="confirm"{
+        // Optional, capability-gated simulation extension matching Wisata's confirm shape.
+        // Existing empty-body confirmations remain unpaid and preserve the official six routes.
+        let confirm_key=interop_key(&req).unwrap_or_default();
+        let raw=req.bytes().await?;
+        if raw.len()>MAX_BODY{return error(413,"TOO_LARGE","Request too large.");}
+        let mut requested:Option<InteropPayment>=None;
+        if !raw.is_empty(){
+            let Ok(value)=serde_json::from_slice::<Value>(&raw) else{return error(400,"BAD_JSON","Invalid confirmation.");};
+            if value!=json!({}){
+                let Ok(input)=serde_json::from_value::<InteropConfirmPayment>(value) else{return error(400,"INVALID_PAYMENT","Invalid simulated payment.");};
+                if !interop_payment_enabled(&env){return error(503,"INTEROP_NOT_CONFIGURED","Simulated partner payment is not enabled.");}
+                let pay=input.payment;
+                if pay.method!="simulated"||pay.amount!=old.total_price||pay.reference.len()<16||pay.reference.len()>100||!pay.reference.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){
+                    return error(400,"INVALID_PAYMENT","Payment must match the hold price and use a valid simulation reference.");
+                }
+                requested=Some(pay);
+            }
+        }
+        if let Some(pay)=&requested{
+            if let Some(receipt)=interop_payment_receipt(&db,id).await?{
+                if receipt.reference!=pay.reference||receipt.amount!=pay.amount||receipt.confirm_key!=confirm_key{return error(409,"IDEMPOTENCY_CONFLICT","Simulated payment reference already recorded.");}
+            }
+            // A confirmed but unpaid reservation can be paid later by its owning partner.
+            // The receipt insert below checks the active booking and unpaid state atomically.
+        }
         // D1 batch is atomic. Only a live awaiting hold can transition, and its booking
         // uses the preallocated unique ID. The inventory view then counts the booking, not the hold.
-        let a=db.prepare("UPDATE interop_holds SET state='reserved',updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms>CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
-          .bind(&[d1val(&now),d1val(id),d1val(&partner)])?;
+        let cutoff=interop_now();
+        let a=db.prepare("UPDATE interop_holds SET state='reserved',updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms>?4")
+          .bind(&[d1val(&now),d1val(id),d1val(&partner),d1num(cutoff)])?;
         let token=gen_token();
         let b=db.prepare("INSERT INTO rental_bookings(booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,status,created_at)
             SELECT booking_id,?1,'interop-'||hold_id,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,'recorded',?2 FROM interop_holds
@@ -223,7 +269,20 @@ async fn interop_action(req:Request,env:Env,id:&str,action:&str)->Result<Respons
           .bind(&[d1val(&now),d1val(id),d1val(&partner)])?;
         let d=db.prepare("UPDATE interop_holds SET customer_name=NULL,customer_phone=NULL WHERE hold_id=?1 AND partner_id=?2 AND state='reserved'")
           .bind(&[d1val(id),d1val(&partner)])?;
-        db.batch(vec![a,b,c,d]).await?;
+        if let Some(pay)=&requested{
+            let receipt=db.prepare("INSERT INTO interop_simulated_payments(hold_id,reference,amount,confirm_key,created_at) SELECT hold_id,?1,?2,?3,?4 FROM interop_holds h WHERE hold_id=?5 AND partner_id=?6 AND ((state='awaiting_payment' AND expires_at_ms>?7) OR (state='reserved' AND EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_booking_options o ON o.booking_id=b.booking_id WHERE b.booking_id=h.booking_id AND b.status IN ('recorded','confirmed') AND o.payment_status='unpaid'))) ON CONFLICT(hold_id) DO NOTHING")
+                .bind(&[d1val(&pay.reference),d1num(pay.amount),d1val(&confirm_key),d1val(&now),d1val(id),d1val(&partner),d1num(cutoff)])?;
+            // The receipt and reservation commit together; do not update unrelated or previously unpaid bookings.
+            let paid=db.prepare("UPDATE rental_booking_options SET payment_status='paid',paid_at=?1,paid_by=?2,updated_at=?1 WHERE payment_status='unpaid' AND booking_id IN (SELECT h.booking_id FROM interop_holds h JOIN interop_simulated_payments p ON p.hold_id=h.hold_id WHERE h.hold_id=?3 AND h.partner_id=?4 AND h.state='reserved' AND p.reference=?5 AND p.confirm_key=?6 AND EXISTS(SELECT 1 FROM rental_bookings b WHERE b.booking_id=h.booking_id AND b.status IN ('recorded','confirmed')))")
+                .bind(&[d1val(&now),d1val(&format!("interop:{}",partner)),d1val(id),d1val(&partner),d1val(&pay.reference),d1val(&confirm_key)])?;
+            db.batch(vec![receipt,a,b,c,paid,d]).await?;
+            if let Some(row)=interop_read(&db,&partner,id).await?{
+                if row.state=="reserved"{
+                    let stored=interop_payment_receipt(&db,id).await?;
+                    if !stored.is_some_and(|p|p.reference==pay.reference&&p.amount==pay.amount&&p.confirm_key==confirm_key){return error(409,"IDEMPOTENCY_CONFLICT","Reservation was confirmed with different payment terms.");}
+                }
+            }
+        }else{db.batch(vec![a,b,c,d]).await?;}
     }else if action=="release"{
         if old.state=="reserved"{return error(409,"ALREADY_CONFIRMED","Confirmed hold cannot be released.");}
         db.prepare("UPDATE interop_holds SET state='cancelled',customer_name=NULL,customer_phone=NULL,updated_at=?1 WHERE hold_id=?2 AND partner_id=?3 AND state='awaiting_payment' AND expires_at_ms>CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)")
