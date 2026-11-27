@@ -1,0 +1,160 @@
+name: Release combined room and partner payment
+on:
+  push:
+    branches: [ops/release-combined-hotel-payment-20261127]
+    paths: ['.github/workflows/release-interop-main.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-main-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Require successful cross-provider CI and Transport activation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for item in "FaridAzis/jogjastay-hotel-service 45981490493 8c4a5ff502178405541a4e865cfdc969448f34a2" "FaridAzis/jogjatrans-service 45981618861 c14a6ef66bb1a8eeb9202cc4a31cea4c394ad867"; do
+            read -r repo run sha <<< "$item"
+            ready=0
+            for i in $(seq 1 120); do
+              result=$(gh api "repos/$repo/actions/runs/$run" --jq '.status+" "+(.conclusion//"pending")+" "+.head_sha')
+              if [ "$result" = "completed success $sha" ]; then ready=1; break; fi
+              if [[ "$result" == completed* ]]; then echo "Required workflow did not pass: $repo/$run"; exit 1; fi
+              sleep 5
+            done
+            test "$ready" -eq 1
+          done
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: cb07b738d4afe16c8e40adaf891cd67391bd2cfa
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify merged Hotel source
+        working-directory: hotel
+        run: |
+          test "$(git rev-parse HEAD)" = cb07b738d4afe16c8e40adaf891cd67391bd2cfa
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)"
+          npm ci --no-audit --no-fund
+          npm run check
+      - name: Reproduce reported checkout and verify room-only fallback before production
+        working-directory: hotel
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+          node test/interop-consumer-browser-smoke.mjs
+      - name: Verify original targets, apply additive ticket journal and deploy Hotel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: hotel
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const cfg=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          if(cfg.name!=='jogjastay-hotel-service'||cfg.d1_databases.length!==1||cfg.d1_databases[0].database_id!=='f125d151-21c3-4867-a0b8-bb3b01f90095'||cfg.services?.find(x=>x.binding==='TRANSPORT_SERVICE')?.service!=='jogjatrans-service')throw Error('Unexpected Hotel configuration');
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/';
+          async function settings(name,id){
+            const r=await fetch(root+name+'/settings',{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});
+            const j=await r.json();if(!r.ok||!j.success||!j.result.bindings?.some(b=>b.name==='DB'&&b.type==='d1'&&b.id===id))throw Error('Unexpected existing D1 binding for '+name);
+            return new Set(j.result.bindings.map(b=>b.name));
+          }
+          const t=await settings('jogjatrans-service','0f30817f-8752-4c67-8864-77565c5335c0'),h=await settings('jogjastay-hotel-service','f125d151-21c3-4867-a0b8-bb3b01f90095');
+          const installed=[t.has('INTEROP_PARTNER_HOTEL_TOKEN'),t.has('INTEROP_OFFER_SIGNING_KEY'),h.has('TRANSPORT_PARTNER_TOKEN')];
+          if(!installed.every(Boolean))throw Error('Existing partner bindings unavailable');
+          cfg.vars={...cfg.vars,TRANSPORT_INTEROP_ENABLED:'true',TRANSPORT_SIMULATED_PAYMENT_ENABLED:'true',LODGING_INTEROP_ENABLED:'false',WISATA_INTEROP_CHECKOUT_ENABLED:'false'};
+          console.log('Wisata payment remains disabled pending official token and cross-provider verification.');
+          fs.writeFileSync('wrangler.release.jsonc',JSON.stringify(cfg,null,2));
+          console.log('Original Worker and D1 bindings verified. Existing customer records will be retained.');
+          JS
+          npx wrangler d1 execute jogjastay-db --config wrangler.release.jsonc --remote --file=db/migrations/004_wisata_checkout.sql
+          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main cb07b738d4afe16c8e40adaf891cd67391bd2cfa"
+      - name: Verify production actually serves new checkout HTML, JavaScript and CSS
+        working-directory: hotel
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const base='https://jogjastay-hotel-service.jogjawisata.workers.dev';
+          const paths=[['/?v=20261127-combined-pay','index.html'],['/app.js?v=20261127-combined-pay','app.js'],['/style.css?v=20261127-combined-pay','style.css']];
+          let matched=false;
+          for(let i=0;i<24;i++){
+            try{
+              for(const [url,file] of paths){
+                const res=await fetch(base+url,{redirect:'error',headers:{'Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});
+                assert.equal(res.status,200);
+                assert.ok(readFileSync('public/'+file).equals(Buffer.from(await res.arrayBuffer())),file+' differs from merged main');
+              }
+              matched=true;break;
+            }catch(e){console.log('Waiting for live checkout assets: '+e.message);await new Promise(r=>setTimeout(r,5000));}
+          }
+          assert.ok(matched,'New checkout assets not verified');
+          console.log('PASS: production index.html, app.js and style.css exactly match merged main; versioned URLs changed.');
+          JS
+      - name: Verify original sites and active Contract 0.2 (no production bookings)
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const H='https://jogjastay-hotel-service.jogjawisata.workers.dev',T='https://jogjatrans-service.jogjawisata.workers.dev';
+          async function call(base,p){
+            const r=await fetch(base+'/api/v1'+p,{redirect:'error',signal:AbortSignal.timeout(15000)});
+            return {status:r.status,data:await r.json()};
+          }
+          let cap;
+          for(let i=0;i<15;i++){
+            try{cap=await call(H,'/interop/rental/capabilities');if(cap.status===200&&cap.data.enabled===true&&cap.data.bookingAvailable===true&&cap.data.paymentAvailable===true)break;}catch{}
+            await new Promise(r=>setTimeout(r,4000));
+          }
+          assert.equal(cap?.data?.bookingAvailable,true,'Hotel-to-Transport capability not ready');
+          assert.equal(cap?.data?.paymentAvailable,true,'Transport simulated payment not ready');
+          const wisata=await call(H,'/interop/wisata/capabilities');
+          assert.equal(wisata.status,200);assert.equal(wisata.data.bookingAvailable,false);
+          assert.equal((await call(H,'/health')).status,200);
+          assert.equal((await call(T,'/health')).status,200);
+          assert.equal((await call(T,'/interop/capabilities')).status,401);
+          const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
+          const qs='?checkIn='+day(30)+'&checkOut='+day(32)+'&type=mobil';
+          const offers=await call(H,'/interop/rental/offers'+qs);
+          assert.equal(offers.status,200,'Offers unavailable');
+          assert.ok(Array.isArray(offers.data.vehicles));
+          assert.ok(offers.data.vehicles.length>0,'No testable catalog offer in selected period');
+          assert.ok(offers.data.vehicles.every(v=>typeof v.offerId==='string'&&v.simulation===true));
+          const app=await fetch(H+'/app.js?v=20261127-combined-pay',{redirect:'error',signal:AbortSignal.timeout(15000)});
+          assert.equal(app.status,200);
+          assert.equal((await call(H,'/interop/capabilities')).status,401);
+          const inventory=await call(H,'/rooms?checkIn='+day(30)+'&checkOut='+day(32));
+          assert.equal(inventory.status,200);
+          assert.ok(inventory.data.some(room=>room.unitsAvailable>0));
+          const code=await app.text();
+          assert.ok(code.includes('/interop/rental/checkout')&&code.includes('openCombinedPayment')&&code.includes('Total pembayaran'),'Old Hotel frontend');
+          assert.equal(code,(await import('node:fs')).readFileSync('hotel/public/app.js','utf8'));
+          console.log('Verified main frontend, Hotel health, protected Transport provider and authenticated live offers');
+          JS
+      - name: Verify Hotel active version, preserved database and disabled lodging gate
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/jogjastay-hotel-service/';
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});const j=await r.json();if(!r.ok||!j.success)throw Error('Cloudflare verification failed: '+r.status);return j.result;}
+          let matched=false;
+          for(let i=0;i<24;i++){
+            const history=await get('deployments'),latest=[...(history.deployments??history)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0];
+            const live=latest?.versions.find(v=>v.percentage===100);
+            if(live){const version=await get('versions/'+live.version_id);if(version.annotations?.['workers/message']==='GitHub main cb07b738d4afe16c8e40adaf891cd67391bd2cfa'){const settings=await get('settings');assert.ok(settings.bindings.some(b=>b.type==='d1'&&b.name==='DB'&&b.id==='f125d151-21c3-4867-a0b8-bb3b01f90095'));assert.ok(settings.bindings.some(b=>b.name==='LODGING_INTEROP_ENABLED'&&b.text==='false'));assert.ok(settings.bindings.some(b=>b.name==='TRANSPORT_SIMULATED_PAYMENT_ENABLED'&&b.text==='true'));console.log('JogjaStay verified main=cb07b738d4afe16c8e40adaf891cd67391bd2cfa traffic=100% original-D1=match lodging-gate=off');matched=true;break;}}
+            await new Promise(r=>setTimeout(r,5000));
+          }
+          assert.ok(matched,'Active Hotel version not confirmed');
+          JS
