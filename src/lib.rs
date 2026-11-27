@@ -697,7 +697,7 @@ async fn rental_lookup_phone(mut req:Request,env:Env)->Result<Response>{
         "startDate":full["startDate"],"endDate":full["endDate"],
         "totalPrice":full["totalPrice"],"status":full["status"],
         "reservationState":full["reservationState"],"paymentMethod":full["paymentMethod"],
-        "paymentState":full["paymentState"],"addonInterests":full["addonInterests"],
+        "paymentState":full["paymentState"],"paymentChannel":full["paymentChannel"],"addonInterests":full["addonInterests"],
         "addonOrders":addon_orders
     }))
 }
@@ -728,7 +728,7 @@ struct StaffSessionRow {username:String}
 #[derive(Deserialize)]
 struct StaffCount {total:i64}
 #[derive(Deserialize)]
-struct StaffRecent {booking_id:String,vehicle_id:String,start_date:String,end_date:String,status:String,total_price:i64,customer_name:String,customer_phone:String,payment_method:Option<String>,payment_status:Option<String>,addon_hotel_name:Option<String>,addon_wisata:Option<String>,addon_region:Option<String>}
+struct StaffRecent {booking_id:String,vehicle_id:String,start_date:String,end_date:String,status:String,total_price:i64,customer_name:String,customer_phone:String,payment_method:Option<String>,payment_status:Option<String>,paid_by:Option<String>,addon_hotel_name:Option<String>,addon_wisata:Option<String>,addon_region:Option<String>}
 fn staff_token(req:&Request)->Result<Option<String>> {
     let cookies=req.headers().get("Cookie")?.unwrap_or_default();
     Ok(cookies.split(';').filter_map(|part|part.trim().strip_prefix("jt_staff=")).find(|v|v.len()==64 && v.bytes().all(|b|b.is_ascii_hexdigit())).map(str::to_string))
@@ -764,13 +764,13 @@ async fn staff_summary(req:Request,env:Env)->Result<Response>{
     let Some(username)=staff_authorized(&db,&token).await? else {return error(401,"UNAUTHORIZED","Sesi staf tidak berlaku. Masuk kembali.");};
     let rental=db.prepare("SELECT COUNT(*) AS total FROM rental_bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
     let transport=db.prepare("SELECT COUNT(*) AS total FROM bookings").first::<StaffCount>(None).await?.map(|r|r.total).unwrap_or(0);
-    let recent=db.prepare("SELECT b.booking_id,b.vehicle_id,b.start_date,b.end_date,b.status,b.total_price,b.customer_name,b.customer_phone,o.payment_method,o.payment_status,o.addon_hotel_name,o.addon_wisata,o.addon_region FROM rental_bookings b LEFT JOIN rental_booking_options o ON o.booking_id=b.booking_id ORDER BY b.created_at DESC LIMIT 20")
+    let recent=db.prepare("SELECT b.booking_id,b.vehicle_id,b.start_date,b.end_date,b.status,b.total_price,b.customer_name,b.customer_phone,o.payment_method,o.payment_status,o.paid_by,o.addon_hotel_name,o.addon_wisata,o.addon_region FROM rental_bookings b LEFT JOIN rental_booking_options o ON o.booking_id=b.booking_id ORDER BY b.created_at DESC LIMIT 20")
         .all().await?.results::<StaffRecent>()?;
     let values=db.prepare("SELECT COALESCE(SUM(CASE WHEN status IN ('recorded','contacted','confirmed') AND end_date >= date('now') THEN total_price ELSE 0 END),0) AS active_value, COALESCE(SUM(CASE WHEN status='confirmed' THEN total_price ELSE 0 END),0) AS confirmed_value, COALESCE(SUM(CASE WHEN status IN ('recorded','contacted','confirmed') AND end_date >= date('now') THEN 1 ELSE 0 END),0) AS active_count FROM rental_bookings")
         .first::<StaffBookingValues>(None).await?.unwrap_or(StaffBookingValues{active_value:0,confirmed_value:0,active_count:0});
     let recent:Vec<Value>=recent.iter().map(|r|json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,
         "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone,
-        "paymentMethod":r.payment_method,"paymentState":r.payment_status,"addonHotelName":r.addon_hotel_name,
+        "paymentMethod":r.payment_method,"paymentState":r.payment_status,"paymentChannel":if r.payment_status.as_deref()==Some("paid")&&r.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"},"addonHotelName":r.addon_hotel_name,
         "addonRegion":r.addon_region,
         "addonWisata":r.addon_wisata.as_ref().and_then(|x|serde_json::from_str::<Value>(x).ok()).unwrap_or(json!([]))})).collect();
     Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
