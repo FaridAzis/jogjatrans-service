@@ -175,8 +175,12 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
         if let Some(b)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1").bind(&[d1val(&r.booking_id)])?.first::<RentalBookingRow>(None).await?{
             fulfillment=b.status.clone();if b.status=="cancelled"{state="cancelled".into();}
             if let Some(o)=rental_options_row(db,&r.booking_id).await?{payment=o.payment_status;}
-            let note=if payment=="paid"{"Simulated payment recorded; staff confirms vehicle assignment separately."}else{"Payment at pickup; staff confirms vehicle assignment separately."};
-            voucher=json!({"code":r.booking_id,"note":note,"bookingId":r.booking_id,"vehicleId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"paymentInstruction":note});
+            let mut channel="pickup";
+            if payment=="paid"{
+                if let Some(o)=rental_options_row(db,&r.booking_id).await?{if o.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){channel="partner_simulated";}}
+            }
+            let note=if channel=="partner_simulated"{"Simulated partner payment recorded; staff confirms vehicle assignment separately."}else if payment=="paid"{"Payment recorded by staff; vehicle assignment is separate."}else{"Payment at pickup; staff confirms vehicle assignment separately."};
+            voucher=json!({"code":r.booking_id,"note":note,"bookingId":r.booking_id,"vehicleId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"paymentInstruction":note,"paymentChannel":channel});
         }else{return Err(Error::RustError("Reserved hold without linked booking".into()));}
     }
     let mut result=json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher});
@@ -246,7 +250,9 @@ async fn interop_action(mut req:Request,env:Env,id:&str,action:&str)->Result<Res
         if let Some(pay)=&requested{
             if let Some(receipt)=interop_payment_receipt(&db,id).await?{
                 if receipt.reference!=pay.reference||receipt.amount!=pay.amount||receipt.confirm_key!=confirm_key{return error(409,"IDEMPOTENCY_CONFLICT","Simulated payment reference already recorded.");}
-            }else if old.state=="reserved"{return error(409,"ALREADY_CONFIRMED","A reservation already confirmed without payment cannot be changed by confirm.");}
+            }
+            // A confirmed but unpaid reservation can be paid later by its owning partner.
+            // The receipt insert below checks the active booking and unpaid state atomically.
         }
         // D1 batch is atomic. Only a live awaiting hold can transition, and its booking
         // uses the preallocated unique ID. The inventory view then counts the booking, not the hold.
@@ -264,10 +270,10 @@ async fn interop_action(mut req:Request,env:Env,id:&str,action:&str)->Result<Res
         let d=db.prepare("UPDATE interop_holds SET customer_name=NULL,customer_phone=NULL WHERE hold_id=?1 AND partner_id=?2 AND state='reserved'")
           .bind(&[d1val(id),d1val(&partner)])?;
         if let Some(pay)=&requested{
-            let receipt=db.prepare("INSERT INTO interop_simulated_payments(hold_id,reference,amount,confirm_key,created_at) SELECT hold_id,?1,?2,?3,?4 FROM interop_holds WHERE hold_id=?5 AND partner_id=?6 AND state='awaiting_payment' AND expires_at_ms>?7 ON CONFLICT(hold_id) DO NOTHING")
+            let receipt=db.prepare("INSERT INTO interop_simulated_payments(hold_id,reference,amount,confirm_key,created_at) SELECT hold_id,?1,?2,?3,?4 FROM interop_holds h WHERE hold_id=?5 AND partner_id=?6 AND ((state='awaiting_payment' AND expires_at_ms>?7) OR (state='reserved' AND EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_booking_options o ON o.booking_id=b.booking_id WHERE b.booking_id=h.booking_id AND b.status IN ('recorded','confirmed') AND o.payment_status='unpaid'))) ON CONFLICT(hold_id) DO NOTHING")
                 .bind(&[d1val(&pay.reference),d1num(pay.amount),d1val(&confirm_key),d1val(&now),d1val(id),d1val(&partner),d1num(cutoff)])?;
             // The receipt and reservation commit together; do not update unrelated or previously unpaid bookings.
-            let paid=db.prepare("UPDATE rental_booking_options SET payment_status='paid',paid_at=?1,paid_by=?2,updated_at=?1 WHERE payment_status='unpaid' AND booking_id IN (SELECT h.booking_id FROM interop_holds h JOIN interop_simulated_payments p ON p.hold_id=h.hold_id WHERE h.hold_id=?3 AND h.partner_id=?4 AND h.state='reserved' AND p.reference=?5 AND p.confirm_key=?6)")
+            let paid=db.prepare("UPDATE rental_booking_options SET payment_status='paid',paid_at=?1,paid_by=?2,updated_at=?1 WHERE payment_status='unpaid' AND booking_id IN (SELECT h.booking_id FROM interop_holds h JOIN interop_simulated_payments p ON p.hold_id=h.hold_id WHERE h.hold_id=?3 AND h.partner_id=?4 AND h.state='reserved' AND p.reference=?5 AND p.confirm_key=?6 AND EXISTS(SELECT 1 FROM rental_bookings b WHERE b.booking_id=h.booking_id AND b.status IN ('recorded','confirmed')))")
                 .bind(&[d1val(&now),d1val(&format!("interop:{}",partner)),d1val(id),d1val(&partner),d1val(&pay.reference),d1val(&confirm_key)])?;
             db.batch(vec![receipt,a,b,c,paid,d]).await?;
             if let Some(row)=interop_read(&db,&partner,id).await?{

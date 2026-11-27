@@ -81,6 +81,20 @@ try{
   assert.equal((await call(p2,'POST',{payment:{...pay.payment,reference:'PAY-'+randomUUID()}},pk)).data.code,'IDEMPOTENCY_CONFLICT');
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,1);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,1);
+  const next=(await call(query)).data.offers[0];
+  const h3=await call('holds','POST',{offerId:next.offerId,externalRef:'later-'+randomUUID(),consent:true,customer},randomUUID());
+  assert.equal(h3.status,201);
+  const p3='holds/'+h3.data.holdId+'/confirm';
+  const booked=await call(p3,'POST',null,randomUUID());assert.equal(booked.data.paymentState,'unpaid');
+  const later={payment:{method:'simulated',reference:'PAY-'+randomUUID(),amount:h3.data.totalPrice}},lk=randomUUID();
+  const paidLater=await call(p3,'POST',later,lk);
+  assert.equal(paidLater.status,200);assert.equal(paidLater.data.paymentState,'paid');
+  assert.equal(paidLater.data.voucher.bookingId,booked.data.voucher.bookingId);
+  assert.equal(paidLater.data.voucher.paymentChannel,'partner_simulated');
+  assert.equal((await call(p3,'POST',later,lk)).data.paymentState,'paid');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,2);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,2);
+  console.log('PASS payment after reservation with same booking ID and no duplicate.');
   console.log('PASS partner simulated payment, amount validation, durable replay and conflict.');
   console.log('PASS legacy replay after restart, 64-character boundary, hold expiry, restored stock and contact cleanup.');
 }finally{await runtime.dispose();await rm(state,{recursive:true,force:true});}
