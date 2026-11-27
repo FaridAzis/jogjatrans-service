@@ -105,8 +105,9 @@ jobs:
               const expected=folder==='transport'?'transport':'hotel';
               const entity=folder==='transport'?'vehicle_rental':'lodging';
               const date=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
-              const qs=new URLSearchParams({startDate:date(120),endDate:date(121),entityType:entity,regionId:'diy:kabupaten-sleman'});
-              for(let i=0;i<30;i++){
+              const qs=new URLSearchParams({startDate:date(120),endDate:date(122),entityType:entity,regionId:'diy:kabupaten-sleman'});
+              let stableSince=0;
+              for(let i=0;i<60;i++){
                 let ok=true;
                 for(const token of values){
                   try{
@@ -114,16 +115,21 @@ jobs:
                     const cap=await fetch(base+'/capabilities',opts),c=await cap.json();
                     if(cap.status!==200||c.contract!=='0.2.0'||c.provider!==expected||c.holds!==true){console.log(folder+' readiness capabilities HTTP '+cap.status+' code '+(c.code||'none'));ok=false;continue;}
                     const res=await fetch(base+'/offers?'+qs,opts),o=await res.json();
-                    if(res.status!==200||!o.offers?.length||!o.generatedAt||!o.offers.every(x=>typeof x.description==='string'&&Object.hasOwn(x,'imageUrl')&&Object.hasOwn(x,'regionId')&&x.attributes)){console.log(folder+' readiness offers HTTP '+res.status+' count '+(o.offers?.length||0));ok=false;}
+                    if(res.status!==200||!o.offers?.length||!o.generatedAt||!o.offers.every(x=>typeof x.description==='string'&&Object.hasOwn(x,'imageUrl')&&Object.hasOwn(x,'regionId')&&x.attributes)){console.log(folder+' readiness offers HTTP '+res.status+' count '+(o.offers?.length||0));ok=false;continue;}
+                    // Missing consent must be rejected; this probe must never create a hold.
+                    const invalid=await fetch(base+'/holds',{...opts,method:'POST',headers:{...opts.headers,'Content-Type':'application/json','Idempotency-Key':randomUUID().replaceAll('-','')},body:JSON.stringify({offerId:o.offers[0].offerId,externalRef:'CT-'+randomUUID().slice(0,12),consent:false,customer:{name:'Dummy QA',phone:'0000000000'}})});
+                    const err=await invalid.json();
+                    if(invalid.status!==400||err.code!=='CONSENT_REQUIRED'){console.log(folder+' readiness hold validation HTTP '+invalid.status+' code '+(err.code||'none'));ok=false;}
                   }catch(e){console.log(folder+' readiness request failed');ok=false;}
                 }
-                if(ok){console.log(folder+' authenticated readiness confirmed for both tokens');return true;}
+                if(ok){if(!stableSince)stableSince=Date.now();if(Date.now()-stableSince>60000){console.log(folder+' stable authenticated GET and POST readiness confirmed for both tokens');return;}}
+                else stableSince=0;
                 await new Promise(r=>setTimeout(r,5000));
               }
-              return false;
+              throw Error(folder+' did not reach stable authenticated readiness; checker not started');
             }
-            const readyT=await ready('transport',t),readyH=await ready('hotel',h);
-            console.log('Readiness result transport='+readyT+' hotel='+readyH);
+            // Check both providers concurrently after provisioning, and only run the unchanged checker once.
+            await Promise.all([ready('transport',t),ready('hotel',h)]);
             passedT=run('transport','vehicle_rental',t);
             passedH=run('hotel','lodging',h);
             assert.ok(passedT&&passedH,'Official checker must report 26/26 with zero skips for both providers');
