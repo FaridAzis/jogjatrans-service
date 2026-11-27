@@ -124,3 +124,12 @@ CREATE VIEW IF NOT EXISTS rental_inventory_commitments AS
     SELECT vehicle_id,start_date,end_date,'recorded' AS status FROM interop_holds
        WHERE state='awaiting_payment'
          AND expires_at_ms > CAST((julianday('now')-2440587.5)*86400000 AS INTEGER);
+
+-- Additive, no data rewrite. Only used by explicit partner simulation confirmation.
+CREATE TABLE IF NOT EXISTS interop_simulated_payments (
+  hold_id TEXT PRIMARY KEY REFERENCES interop_holds(hold_id),
+  reference TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK(amount>=0),
+  confirm_key TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

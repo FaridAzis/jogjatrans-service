@@ -17,7 +17,7 @@ const options={
   }))),
   compatibilityDate:'2026-11-01',cf:false,host:'127.0.0.1',
   d1Databases:{DB:'transport-regression'},
-  bindings:{INTEROP_PARTNER_HOTEL_TOKEN:token,INTEROP_OFFER_SIGNING_KEY:randomSecret()}
+  bindings:{INTEROP_PARTNER_HOTEL_TOKEN:token,INTEROP_OFFER_SIGNING_KEY:randomSecret(),INTEROP_SIMULATED_PAYMENT_ENABLED:'true'}
 };
 function start(){
   return new miniflare.Miniflare(miniflare.convertV4MiniflareOptions
@@ -69,5 +69,18 @@ try{
   const stored=await db.prepare('SELECT customer_name,customer_phone FROM interop_holds WHERE hold_id=?').bind(held.data.holdId).first();
   assert.deepEqual(stored,{customer_name:null,customer_phone:null});
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,0);
+  const cap=await call('capabilities');assert.equal(cap.data.paymentSupported,true);
+  const offer2=(await call(query)).data.offers[0];
+  const h2=await call('holds','POST',{offerId:offer2.offerId,externalRef:'paid-'+randomUUID(),consent:true,customer},randomUUID());
+  assert.equal(h2.status,201);const p2='holds/'+h2.data.holdId+'/confirm',pk=randomUUID();
+  const pay={payment:{method:'simulated',reference:'PAY-'+randomUUID(),amount:h2.data.totalPrice}};
+  assert.equal((await call(p2,'POST',{payment:{...pay.payment,amount:pay.payment.amount+1}},pk)).data.code,'INVALID_PAYMENT');
+  const result=await call(p2,'POST',pay,pk);assert.equal(result.status,200);assert.equal(result.data.reservationState,'reserved');assert.equal(result.data.paymentState,'paid');
+  await runtime.dispose();runtime=start();db=await runtime.getD1Database('DB');
+  assert.equal((await call(p2,'POST',pay,pk)).data.paymentState,'paid');
+  assert.equal((await call(p2,'POST',{payment:{...pay.payment,reference:'PAY-'+randomUUID()}},pk)).data.code,'IDEMPOTENCY_CONFLICT');
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,1);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,1);
+  console.log('PASS partner simulated payment, amount validation, durable replay and conflict.');
   console.log('PASS legacy replay after restart, 64-character boundary, hold expiry, restored stock and contact cleanup.');
 }finally{await runtime.dispose();await rm(state,{recursive:true,force:true});}
