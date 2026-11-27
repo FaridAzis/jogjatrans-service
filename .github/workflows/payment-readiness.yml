@@ -1,0 +1,28 @@
+name: Read-only partner payment readiness
+on:
+  push:
+    branches: [ops/payment-readiness-20261127]
+    paths: ['.github/workflows/payment-readiness.yml']
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect existing bindings only (never print credentials)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/';
+          for(const [name,id,required] of [
+            ['jogjastay-hotel-service','f125d151-21c3-4867-a0b8-bb3b01f90095',['TRANSPORT_PARTNER_TOKEN','WISATA_PARTNER_TOKEN']],
+            ['jogjatrans-service','0f30817f-8752-4c67-8864-77565c5335c0',['INTEROP_PARTNER_HOTEL_TOKEN','INTEROP_OFFER_SIGNING_KEY']]
+          ]){
+            const r=await fetch(root+name+'/settings',{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});
+            const j=await r.json();if(!r.ok||!j.success)throw Error('Settings unavailable '+name);
+            const b=j.result.bindings;if(!b.some(x=>x.name==='DB'&&x.id===id))throw Error('Unexpected database binding');
+            for(const k of required)console.log(name+' '+k+' installed='+b.some(x=>x.name===k&&x.type==='secret_text'));
+          }
+          JS
