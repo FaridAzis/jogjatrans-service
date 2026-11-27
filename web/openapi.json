@@ -1294,7 +1294,10 @@
           "provider",
           "entityType",
           "resourceId",
+          "regionId",
           "name",
+          "description",
+          "imageUrl",
           "price",
           "priceUnit",
           "currency",
@@ -1302,7 +1305,8 @@
           "totalPrice",
           "available",
           "remaining",
-          "location"
+          "location",
+          "attributes"
         ],
         "properties": {
           "offerId": {
@@ -1352,13 +1356,20 @@
             "type": "string"
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "description": "May be empty."
           },
           "imageUrl": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^https://[^\\s]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absolute https URL or null. Never a relative path: the consumer lives on another origin."
           },
           "price": {
             "type": "integer",
@@ -1458,6 +1469,7 @@
         "type": "object",
         "required": [
           "provider",
+          "generatedAt",
           "offers"
         ],
         "properties": {
