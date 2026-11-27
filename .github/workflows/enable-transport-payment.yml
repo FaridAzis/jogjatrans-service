@@ -1,0 +1,92 @@
+name: Enable verified simulated Transport payment
+on:
+  push:
+    branches: [ops/enable-hotel-transport-payment-20261127]
+    paths: ['.github/workflows/enable-transport-payment.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-main-release
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ac4db8a87631ccd2af8a2d7c8c91710645ddc98a
+          persist-credentials: false
+      - name: Require successful main deployment before enabling the extension
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 120); do
+            result=$(gh api repos/FaridAzis/jogjatrans-service/actions/runs/45981535453 --jq '.status+" "+(.conclusion//"pending")+" "+.head_sha')
+            if [ "$result" = "completed success ac4db8a87631ccd2af8a2d7c8c91710645ddc98a" ]; then exit 0; fi
+            if [[ "$result" == completed* ]]; then echo "Main deployment did not succeed"; exit 1; fi
+            sleep 5
+          done
+          exit 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Prepare exact merged code
+        run: |
+          test "$(git rev-parse HEAD)" = ac4db8a87631ccd2af8a2d7c8c91710645ddc98a
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)"
+          npm install --no-audit --no-fund
+          cargo install worker-build --version 0.8.7 --locked
+          worker-build --release
+          node tests/interop-durable-smoke.mjs
+      - name: Verify original database and partner secrets, then deploy with simulation flag
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/jogjatrans-service/settings';
+          const r=await fetch(root,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});
+          const j=await r.json();assert.ok(r.ok&&j.success);
+          const b=j.result.bindings;
+          assert.ok(b.some(x=>x.name==='DB'&&x.id==='0f30817f-8752-4c67-8864-77565c5335c0'));
+          for(const k of ['INTEROP_PARTNER_HOTEL_TOKEN','INTEROP_OFFER_SIGNING_KEY'])assert.ok(b.some(x=>x.name===k&&x.type==='secret_text'));
+          const cfg=fs.readFileSync('wrangler.toml','utf8');
+          assert.ok(cfg.includes('name = "jogjatrans-service"')&&cfg.includes('database_id = "0f30817f-8752-4c67-8864-77565c5335c0"'));
+          fs.writeFileSync('wrangler.payment.toml',cfg.replace('[vars]','[vars]\nINTEROP_SIMULATED_PAYMENT_ENABLED = "true"'));
+          JS
+          npx wrangler d1 execute jogjatrans-db --config wrangler.payment.toml --remote --file=db/interop-simulated-payments.sql
+          npx wrangler deploy --config wrangler.payment.toml --keep-vars --message "GitHub main ac4db8a87631ccd2af8a2d7c8c91710645ddc98a simulation enabled"
+      - name: Verify live flag, original database, and protected API
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/jogjatrans-service/';
+          async function get(path){const r=await fetch(root+path,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});const j=await r.json();assert.ok(r.ok&&j.success);return j.result;}
+          const base='https://jogjatrans-service.jogjawisata.workers.dev/api/v1';
+          let ok=false;
+          for(let i=0;i<24;i++){
+            const s=await get('settings'),d=await get('deployments'),latest=[...(d.deployments??d)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0],live=latest?.versions.find(v=>v.percentage===100);
+            if(live&&s.bindings.some(b=>b.name==='INTEROP_SIMULATED_PAYMENT_ENABLED'&&b.text==='true')){
+              const v=await get('versions/'+live.version_id);
+              if(v.annotations?.['workers/message']==='GitHub main ac4db8a87631ccd2af8a2d7c8c91710645ddc98a simulation enabled'){
+                assert.ok(s.bindings.some(b=>b.name==='DB'&&b.id==='0f30817f-8752-4c67-8864-77565c5335c0'));ok=true;break;
+              }
+            }
+            await new Promise(r=>setTimeout(r,5000));
+          }
+          assert.ok(ok,'Payment version not verified');
+          assert.equal((await fetch(base+'/health')).status,200);
+          assert.equal((await fetch(base+'/interop/capabilities')).status,401);
+          console.log('Transport simulation enabled on verified main, 100% traffic, original D1, no live bookings created.');
+          JS
