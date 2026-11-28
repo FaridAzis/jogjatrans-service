@@ -1,0 +1,83 @@
+name: Release payment reference fix and recover original QA checkout
+on:
+  push:
+    branches: [ops/release-wisata-reference-fix-20261128]
+    paths: ['.github/workflows/release-wisata-reference.yml']
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-main-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: a90939256c3a195c2665be6e3b53e613e570f8d2
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test exact main and confirm provider readiness
+        working-directory: hotel
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "a90939256c3a195c2665be6e3b53e613e570f8d2"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "a90939256c3a195c2665be6e3b53e613e570f8d2"
+          npm ci --no-audit --no-fund
+          npm run check
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://jogjawisata-service.vercel.app/api/v1/readiness',{redirect:'error',signal:AbortSignal.timeout(15000)});
+          assert.equal(r.status,200);assert.equal((await r.json()).ready,true);
+          JS
+      - name: Release only Hotel fix preserving live bindings
+        working-directory: hotel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const cfg=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          assert.equal(cfg.name,'jogjastay-hotel-service');assert.equal(cfg.d1_databases[0].database_id,'f125d151-21c3-4867-a0b8-bb3b01f90095');
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/jogjastay-hotel-service/settings';
+          const r=await fetch(root,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});const j=await r.json();assert.ok(r.ok&&j.success);
+          const b=j.result.bindings;assert.ok(b.some(x=>x.name==='DB'&&x.type==='d1'&&x.id===cfg.d1_databases[0].database_id));assert.ok(b.some(x=>x.name==='WISATA_PARTNER_TOKEN'&&x.type==='secret_text'));assert.ok(b.some(x=>x.name==='TRANSPORT_PARTNER_TOKEN'&&x.type==='secret_text'));
+          for(const [name,value] of Object.entries({WISATA_INTEROP_ORIGIN:'https://jogjawisata-service.vercel.app',WISATA_INTEROP_CHECKOUT_ENABLED:'true',TRANSPORT_SIMULATED_PAYMENT_ENABLED:'true',TRANSPORT_INTEROP_ENABLED:'true',LODGING_INTEROP_ENABLED:'false'}))assert.ok(b.some(x=>x.name===name&&x.text===value),'Unexpected live flag '+name);
+          cfg.vars={...cfg.vars,...Object.fromEntries(b.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]))};
+          fs.writeFileSync('wrangler.release.jsonc',JSON.stringify(cfg,null,2));
+          JS
+          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main a90939256c3a195c2665be6e3b53e613e570f8d2"
+      - name: Resume only exact synthetic QA reservation without new holds
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const booking='HB-E635574EB787A463',H='https://jogjastay-hotel-service.jogjawisata.workers.dev/api/v1',W='https://jogjawisata-service.vercel.app/api/v1',T='https://jogjatrans-service.jogjawisata.workers.dev/api/v1';
+          const api='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/d1/database/f125d151-21c3-4867-a0b8-bb3b01f90095/query';
+          const q=await fetch(api,{method:'POST',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,'Content-Type':'application/json'},redirect:'error',body:JSON.stringify({sql:'SELECT b.guest_email,w.selection_json,w.state,w.hold_id FROM bookings b JOIN booking_wisata_checkout w ON w.booking_id=b.id WHERE b.id=? AND b.guest_name=?',params:[booking,'QA SIMULASI INTEROPERABILITAS']})});
+          const j=await q.json();assert.ok(q.ok&&j.success,'Scoped QA lookup failed');
+          const rows=j.result[0].results;assert.equal(rows.length,1);const row=rows[0];
+          assert.ok(/^qa-combined-[a-f0-9-]+@example\.invalid$/.test(row.guest_email),'Not the synthetic QA record');assert.ok(row.hold_id&&['CONFIRM_PENDING','PAID'].includes(row.state));
+          const ticket={...JSON.parse(row.selection_json),consent:true},headers={'X-Booking-Email':encodeURIComponent(row.guest_email)},base='/hotel-bookings/'+booking;
+          async function call(origin,p,body){const r=await fetch(origin+p,{method:body?'POST':'GET',headers:{Accept:'application/json',...(origin===H?headers:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});const x=await r.json();if(!r.ok)throw Error(p+' '+r.status+' '+(x.code??''));return x}
+          assert.equal((await call(H,'/interop/wisata/capabilities')).bookingAvailable,true);
+          assert.equal((await call(H,'/interop/rental/capabilities')).paymentAvailable,true);
+          const before=await call(H,base);assert.equal(before.status,'confirmed');const rental=before.rentalInterop.voucher;assert.ok(rental.bookingId&&rental.totalPrice>0);
+          let wt;
+          for(let i=0;i<3;i++){wt=await call(H,base+'/wisata-checkout',ticket);if(wt.state==='PAID')break;if(wt.state==='FAILED')throw Error('Original test hold expired or released');await new Promise(r=>setTimeout(r,2000));}
+          assert.equal(wt.state,'PAID');assert.equal(wt.voucher.paymentState,'paid');assert.equal(wt.voucher.totalPrice,ticket.expectedTotalPrice);
+          const rr=await call(H,base+'/rental-pay',{method:'simulated',consent:true,expectedTotalPrice:rental.totalPrice});assert.equal(rr.voucher.paymentState,'paid');assert.equal(rr.voucher.bookingId,rental.bookingId);
+          const room=await call(H,base+'/pay',{method:'transfer'});assert.equal(room.payment.status,'paid');assert.equal(room.payment.paidAmount,before.totalPrice);
+          const final=await call(H,base),status=await call(H,base+'/wisata-checkout');assert.equal(final.payment.status,'paid');assert.equal(final.rentalInterop.voucher.paymentState,'paid');assert.equal(status.checkout.state,'PAID');
+          const replay=await call(H,base+'/wisata-checkout',ticket);assert.equal(replay.voucher.code,wt.voucher.code);
+          for(const s of [H,T,W])await call(s,'/health');
+          console.log(JSON.stringify({result:'PASS LIVE THREE SERVICE SIMULATED PAYMENT',booking,room:before.totalPrice,rental:rental.totalPrice,ticket:ticket.expectedTotalPrice,total:before.totalPrice+rental.totalPrice+ticket.expectedTotalPrice,allPaid:true,originalHoldReused:true,ticketReplay:true}));
+          JS
