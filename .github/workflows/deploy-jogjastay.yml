@@ -1,0 +1,121 @@
+name: Deploy verified JogjaStay main through shared Cloudflare release runner
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/deploy-jogjastay.yml']
+  schedule:
+    - cron: '37 */2 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-main-release
+  cancel-in-progress: false
+jobs:
+  deploy-hotel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: main
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fingerprint Hotel runtime files
+        id: revision
+        working-directory: hotel
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "fingerprint=$(git ls-tree HEAD -- src public db package.json package-lock.json wrangler.jsonc | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore successful release marker
+        id: released
+        uses: actions/cache@v4
+        with:
+          path: .jogjastay-release-marker
+          key: jogjastay-production-v1-${{ steps.revision.outputs.fingerprint }}
+      - name: Require exact Hotel revision and passing isolated tests
+        if: steps.released.outputs.cache-hit != 'true'
+        working-directory: hotel
+        env:
+          HOTEL_SHA: ${{ steps.revision.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HOTEL_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$HOTEL_SHA"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://api.github.com/repos/FaridAzis/jogjastay-hotel-service/actions';
+          const runs=await fetch(root+'/runs?head_sha='+process.env.HOTEL_SHA+'&per_page=50',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(15000)});
+          assert.ok(runs.ok,'Cannot read Hotel CI evidence');
+          const list=(await runs.json()).workflow_runs;
+          for(const name of ['Contract 0.2 - all three providers on isolated local databases','Contract 0.2 local cross-provider verification','Verify JogjaStay live handoff (read-only)']){
+            assert.ok(list.some(r=>r.name===name&&r.head_sha===process.env.HOTEL_SHA&&r.conclusion==='success'),'Required check not green: '+name);
+          }
+          const verify=list.find(r=>r.name==='Verify JogjaStay deep-link handoff'&&r.head_sha===process.env.HOTEL_SHA);
+          assert.ok(verify,'Hotel browser run missing');
+          const response=await fetch(root+'/runs/'+verify.id+'/jobs',{signal:AbortSignal.timeout(15000)});
+          assert.ok(response.ok,'Cannot read Hotel browser results');
+          assert.ok((await response.json()).jobs.some(j=>j.name==='verify'&&j.conclusion==='success'),'Hotel browser checks not green');
+          console.log('PASS exact Hotel CI revision; no secrets read');
+          JS
+          npm ci --no-audit --no-fund
+          npm run check
+      - name: Preserve existing Worker bindings and activation gates
+        if: steps.released.outputs.cache-hit != 'true'
+        working-directory: hotel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const cfg=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          assert.equal(cfg.name,'jogjastay-hotel-service');
+          assert.equal(cfg.d1_databases[0].database_id,'f125d151-21c3-4867-a0b8-bb3b01f90095');
+          const url='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/jogjastay-hotel-service/settings';
+          const r=await fetch(url,{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)});
+          const j=await r.json();assert.ok(r.ok&&j.success,'Existing Cloudflare release authorization unavailable');
+          const b=j.result.bindings;
+          assert.ok(b.some(x=>x.name==='DB'&&x.type==='d1'&&x.id===cfg.d1_databases[0].database_id));
+          for(const name of ['WISATA_PARTNER_TOKEN','TRANSPORT_PARTNER_TOKEN'])assert.ok(b.some(x=>x.name===name&&x.type==='secret_text'),'Missing existing partner binding '+name);
+          // Never expose binding contents, create new credentials or turn on gated capabilities.
+          for(const name of ['WISATA_INTEROP_CHECKOUT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','TRANSPORT_INTEROP_ENABLED','LODGING_INTEROP_ENABLED'])assert.ok(b.some(x=>x.name===name&&x.type==='plain_text'),'Missing existing gate '+name);
+          cfg.vars={...cfg.vars,...Object.fromEntries(b.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]))};
+          fs.writeFileSync('wrangler.release.jsonc',JSON.stringify(cfg,null,2),{mode:0o600});
+          JS
+      - name: Apply additive migrations and deploy same existing Worker
+        if: steps.released.outputs.cache-hit != 'true'
+        working-directory: hotel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HOTEL_SHA: ${{ steps.revision.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$HOTEL_SHA"
+          for file in 001_partner_interests 002_interop_groups 003_lodging_holds 004_wisata_checkout; do
+            npx wrangler d1 execute jogjastay-db --config wrangler.release.jsonc --remote --file="db/migrations/$file.sql"
+          done
+          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub Hotel main $HOTEL_SHA" > "$RUNNER_TEMP/hotel-release.log" 2>&1
+          echo 'Worker deployment completed; binding output withheld.'
+      - name: Check public API connections after deployment
+        if: steps.released.outputs.cache-hit != 'true'
+        working-directory: hotel
+        run: |
+          node tools/check-crs-catalog-live.mjs
+          node tools/check-partner-contract-live.mjs
+          npm run check:interop
+      - name: Record successfully verified runtime fingerprint
+        if: steps.released.outputs.cache-hit != 'true'
+        env:
+          HOTEL_SHA: ${{ steps.revision.outputs.sha }}
+        run: |
+          mkdir -p .jogjastay-release-marker
+          printf '%s\n' "$HOTEL_SHA" > .jogjastay-release-marker/sha
