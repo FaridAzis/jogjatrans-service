@@ -11,7 +11,7 @@ use worker::{Env, Fetch, Headers, Method, Request, RequestInit, RequestRedirect,
 const PREFIX: &str = "/api/v1/interop";
 const HOTEL_PROD: &str = "https://jogjastay-hotel-service.jogjawisata.workers.dev";
 const HOTEL_STAGE: &str = "https://jogjastay-interop-02.jogjawisata.workers.dev";
-const WISATA_PROD: &str = "https://wisata-jogja-ten.vercel.app";
+const WISATA_PROD: &str = "https://jogjawisata-service.vercel.app";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="lowercase")]

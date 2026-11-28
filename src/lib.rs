@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 const REGIONS: [&str; 5] = ["Kota Yogyakarta", "Sleman", "Bantul", "Gunungkidul", "Kulon Progo"];
 const HOTEL_DEFAULT: &str = "https://jogjastay-hotel-service.jogjawisata.workers.dev";
-const WISATA_DEFAULT: &str = "https://wisata-jogja-ten.vercel.app";
+const WISATA_DEFAULT: &str = "https://jogjawisata-service.vercel.app";
 const MAX_BODY: usize = 64 * 1024;
 include!("rental_extras.rs");
 include!("interop.rs");
