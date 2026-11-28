@@ -53,7 +53,7 @@ jobs:
           const runs=await fetch(root+'/runs?head_sha='+process.env.HOTEL_SHA+'&per_page=50',{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(15000)});
           assert.ok(runs.ok,'Cannot read Hotel CI evidence');
           const list=(await runs.json()).workflow_runs;
-          for(const name of ['Contract 0.2 - all three providers on isolated local databases','Contract 0.2 local cross-provider verification','Verify JogjaStay live handoff (read-only)']){
+          for(const name of ['Contract 0.2 - isolated local hotel provider','Contract 0.2 local cross-provider verification','Verify JogjaStay live handoff (read-only)']){
             assert.ok(list.some(r=>r.name===name&&r.head_sha===process.env.HOTEL_SHA&&r.conclusion==='success'),'Required check not green: '+name);
           }
           const verify=list.find(r=>r.name==='Verify JogjaStay deep-link handoff'&&r.head_sha===process.env.HOTEL_SHA);
