@@ -119,4 +119,6 @@ jobs:
           }
           assert.ok(checked,'Live release not verified');
           JS
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
           node test/outbound-links-live-smoke.mjs
