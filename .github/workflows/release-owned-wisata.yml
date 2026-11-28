@@ -1,0 +1,122 @@
+name: Release owned Wisata connection in JogjaStay
+on:
+  push:
+    branches: [ops/release-owned-wisata-hotel-20261128]
+    paths: ['.github/workflows/release-owned-wisata.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-main-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require tested Hotel and live durable Wisata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for run in 46126280266 46126280093; do
+            test "$(gh api repos/FaridAzis/jogjastay-hotel-service/actions/runs/$run --jq '.status+" "+.conclusion+" "+.head_sha')" = "completed success 6fe5c8cf5d1ad7934a9db2caa05873d333a0e907"
+          done
+      - uses: actions/checkout@v4
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: 2b3d2bfe031e55a1920723cb2ddff5617af1cbca
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact source and regression tests
+        working-directory: hotel
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "2b3d2bfe031e55a1920723cb2ddff5617af1cbca"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)"
+          npm ci --no-audit --no-fund
+          npm run check
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const b='https://jogjawisata-service.vercel.app/api/v1';
+          const read=async p=>{const r=await fetch(b+p,{redirect:'error',signal:AbortSignal.timeout(15000)});assert.equal(r.status,200);return r.json()};
+          const x=await read('/readiness');
+          assert.equal(x.ready,true);assert.equal(x.durableStorage,true);assert.equal(x.hotelPartnerConfigured,true);assert.equal(x.contract,'0.2.0');
+          assert.equal((await read('/destinations')).length,62);
+          console.log('PASS durable Wisata readiness and catalog.');
+          JS
+      - name: Preserve production settings and prepare catalog switch
+        working-directory: hotel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const cfg=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));
+          assert.equal(cfg.name,'jogjastay-hotel-service');assert.equal(cfg.d1_databases[0].database_id,'f125d151-21c3-4867-a0b8-bb3b01f90095');assert.equal(cfg.services.find(x=>x.binding==='TRANSPORT_SERVICE').service,'jogjatrans-service');
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/';
+          async function settings(name,id){
+            const r=await fetch(root+name+'/settings',{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},redirect:'error'});const j=await r.json();
+            if(!r.ok||!j.success||!j.result.bindings?.some(b=>b.name==='DB'&&b.type==='d1'&&b.id===id))throw Error('Unexpected existing Worker bindings');
+            return j.result.bindings;
+          }
+          const h=await settings('jogjastay-hotel-service','f125d151-21c3-4867-a0b8-bb3b01f90095');
+          const t=await settings('jogjatrans-service','0f30817f-8752-4c67-8864-77565c5335c0');
+          const has=(xs,n)=>xs.some(b=>b.name===n&&b.type==='secret_text');
+          assert.ok(has(t,'INTEROP_PARTNER_HOTEL_TOKEN')&&has(t,'INTEROP_OFFER_SIGNING_KEY')&&has(h,'TRANSPORT_PARTNER_TOKEN'));
+          for(const [name,value] of Object.entries({TRANSPORT_INTEROP_ENABLED:'true',TRANSPORT_SIMULATED_PAYMENT_ENABLED:'true',LODGING_INTEROP_ENABLED:'false'}))
+            assert.ok(h.some(b=>b.name===name&&b.text===value),'Unexpected existing feature state: '+name);
+          const origin='https://jogjawisata-service.vercel.app';
+          const tokenInstalled=has(h,'WISATA_PARTNER_TOKEN');
+          cfg.vars={...cfg.vars,...Object.fromEntries(h.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text])),WISATA_API_BASE_URL:origin,WISATA_INTEROP_ORIGIN:origin,WISATA_TICKET_BOOKING_READY:'false',WISATA_INTEROP_CHECKOUT_ENABLED:tokenInstalled?'true':'false'};
+          fs.writeFileSync('wrangler.release.jsonc',JSON.stringify(cfg,null,2));
+          console.log('Existing Hotel and Transport D1 verified. Scoped Wisata secret binding '+(tokenInstalled?'present':'missing')+'. No secret values printed.');
+          JS
+          npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main 2b3d2bfe031e55a1920723cb2ddff5617af1cbca"
+      - name: Verify live capability and disable gate if authentication fails
+        working-directory: hotel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const cfg=JSON.parse(fs.readFileSync('wrangler.release.jsonc','utf8'));
+          const H='https://jogjastay-hotel-service.jogjawisata.workers.dev';
+          const read=async path=>{const r=await fetch(H+'/api/v1'+path,{redirect:'error',signal:AbortSignal.timeout(15000)});assert.equal(r.status,200);return r.json()};
+          let active=false;
+          for(let i=0;i<15;i++){try{const r=await read('/interop/wisata/capabilities');active=r.bookingAvailable===true;const t=await read('/interop/rental/capabilities');if(t.paymentAvailable===true&&(active||cfg.vars.WISATA_INTEROP_CHECKOUT_ENABLED==='false'))break;}catch{}await new Promise(r=>setTimeout(r,3000));}
+          if(cfg.vars.WISATA_INTEROP_CHECKOUT_ENABLED==='true'&&!active){cfg.vars.WISATA_INTEROP_CHECKOUT_ENABLED='false';fs.writeFileSync('wrangler.release.jsonc',JSON.stringify(cfg,null,2));fs.writeFileSync('close-wisata-gate','1');}
+          console.log('Wisata authenticated checkout capability: '+active);
+          JS
+          if [ -f close-wisata-gate ]; then
+            npx wrangler deploy --config wrangler.release.jsonc --keep-vars --message "GitHub main 2b3d2bfe031e55a1920723cb2ddff5617af1cbca"
+          fi
+      - name: Confirm live Hotel, Transport and new Wisata catalog without booking
+        working-directory: hotel
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';import fs from 'node:fs';
+          const H='https://jogjastay-hotel-service.jogjawisata.workers.dev',T='https://jogjatrans-service.jogjawisata.workers.dev',W='https://jogjawisata-service.vercel.app';
+          const cfg=JSON.parse(fs.readFileSync('wrangler.release.jsonc','utf8'));
+          async function read(base,path){const r=await fetch(base+'/api/v1'+path,{redirect:'error',signal:AbortSignal.timeout(15000)});assert.equal(r.status,200);return r.json()}
+          let checked=false;
+          for(let i=0;i<20;i++){
+            try{
+              const t=await read(H,'/interop/rental/capabilities'),w=await read(H,'/interop/wisata/capabilities');
+              assert.equal(t.bookingAvailable,true);assert.equal(t.paymentAvailable,true);assert.equal(w.bookingAvailable,cfg.vars.WISATA_INTEROP_CHECKOUT_ENABLED==='true');
+              const res=await fetch(H+'/app.js?v=20261128-wisata-provider',{redirect:'error',signal:AbortSignal.timeout(15000)});assert.equal(res.status,200);assert.equal(await res.text(),fs.readFileSync('public/app.js','utf8'));
+              assert.equal((await read(W,'/readiness')).durableStorage,true);
+              await read(T,'/health');await read(H,'/health');
+              console.log('PASS live original Hotel and Transport; new owned Wisata frontend and provider. Combined ticket checkout active: '+w.bookingAvailable);checked=true;break;
+            }catch(e){console.log('Waiting for deployment verification: '+e.message);await new Promise(r=>setTimeout(r,4000));}
+          }
+          assert.ok(checked,'Live release not verified');
+          JS
+          node test/outbound-links-live-smoke.mjs
