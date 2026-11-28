@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Require tested Hotel and live durable Wisata
@@ -118,6 +118,7 @@ jobs:
             }catch(e){console.log('Waiting for deployment verification: '+e.message);await new Promise(r=>setTimeout(r,4000));}
           }
           assert.ok(checked,'Live release not verified');
+          assert.equal(cfg.vars.WISATA_INTEROP_CHECKOUT_ENABLED,'true','Scoped ticket checkout must be active');
           JS
           npm install --no-save --package-lock=false playwright@1.58.2
           npx playwright install --with-deps chromium
