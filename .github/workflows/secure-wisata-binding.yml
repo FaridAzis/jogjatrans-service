@@ -1,0 +1,60 @@
+name: Securely install Wisata partner binding
+on:
+  push:
+    branches: [ops/secure-wisata-binding-20261128]
+    paths: ['.github/workflows/secure-wisata-binding.yml']
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Publish ephemeral public key for encrypted secret transfer
+        run: |
+          set -euo pipefail
+          umask 077
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$RUNNER_TEMP/wisata-private.pem" 2>/dev/null
+          mkdir -p ops/secure-wisata
+          openssl pkey -in "$RUNNER_TEMP/wisata-private.pem" -pubout -out ops/secure-wisata/public.pem
+          printf '%s\n' "$GITHUB_RUN_ID" > ops/secure-wisata/run-id
+          git add ops/secure-wisata/public.pem ops/secure-wisata/run-id
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Ephemeral public encryption key for this run"
+          git push origin HEAD:refs/heads/ops/secure-wisata-binding-20261128
+      - name: Receive encrypted credential and install only the scoped Hotel binding
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/wisata-private.pem" "$RUNNER_TEMP/wisata-token" "$RUNNER_TEMP/wisata-cipher.bin"' EXIT
+          for i in $(seq 1 85); do
+            git fetch --quiet origin ops/secure-wisata-binding-20261128
+            if git show FETCH_HEAD:ops/secure-wisata/cipher.b64 > "$RUNNER_TEMP/cipher.b64" 2>/dev/null; then break; fi
+            sleep 5
+          done
+          test -s "$RUNNER_TEMP/cipher.b64"
+          test "$(git show FETCH_HEAD:ops/secure-wisata/run-id)" = "$GITHUB_RUN_ID"
+          base64 -d "$RUNNER_TEMP/cipher.b64" > "$RUNNER_TEMP/wisata-cipher.bin"
+          openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/wisata-private.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$RUNNER_TEMP/wisata-cipher.bin" -out "$RUNNER_TEMP/wisata-token"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';import assert from 'node:assert/strict';
+          const token=fs.readFileSync(process.env.RUNNER_TEMP+'/wisata-token','utf8').trim();
+          assert.ok(/^[A-Za-z0-9_-]{24,128}$/.test(token),'Invalid scoped credential');
+          const cap=await fetch('https://jogjawisata-service.vercel.app/api/v1/interop/capabilities',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)});
+          assert.equal(cap.status,200);const c=await cap.json();assert.ok(c.provider==='wisata'&&c.durableStorage===true&&c.paymentSupported===true);
+          const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID)+'/workers/scripts/jogjastay-hotel-service/';
+          const headers={Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};
+          const res=await fetch(root+'settings',{headers,redirect:'error'});const s=await res.json();
+          assert.ok(res.ok&&s.success&&s.result.bindings.some(b=>b.name==='DB'&&b.type==='d1'&&b.id==='f125d151-21c3-4867-a0b8-bb3b01f90095'));
+          assert.ok(s.result.bindings.some(b=>b.name==='WISATA_INTEROP_ORIGIN'&&b.text==='https://jogjawisata-service.vercel.app'));
+          assert.ok(!s.result.bindings.some(b=>b.name==='WISATA_PARTNER_TOKEN'),'Existing secret must not be overwritten');
+          const put=await fetch(root+'secrets',{method:'PUT',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({name:'WISATA_PARTNER_TOKEN',text:token,type:'secret_text'}),redirect:'error'});
+          const p=await put.json();assert.ok(put.ok&&p.success,'Cloudflare secret installation failed');
+          console.log('PASS scoped Hotel binding installed; secret never printed.');
+          JS
