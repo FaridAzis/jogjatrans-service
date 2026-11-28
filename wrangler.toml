@@ -8,7 +8,7 @@ command = "worker-build --release"
 
 [vars]
 HOTEL_API_BASE_URL = "https://jogjastay-hotel-service.jogjawisata.workers.dev"
-WISATA_API_BASE_URL = "https://wisata-jogja-ten.vercel.app"
+WISATA_API_BASE_URL = "https://jogjawisata-service.vercel.app"
 
 [[services]]
 binding = "HOTEL_SERVICE"

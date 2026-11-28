@@ -7,7 +7,7 @@
     hotel: location.hostname === 'jogjatrans-interop-02.jogjawisata.workers.dev'
       ? 'https://jogjastay-interop-02.jogjawisata.workers.dev/'
       : 'https://jogjastay-hotel-service.jogjawisata.workers.dev/',
-    wisata: 'https://wisata-jogja-ten.vercel.app/',
+    wisata: 'https://jogjawisata-service.vercel.app/',
     itinerary: 'https://jogjatrip-itinerary.azzahraghania110.workers.dev/',
   });
   const main = $('#main');

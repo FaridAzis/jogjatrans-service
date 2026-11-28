@@ -144,7 +144,7 @@ try{
   assert.match(hotelURL.searchParams.get('checkIn')||'',/^\d{4}-\d{2}-\d{2}$/);
   assert.match(hotelURL.searchParams.get('checkOut')||'',/^\d{4}-\d{2}-\d{2}$/);
   assert.ok(hotelURL.searchParams.get('checkOut')>hotelURL.searchParams.get('checkIn'));
-  assert.equal(wisataURL.hostname,'wisata-jogja-ten.vercel.app');
+  assert.equal(wisataURL.hostname,'jogjawisata-service.vercel.app');
   assert.equal(wisataURL.searchParams.get('destinationId'),'101');
   assert.equal(wisataURL.hash,'#/wisata/101','Open destination detail, not the provider home');
   assert.equal(wisataURL.searchParams.get('visitDate'),hotelURL.searchParams.get('checkIn'));
