@@ -37,6 +37,8 @@ jobs:
         run: node tests/addons-browser-smoke.mjs
       - name: Verify gated direct checkout UI with isolated fixture responses
         run: node tests/direct-addon-browser-smoke.mjs
+      - name: Verify single checkout origin UI with isolated responses
+        run: LOCAL_QA_ORIGIN_UI=true node tests/direct-addon-browser-smoke.mjs
       - name: Verify staging handoff with synthetic browser traffic
         run: BASE_URL=https://jogjatrans-interop-02.jogjawisata.workers.dev node tests/addons-browser-smoke.mjs
       - name: Verify staff dashboard in Chromium (mock writes)
