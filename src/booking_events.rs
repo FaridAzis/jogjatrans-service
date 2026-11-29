@@ -51,6 +51,18 @@ fn event_peer_origin(scope:&str,peer:&str)->Option<&'static str>{
         _=>None
     }
 }
+// Isolated loopback only; never remap a staging or production peer.
+fn selected_event_peer_origin(scope:&str,peer:&str,fixture_enabled:bool,request_host:&str)->Option<&'static str>{
+    if scope=="local_fixture" {
+        if !fixture_enabled || request_host!="127.0.0.1" {return None;}
+        return match peer {
+            "hotel"=>Some("http://127.0.0.1:8790"),
+            "wisata"=>Some("http://127.0.0.1:8791"),
+            _=>None
+        };
+    }
+    event_peer_origin(scope,peer)
+}
 fn valid_event_state(s:&str)->bool{
     matches!(s,"recorded"|"contacted"|"confirmed"|"checked_in"|"checked_out"|"cancelled"|"unpaid"|"paid"|"refunded"|"pending"|"PENDING"|"PAID"|"CANCELLED"|"EXPIRED"|"REFUNDED"|"RESCHEDULE_PENDING"|"PENDING_RESCHEDULE"|"RESCHEDULED")
 }
@@ -97,11 +109,13 @@ fn clean_booking_page(page:&Value,peer:&str,after:i64)->Option<(Vec<Value>,i64,b
 struct EventCursor { cursor:i64 }
 #[derive(Deserialize)]
 struct InboxPayload { payload:String }
-async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str)->Result<Value>{
-    let Some(origin)=event_peer_origin(scope,peer) else{return Ok(json!({"status":"disabled"}));};
+async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_host:&str)->Result<Value>{
+    let fixture_enabled=env.var("INTEROP_LOCAL_FIXTURE_ONLY").ok().is_some_and(|v|v.to_string()=="true");
+    let Some(origin)=selected_event_peer_origin(scope,peer,fixture_enabled,request_host) else{return Ok(json!({"status":"disabled"}));};
     let Ok(secret)=env.secret(&format!("BOOKING_EVENT_{}_TOKEN",peer.to_ascii_uppercase())) else{return Ok(json!({"status":"disabled"}));};
     let token=secret.to_string();
     if !(32..=256).contains(&token.len())||token.bytes().any(|b|b.is_ascii_whitespace()||b.is_ascii_control()){return Ok(json!({"status":"disabled"}));}
+    if scope=="local_fixture" && !token.starts_with("local-event-fixture-"){return Ok(json!({"status":"disabled"}));}
     let cursor=db.prepare("SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_inbox WHERE scope=?1 AND provider=?2")
         .bind(&[d1val(scope),d1val(peer)])?.first::<EventCursor>(None).await?.map(|r|r.cursor).unwrap_or(0);
     let headers=Headers::new();
@@ -133,9 +147,11 @@ async fn staff_booking_events(req:Request,env:Env,sync:bool)->Result<Response>{
     let scope=env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).unwrap_or_default();
     if sync{
         if req.headers().get("Origin")?.unwrap_or_default()!=req.url()?.origin().ascii_serialization(){return error(403,"INVALID_ORIGIN","Same origin required");}
+        let url=req.url()?;
+        let host=url.host_str().unwrap_or_default();
         let mut peers=json!({});
         for peer in ["hotel","wisata"]{
-            peers[peer]=pull_peer_events(&env,&db,&scope,peer).await.unwrap_or_else(|_|json!({"status":"unavailable"}));
+            peers[peer]=pull_peer_events(&env,&db,&scope,peer,host).await.unwrap_or_else(|_|json!({"status":"unavailable"}));
         }
         return Response::from_json(&json!({"peers":peers}));
     }
@@ -147,6 +163,16 @@ async fn staff_booking_events(req:Request,env:Env,sync:bool)->Result<Response>{
 #[cfg(test)]
 mod booking_event_tests{
     use super::*;
+    #[test]
+    fn fixture_event_origins_are_explicit_and_loopback_only(){
+        assert_eq!(selected_event_peer_origin("local_fixture","hotel",true,"127.0.0.1"),Some("http://127.0.0.1:8790"));
+        assert_eq!(selected_event_peer_origin("local_fixture","wisata",true,"127.0.0.1"),Some("http://127.0.0.1:8791"));
+        assert!(selected_event_peer_origin("local_fixture","hotel",false,"127.0.0.1").is_none());
+        assert!(selected_event_peer_origin("local_fixture","hotel",true,"example.com").is_none());
+        assert!(selected_event_peer_origin("local_fixture","other",true,"127.0.0.1").is_none());
+        assert_eq!(selected_event_peer_origin("staging","hotel",true,"127.0.0.1"),event_peer_origin("staging","hotel"));
+        assert_eq!(selected_event_peer_origin("production","wisata",true,"127.0.0.1"),event_peer_origin("production","wisata"));
+    }
     #[test]
     fn clean_peer_page_rejects_wrong_identity_or_replay_and_discards_pii(){
         let e=json!({"eventId":"hotel:1","sequence":1,"provider":"hotel","type":"booking.created","resourceId":"R1","visitDate":"2027-01-01","endDate":"2027-01-03","quantity":1,"status":"confirmed","occurredAt":"2026-11-29T06:00:00.000Z","guestName":"PRIVATE"});
