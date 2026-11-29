@@ -508,7 +508,7 @@ pub(crate) async fn route(req:&Request,env:&Env,booking_id:&str,token:&str,body:
     let result:Outcome<Value>=async {
         if (origin_enabled(env)||origin_exists(&db,booking_id).await.map_err(|_|Failure::Unknown)?) && matches!(input.direct_action.as_str(),"hold"|"confirm"|"release"){return Err(Failure::Rejected(409,"USE_ORIGIN_CHECKOUT".into()));}
         match input.direct_action.as_str() {
-            "capabilities"=>{client.capabilities().await?; Ok(json!({"ready":true}))},
+            "capabilities"=>{let cap=client.request(Method::Get,"/capabilities",&[],None,None).await?;ready(input.provider,&cap)?;if origin_enabled(env)&&(cap["paymentSupported"]!=true||cap["paymentMode"]!="simulated"){return Err(Failure::NotReady);} Ok(json!({"ready":true}))},
             "offers"=>{
                 // An open or terminal order is never silently replaced by new offers.
                 if let Some(old)=journal.find(booking_id,token,input.provider).await?{

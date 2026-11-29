@@ -23,6 +23,9 @@ fn origin_key(i:&OriginItem,action:&str)->String{format!("{action}-{}",&i.item_i
 fn origin_paid(d:&Value,r:&OriginOrder,o:&Offer)->bool{
  d["reservationState"]=="reserved"&&d["paymentState"]=="paid"&&d["payment"]["method"]=="simulated"&&d["payment"]["reference"]==r.reference&&d["payment"]["amount"].as_u64()==Some(o.total_price)&&d["voucher"]["code"].as_str().is_some_and(|s|valid_id(s,100))
 }
+pub(crate) async fn origin_public(db:&D1Database,id:&str)->worker::Result<Value>{
+ origin_view(db,id).await.map_err(|_|worker::Error::RustError("Origin basket unavailable".into()))
+}
 async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
  let Some(r)=origin_load(db,id).await.map_err(origin_err)? else{return Ok(json!({"status":"NONE","order":null,"addons":[]}));};
  let mut allocated=if r.payment_state=="paid"{r.rental_total}else{0};

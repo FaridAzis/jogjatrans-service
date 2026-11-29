@@ -699,7 +699,7 @@ async fn rental_lookup_phone(mut req:Request,env:Env)->Result<Response>{
         "totalPrice":full["totalPrice"],"status":full["status"],
         "reservationState":full["reservationState"],"paymentMethod":full["paymentMethod"],
         "paymentState":full["paymentState"],"paymentChannel":full["paymentChannel"],"addonInterests":full["addonInterests"],
-        "addonOrders":addon_orders
+        "addonOrders":addon_orders,"originBasket":addon_interop::origin_public(&db,&booking_id).await?
     }))
 }
 async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
@@ -709,7 +709,7 @@ async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
     let db=env.d1("DB")?;
     let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2 LIMIT 1")
         .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
-    match row {Some(r)=>Response::from_json(&rental_booking_public(&db,&r,false).await?),
+    match row {Some(r)=>{let mut data=rental_booking_public(&db,&r,false).await?;data["originBasket"]=addon_interop::origin_public(&db,id).await?;addon_interop::booking_response(data,&env,req.url()?.host_str().unwrap_or_default(),200)},
         None=>error(404,"NOT_FOUND","Reservasi tidak ditemukan atau kode akses salah.")}
 }
 
