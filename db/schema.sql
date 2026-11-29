@@ -133,3 +133,109 @@ CREATE TABLE IF NOT EXISTS interop_simulated_payments (
   confirm_key TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- Event journal records committed rental reservations and payment transitions only.
+-- Never copy customer identity, tokens, booking IDs or fingerprints.
+CREATE TABLE IF NOT EXISTS booking_event_outbox (
+ sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+ event_type TEXT NOT NULL, resource_id TEXT NOT NULL, visit_date TEXT NOT NULL,
+ end_date TEXT NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL,
+ previous_date TEXT, previous_status TEXT, payment_state TEXT NOT NULL, occurred_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS rental_event_insert_v1 AFTER INSERT ON rental_bookings BEGIN
+ INSERT INTO booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,payment_state,occurred_at)
+ VALUES('booking.created',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,NEW.status,'unpaid',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS rental_event_update_v1 AFTER UPDATE ON rental_bookings
+WHEN OLD.status IS NOT NEW.status OR OLD.start_date IS NOT NEW.start_date OR OLD.end_date IS NOT NEW.end_date OR OLD.vehicle_id IS NOT NEW.vehicle_id
+BEGIN
+ INSERT INTO booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_date,previous_status,payment_state,occurred_at)
+ VALUES('booking.changed',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,NEW.status,OLD.start_date,OLD.status,
+ COALESCE((SELECT payment_status FROM rental_booking_options WHERE booking_id=NEW.booking_id),'unpaid'),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS rental_event_payment_v1 AFTER UPDATE OF payment_status ON rental_booking_options
+WHEN OLD.payment_status IS NOT NEW.payment_status
+BEGIN
+ INSERT INTO booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_date,previous_status,payment_state,occurred_at)
+ SELECT 'booking.changed',b.vehicle_id,b.start_date,b.end_date,1,b.status,b.start_date,b.status,NEW.payment_status,strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ FROM rental_bookings b WHERE b.booking_id=NEW.booking_id;
+END;
+
+CREATE TABLE IF NOT EXISTS booking_event_inbox (
+ scope TEXT NOT NULL, provider TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
+ received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(scope,provider,sequence)
+);
+
+-- Origin-owned checkout journal. Does not replace incoming partner holds.
+CREATE TABLE IF NOT EXISTS rental_origin_orders (
+ booking_id TEXT PRIMARY KEY REFERENCES rental_bookings(booking_id),
+ fingerprint TEXT NOT NULL, reference TEXT NOT NULL UNIQUE, method TEXT NOT NULL,
+ rental_total INTEGER NOT NULL CHECK(rental_total>=0), total INTEGER NOT NULL CHECK(total>=rental_total),
+ state TEXT NOT NULL, payment_state TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_state IN ('unpaid','paid')),
+ owner TEXT, updated_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rental_origin_items (
+ booking_id TEXT NOT NULL REFERENCES rental_origin_orders(booking_id), item_id TEXT NOT NULL,
+ offer_json TEXT NOT NULL, state TEXT NOT NULL, hold_id TEXT, expires_ms INTEGER,
+ voucher_code TEXT, error_code TEXT, PRIMARY KEY(booking_id,item_id)
+);
+-- The gross basket and rental payment commit in the same SQL transaction.
+CREATE TRIGGER IF NOT EXISTS rental_origin_pay_v1 BEFORE UPDATE OF payment_state ON rental_origin_orders
+WHEN OLD.payment_state='unpaid' AND NEW.payment_state='paid'
+BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_booking_options o ON o.booking_id=b.booking_id
+  WHERE b.booking_id=NEW.booking_id AND b.status IN ('recorded','contacted','confirmed') AND b.total_price=NEW.rental_total AND o.payment_status='unpaid')
+  OR NOT EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id)
+  OR EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id AND (state!='HELD' OR expires_ms IS NULL OR expires_ms<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)+30000))
+  THEN RAISE(ABORT,'origin payment prerequisites changed') END;
+ UPDATE rental_booking_options SET payment_status='paid',paid_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+  paid_by='origin:'||NEW.reference,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE booking_id=NEW.booking_id;
+END;
+
+
+-- Separate catalogue invalidation for mutable stock overrides.
+CREATE TABLE IF NOT EXISTS catalog_event_outbox (
+ sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL,
+ resource_id TEXT NOT NULL, price_changed INTEGER NOT NULL,
+ capacity_changed INTEGER NOT NULL, occurred_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS catalog_stock_insert_v1 AFTER INSERT ON rental_stock_overrides BEGIN
+ INSERT INTO catalog_event_outbox(event_type,resource_id,price_changed,capacity_changed,occurred_at)
+ VALUES('catalog.changed',NEW.vehicle_id,0,1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS catalog_stock_update_v1 AFTER UPDATE ON rental_stock_overrides
+WHEN OLD.stock IS NOT NEW.stock BEGIN
+ INSERT INTO catalog_event_outbox(event_type,resource_id,price_changed,capacity_changed,occurred_at)
+ VALUES('catalog.changed',NEW.vehicle_id,0,1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS catalog_stock_delete_v1 AFTER DELETE ON rental_stock_overrides BEGIN
+ INSERT INTO catalog_event_outbox(event_type,resource_id,price_changed,capacity_changed,occurred_at)
+ VALUES('catalog.changed',OLD.vehicle_id,0,1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+
+CREATE TABLE IF NOT EXISTS catalog_event_inbox (
+ scope TEXT NOT NULL, provider TEXT NOT NULL, sequence INTEGER NOT NULL,
+ payload TEXT NOT NULL, received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(scope,provider,sequence)
+);
+CREATE TRIGGER IF NOT EXISTS catalog_inbox_immutable_v1 BEFORE UPDATE OF payload ON catalog_event_inbox
+WHEN OLD.payload IS NOT NEW.payload BEGIN
+ SELECT RAISE(ABORT,'Conflicting catalogue replay');
+END;
+
+-- Origin-only simulated refund ledger, never a provider cancellation.
+CREATE TABLE IF NOT EXISTS rental_origin_refunds (
+ booking_id TEXT NOT NULL REFERENCES rental_origin_orders(booking_id), item_id TEXT NOT NULL,
+ amount INTEGER NOT NULL CHECK(amount>=0), reference TEXT NOT NULL UNIQUE,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(booking_id,item_id), FOREIGN KEY(booking_id,item_id) REFERENCES rental_origin_items(booking_id,item_id)
+);
+DROP TRIGGER IF EXISTS rental_origin_refund_guard_v1;
+CREATE TRIGGER IF NOT EXISTS rental_origin_refund_guard_v2 BEFORE INSERT ON rental_origin_refunds
+BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM rental_origin_orders o JOIN rental_origin_items i ON i.booking_id=o.booking_id
+ WHERE o.booking_id=NEW.booking_id AND i.item_id=NEW.item_id AND o.payment_state='paid' AND o.owner IS NOT NULL
+ AND o.state='REFUND_VERIFYING' AND i.state='CONFIRM_FAILED' AND i.hold_id IS NOT NULL
+ AND json_extract(i.offer_json,'$.total_price')=NEW.amount)
+ THEN RAISE(ABORT,'Refund prerequisites changed') END;
+END;

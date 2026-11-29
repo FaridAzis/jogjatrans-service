@@ -1,5 +1,6 @@
 // Exercise the compiled Worker with an isolated on-disk D1 database across runtime restarts.
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -35,7 +36,25 @@ async function call(path,method='GET',body,key){
 try{
   let db=await runtime.getD1Database('DB');
   const schema=await readFile('db/schema.sql','utf8');
-  for(const sql of schema.replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)) await db.prepare(sql).run();
+  // SQLite's own statement recognizer preserves compound CREATE TRIGGER ... END bodies.
+  // The PR runner already uses Python 3 for OpenAPI verification.
+  const splitter=spawnSync('python3',['-c',`
+import json, sqlite3, sys
+statements = []
+pending = ''
+for char in sys.stdin.read():
+    pending += char
+    if char == ';' and sqlite3.complete_statement(pending):
+        statements.append(pending.strip())
+        pending = ''
+if pending.strip():
+    raise SystemExit('Incomplete schema statement')
+print(json.dumps(statements))
+`],{input:schema.replace(/^\s*--.*$/gm,''),encoding:'utf8'});
+  assert.equal(splitter.status,0,splitter.stderr||String(splitter.error||'SQL splitter failed'));
+  const statements=JSON.parse(splitter.stdout);
+  assert.ok(statements.length>0);
+  for(const sql of statements) await db.prepare(sql).run();
   const day=new Date(Date.now()+18*86400000).toISOString().slice(0,10);
   const query='offers?startDate='+day+'&endDate='+day+'&quantity=1';
   const offer=(await call(query)).data.offers[0];
@@ -58,7 +77,7 @@ try{
   assert.equal((await call('holds','POST',{...legacy,notes:'different'},key)).data.code,'IDEMPOTENCY_CONFLICT');
   const path='holds/'+held.data.holdId;
   const status=await call(path);
-  assert.equal(status.data.reservationState,'awaiting_payment');assert.equal(status.data.voucher,undefined);
+  assert.equal(status.data.reservationState,'awaiting_payment');assert.equal(status.data.voucher,undefined);assert.equal(status.data.payment,undefined);
   // Advance this fixture beyond its deadline without waiting fifteen minutes.
   await db.prepare('UPDATE interop_holds SET expires_at_ms=? WHERE hold_id=?').bind(Date.now()-1000,held.data.holdId).run();
   const ended=await call(path+'/confirm','POST',null,randomUUID());
@@ -75,9 +94,11 @@ try{
   assert.equal(h2.status,201);const p2='holds/'+h2.data.holdId+'/confirm',pk=randomUUID();
   const pay={payment:{method:'simulated',reference:'PAY-'+randomUUID(),amount:h2.data.totalPrice}};
   assert.equal((await call(p2,'POST',{payment:{...pay.payment,amount:pay.payment.amount+1}},pk)).data.code,'INVALID_PAYMENT');
-  const result=await call(p2,'POST',pay,pk);assert.equal(result.status,200);assert.equal(result.data.reservationState,'reserved');assert.equal(result.data.paymentState,'paid');
+  const result=await call(p2,'POST',pay,pk);assert.equal(result.status,200);assert.equal(result.data.reservationState,'reserved');assert.equal(result.data.paymentState,'paid');assert.deepEqual(result.data.payment,pay.payment);
   await runtime.dispose();runtime=start();db=await runtime.getD1Database('DB');
-  assert.equal((await call(p2,'POST',pay,pk)).data.paymentState,'paid');
+  const restarted=await call('holds/'+h2.data.holdId);
+  assert.equal(restarted.status,200);assert.deepEqual(restarted.data.payment,pay.payment);
+  const replayPaid=await call(p2,'POST',pay,pk);assert.equal(replayPaid.data.paymentState,'paid');assert.deepEqual(replayPaid.data.payment,pay.payment);
   assert.equal((await call(p2,'POST',{payment:{...pay.payment,reference:'PAY-'+randomUUID()}},pk)).data.code,'IDEMPOTENCY_CONFLICT');
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,1);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,1);
@@ -85,16 +106,19 @@ try{
   const h3=await call('holds','POST',{offerId:next.offerId,externalRef:'later-'+randomUUID(),consent:true,customer},randomUUID());
   assert.equal(h3.status,201);
   const p3='holds/'+h3.data.holdId+'/confirm';
-  const booked=await call(p3,'POST',null,randomUUID());assert.equal(booked.data.paymentState,'unpaid');
+  const booked=await call(p3,'POST',null,randomUUID());assert.equal(booked.data.paymentState,'unpaid');assert.equal(booked.data.payment,undefined);
   const later={payment:{method:'simulated',reference:'PAY-'+randomUUID(),amount:h3.data.totalPrice}},lk=randomUUID();
   const paidLater=await call(p3,'POST',later,lk);
   assert.equal(paidLater.status,200);assert.equal(paidLater.data.paymentState,'paid');
   assert.equal(paidLater.data.voucher.bookingId,booked.data.voucher.bookingId);
   assert.equal(paidLater.data.voucher.paymentChannel,'partner_simulated');
+  assert.deepEqual(paidLater.data.payment,later.payment);
+  assert.deepEqual((await call('holds/'+h3.data.holdId)).data.payment,later.payment);
+  assert.equal(Object.hasOwn(paidLater.data.payment,'confirm_key'),false);
   assert.equal((await call(p3,'POST',later,lk)).data.paymentState,'paid');
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,2);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,2);
   console.log('PASS payment after reservation with same booking ID and no duplicate.');
-  console.log('PASS partner simulated payment, amount validation, durable replay and conflict.');
+  console.log('PASS partner simulated payment, persisted reference/amount proof on CONFIRM and GET after restart, durable replay and conflict.');
   console.log('PASS legacy replay after restart, 64-character boundary, hold expiry, restored stock and contact cleanup.');
 }finally{await runtime.dispose();await rm(state,{recursive:true,force:true});}

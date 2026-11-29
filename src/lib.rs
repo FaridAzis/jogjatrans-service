@@ -13,6 +13,7 @@ const WISATA_DEFAULT: &str = "https://jogjawisata-service.vercel.app";
 const MAX_BODY: usize = 64 * 1024;
 include!("rental_extras.rs");
 include!("interop.rs");
+include!("booking_events.rs");
 mod addon_interop;
 
 #[derive(Clone, Copy)]
@@ -698,7 +699,7 @@ async fn rental_lookup_phone(mut req:Request,env:Env)->Result<Response>{
         "totalPrice":full["totalPrice"],"status":full["status"],
         "reservationState":full["reservationState"],"paymentMethod":full["paymentMethod"],
         "paymentState":full["paymentState"],"paymentChannel":full["paymentChannel"],"addonInterests":full["addonInterests"],
-        "addonOrders":addon_orders
+        "addonOrders":addon_orders,"originBasket":addon_interop::origin_public(&db,&booking_id).await?
     }))
 }
 async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
@@ -708,7 +709,7 @@ async fn rental_lookup(req:Request,env:Env,id:&str)->Result<Response>{
     let db=env.d1("DB")?;
     let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2 LIMIT 1")
         .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
-    match row {Some(r)=>Response::from_json(&rental_booking_public(&db,&r,false).await?),
+    match row {Some(r)=>{let mut data=rental_booking_public(&db,&r,false).await?;data["originBasket"]=addon_interop::origin_public(&db,id).await?;addon_interop::booking_response(data,&env,req.url()?.host_str().unwrap_or_default(),200)},
         None=>error(404,"NOT_FOUND","Reservasi tidak ditemukan atau kode akses salah.")}
 }
 
@@ -770,7 +771,7 @@ async fn staff_summary(req:Request,env:Env)->Result<Response>{
         .first::<StaffBookingValues>(None).await?.unwrap_or(StaffBookingValues{active_value:0,confirmed_value:0,active_count:0});
     let recent:Vec<Value>=recent.iter().map(|r|json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,
         "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone,
-        "paymentMethod":r.payment_method,"paymentState":r.payment_status,"paymentChannel":if r.payment_status.as_deref()==Some("paid")&&r.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"},"addonHotelName":r.addon_hotel_name,
+        "paymentMethod":r.payment_method,"paymentState":r.payment_status,"paymentChannel":if r.payment_status.as_deref()==Some("paid")&&r.paid_by.as_deref().is_some_and(|s|s.starts_with("origin:")){"origin_simulated"}else if r.payment_status.as_deref()==Some("paid")&&r.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"},"addonHotelName":r.addon_hotel_name,
         "addonRegion":r.addon_region,
         "addonWisata":r.addon_wisata.as_ref().and_then(|x|serde_json::from_str::<Value>(x).ok()).unwrap_or(json!([]))})).collect();
     Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
@@ -799,7 +800,7 @@ async fn staff_update_status(mut req:Request,env:Env,id:&str)->Result<Response>{
     let sql=match input.status.as_str(){
         "contacted"=>"UPDATE rental_bookings SET status='contacted' WHERE booking_id=?1 AND status='recorded'",
         "confirmed"=>"UPDATE rental_bookings SET status='confirmed' WHERE booking_id=?1 AND status IN ('recorded','contacted')",
-        "cancelled"=>"UPDATE rental_bookings SET status='cancelled' WHERE booking_id=?1 AND status IN ('recorded','contacted','confirmed')",
+        "cancelled"=>{if addon_interop::origin_exists(&db,id).await?{return error(409,"BASKET_EXISTS","Pembatalan keranjang perlu pemeriksaan.");} "UPDATE rental_bookings SET status='cancelled' WHERE booking_id=?1 AND status IN ('recorded','contacted','confirmed') AND NOT EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1)"},
         _=>return error(400,"INVALID_STATUS","Status yang diperbolehkan: contacted, confirmed, cancelled.")
     };
     db.prepare(sql).bind(&[d1val(id)])?.run().await?;
@@ -964,12 +965,18 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/integrations/hotels",|req,ctx|async move{live_hotels(req,ctx.env).await})
         .get_async("/api/v1/integrations/wisata",|req,ctx|async move{live_wisata(req,ctx.env).await})
         .post_async("/api/v1/staff/login",|req,ctx|async move{staff_login(req,ctx.env).await})
+        .get_async("/api/v1/staff/catalog-events",|req,ctx|async move{staff_booking_events(req,ctx.env,false,true).await})
+        .post_async("/api/v1/staff/catalog-events/sync",|req,ctx|async move{staff_booking_events(req,ctx.env,true,true).await})
+        .get_async("/api/v1/staff/booking-events",|req,ctx|async move{staff_booking_events(req,ctx.env,false,false).await})
+        .post_async("/api/v1/staff/booking-events/sync",|req,ctx|async move{staff_booking_events(req,ctx.env,true,false).await})
         .get_async("/api/v1/staff/summary",|req,ctx|async move{staff_summary(req,ctx.env).await})
         .get_async("/api/v1/staff/inventory",|req,ctx|async move{staff_inventory(req,ctx.env).await})
         .post_async("/api/v1/staff/inventory/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_stock(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/bookings/:id/payment",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_mark_paid(req,ctx.env,&id).await})
+        .get_async("/api/v1/interop/catalog-events",|req,ctx|async move{rental_catalog_events(req,ctx.env).await})
+        .get_async("/api/v1/interop/booking-events",|req,ctx|async move{rental_booking_events(req,ctx.env).await})
         .get_async("/api/v1/interop/capabilities",|req,ctx|async move{interop_capabilities(req,ctx.env).await})
         .get_async("/api/v1/interop/offers",|req,ctx|async move{interop_offers(req,ctx.env).await})
         .post_async("/api/v1/interop/holds",|req,ctx|async move{interop_create(req,ctx.env).await})
@@ -992,6 +999,11 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/rentals/bookings/:id",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_lookup(req,ctx.env,&id).await
         })
+        .get_async("/api/v1/rentals/bookings/:id/catalog-revisions",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"revisions").await})
+        .get_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"status").await})
+        .post_async("/api/v1/rentals/bookings/:id/origin-refund",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"refund").await})
+        .post_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"checkout").await})
+        .post_async("/api/v1/rentals/bookings/:id/origin-reconcile",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"reconcile").await})
         .post_async("/api/v1/rentals/bookings/:id/options",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_save_options(req,ctx.env,&id).await
         })

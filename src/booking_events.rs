@@ -1,0 +1,274 @@
+// Read-only durable rental event feed, separately scoped from reservation APIs.
+fn booking_event_authorized(req:&Request,env:&Env)->bool{
+    let Ok(Some(header))=req.headers().get("Authorization") else{return false;};
+    let Some(token)=header.strip_prefix("Bearer ") else{return false;};
+    if !(32..=256).contains(&token.len()){return false;}
+    let Ok(secret)=env.secret("BOOKING_EVENT_FEED_KEYS") else{return false;};
+    let raw=secret.to_string();
+    let mut keys:std::collections::HashMap<&str,&str>=std::collections::HashMap::new();
+    for item in raw.split(',').map(str::trim).filter(|s|!s.is_empty()){
+        let Some((peer,key))=item.split_once(':') else{return false;};
+        let key=key.trim();
+        if !matches!(peer,"hotel"|"wisata")||!(32..=256).contains(&key.len())||keys.values().any(|v|interop_equal(v,key)){return false;}
+        if keys.insert(peer,key).is_some(){return false;}
+    }
+    keys.values().fold(false,|found,key|found|interop_equal(key,token))
+}
+#[derive(Deserialize)]
+struct RentalEventRow{
+    sequence:i64,event_type:String,resource_id:String,visit_date:String,end_date:String,quantity:i64,status:String,
+    previous_date:Option<String>,previous_status:Option<String>,payment_state:String,occurred_at:String,
+}
+async fn rental_booking_events(req:Request,env:Env)->Result<Response>{
+    if !booking_event_authorized(&req,&env){return error(401,"UNAUTHORIZED","Booking event credential required");}
+    let url=req.url()?;
+    let mut after=0i64;let mut limit=50i64;
+    for (k,v) in url.query_pairs(){
+        let target=match k.as_ref(){"after"=>&mut after,"limit"=>&mut limit,_=>continue};
+        if v.is_empty()||!v.bytes().all(|b|b.is_ascii_digit()){return error(400,"INVALID_CURSOR","Invalid event cursor or page size");}
+        let Ok(number)=v.parse::<i64>() else{return error(400,"INVALID_CURSOR","Invalid event cursor or page size");};
+        *target=number;
+    }
+    if !(0..=9_007_199_254_740_991).contains(&after)||!(1..=100).contains(&limit){return error(400,"INVALID_CURSOR","Invalid event cursor or page size");}
+    let db=env.d1("DB")?;
+    let rows=db.prepare("SELECT * FROM booking_event_outbox WHERE sequence>?1 ORDER BY sequence LIMIT ?2")
+        .bind(&[d1num(after),d1num(limit+1)])?.all().await?.results::<RentalEventRow>()?;
+    let events:Vec<Value>=rows.iter().take(limit as usize).map(|r|json!({
+        "eventId":format!("transport:{}",r.sequence),"sequence":r.sequence,"provider":"transport","type":r.event_type,
+        "resourceId":r.resource_id,"visitDate":r.visit_date,"endDate":r.end_date,"quantity":r.quantity,"status":r.status,
+        "previousDate":r.previous_date,"previousStatus":r.previous_status,"paymentState":r.payment_state,"occurredAt":r.occurred_at
+    })).collect();
+    let next=rows.iter().take(limit as usize).last().map(|r|r.sequence).unwrap_or(after);
+    Response::from_json(&json!({"events":events,"nextCursor":next,"hasMore":rows.len()>limit as usize}))
+}
+
+fn event_peer_origin(scope:&str,peer:&str)->Option<&'static str>{
+    match (scope,peer){
+        ("staging","hotel")=>Some("https://jogjastay-interop-02.jogjawisata.workers.dev"),
+        ("staging","wisata")=>Some("https://jogjawisata-interop-staging.vercel.app"),
+        ("production","hotel")=>Some("https://jogjastay-hotel-service.jogjawisata.workers.dev"),
+        ("production","wisata")=>Some("https://jogjawisata-service.vercel.app"),
+        _=>None
+    }
+}
+// Isolated loopback only; never remap a staging or production peer.
+fn selected_event_peer_origin(scope:&str,peer:&str,fixture_enabled:bool,request_host:&str)->Option<&'static str>{
+    if scope=="local_fixture" {
+        if !fixture_enabled || request_host!="127.0.0.1" {return None;}
+        return match peer {
+            "hotel"=>Some("http://127.0.0.1:8790"),
+            "wisata"=>Some("http://127.0.0.1:8791"),
+            _=>None
+        };
+    }
+    event_peer_origin(scope,peer)
+}
+fn valid_event_state(s:&str)->bool{
+    matches!(s,"recorded"|"contacted"|"confirmed"|"checked_in"|"checked_out"|"cancelled"|"unpaid"|"paid"|"refunded"|"pending"|"PENDING"|"PAID"|"CANCELLED"|"EXPIRED"|"REFUNDED"|"RESCHEDULE_PENDING"|"PENDING_RESCHEDULE"|"RESCHEDULED")
+}
+fn clean_booking_event(e:&Value,peer:&str,after:i64)->Option<Value>{
+    let seq=e["sequence"].as_i64()?;
+    if seq<=after||seq>9_007_199_254_740_991||e["provider"].as_str()!=Some(peer)||e["eventId"].as_str()?!=format!("{peer}:{seq}"){return None;}
+    let kind=e["type"].as_str()?;
+    if !matches!(kind,"booking.created"|"booking.changed"){return None;}
+    let resource=e["resourceId"].as_str()?;
+    let quantity=e["quantity"].as_i64()?;
+    if resource.is_empty()||resource.len()>128||!resource.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'|b':'))||!(1..=10000).contains(&quantity){return None;}
+    let mut clean=json!({"eventId":format!("{peer}:{seq}"),"sequence":seq,"provider":peer,"type":kind,"resourceId":resource,"quantity":quantity});
+    for key in ["visitDate","endDate","previousDate"]{
+        if e[key].is_null()&&key!="visitDate"{continue;}
+        let value=e[key].as_str()?;
+        if parsed_day(value).is_none(){return None;}
+        clean[key]=json!(value);
+    }
+    for key in ["status","previousStatus","paymentState"]{
+        if e[key].is_null()&&key!="status"{continue;}
+        let value=e[key].as_str()?;
+        if !valid_event_state(value){return None;}
+        clean[key]=json!(value);
+    }
+    let stamp=e["occurredAt"].as_str()?;
+    if stamp.len()!=24||!stamp.is_ascii()||parsed_day(&stamp[..10]).is_none()||&stamp[10..11]!="T"||&stamp[13..14]!=":"||&stamp[16..17]!=":"||&stamp[19..20]!="."||&stamp[23..]!="Z"{return None;}
+    for (start,end,max) in [(11,13,23),(14,16,59),(17,19,59),(20,23,999)]{
+        let digits=&stamp[start..end];
+        if !digits.bytes().all(|b|b.is_ascii_digit())||digits.parse::<u16>().ok()?>max{return None;}
+    }
+    clean["occurredAt"]=json!(stamp);
+    Some(clean)
+}
+fn clean_catalog_event(e:&Value,peer:&str,after:i64)->Option<Value>{
+    let seq=e["sequence"].as_i64()?;
+    if seq<=after||seq>9_007_199_254_740_991||e["provider"].as_str()!=Some(peer)||e["eventId"].as_str()?!=format!("{peer}:catalog:{seq}"){return None;}
+    let kind=e["type"].as_str()?;
+    if !matches!(kind,"catalog.created"|"catalog.changed"|"catalog.deleted"){return None;}
+    let resource=e["resourceId"].as_str()?;
+    if resource.is_empty()||resource.len()>128||!resource.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'|b':')){return None;}
+    let price=e["priceChanged"].as_bool()?;let capacity=e["capacityChanged"].as_bool()?;
+    let stamp=e["occurredAt"].as_str()?;
+    if stamp.len()!=24||!stamp.is_ascii()||parsed_day(&stamp[..10]).is_none()||&stamp[10..11]!="T"||&stamp[13..14]!=":"||&stamp[16..17]!=":"||&stamp[19..20]!="."||&stamp[23..]!="Z"{return None;}
+    for (start,end,max) in [(11,13,23),(14,16,59),(17,19,59),(20,23,999)]{
+        let digits=&stamp[start..end];
+        if !digits.bytes().all(|b|b.is_ascii_digit())||digits.parse::<u16>().ok()?>max{return None;}
+    }
+    Some(json!({"eventId":format!("{peer}:catalog:{seq}"),"sequence":seq,"provider":peer,"type":kind,"resourceId":resource,"priceChanged":price,"capacityChanged":capacity,"occurredAt":stamp}))
+}
+fn clean_booking_page(page:&Value,peer:&str,after:i64)->Option<(Vec<Value>,i64,bool)>{
+    clean_event_page(page,peer,after,false)
+}
+fn clean_event_page(page:&Value,peer:&str,after:i64,catalog:bool)->Option<(Vec<Value>,i64,bool)>{
+    let events=page["events"].as_array()?;
+    let more=page["hasMore"].as_bool()?;
+    if events.len()>50||(more&&events.is_empty()){return None;}
+    let mut cursor=after;let mut cleaned=Vec::new();
+    for e in events{let event=if catalog{clean_catalog_event(e,peer,cursor)?}else{clean_booking_event(e,peer,cursor)?};cursor=event["sequence"].as_i64()?;cleaned.push(event);}
+    if page["nextCursor"].as_i64()?!=cursor{return None;}
+    Some((cleaned,cursor,more))
+}
+#[derive(Deserialize)]
+struct EventCursor { cursor:i64 }
+#[derive(Deserialize)]
+struct InboxPayload { payload:String }
+async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_host:&str,catalog:bool)->Result<Value>{
+    if catalog && !env.var("CATALOG_EVENT_SYNC_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Ok(json!({"status":"disabled"}));}
+    let table=if catalog{"catalog_event_inbox"}else{"booking_event_inbox"};
+    let stream=if catalog{"catalog-events"}else{"booking-events"};
+    let fixture_enabled=env.var("INTEROP_LOCAL_FIXTURE_ONLY").ok().is_some_and(|v|v.to_string()=="true");
+    let Some(origin)=selected_event_peer_origin(scope,peer,fixture_enabled,request_host) else{return Ok(json!({"status":"disabled"}));};
+    let Ok(secret)=env.secret(&format!("BOOKING_EVENT_{}_TOKEN",peer.to_ascii_uppercase())) else{return Ok(json!({"status":"disabled"}));};
+    let token=secret.to_string();
+    if !(32..=256).contains(&token.len())||token.bytes().any(|b|b.is_ascii_whitespace()||b.is_ascii_control()){return Ok(json!({"status":"disabled"}));}
+    if scope=="local_fixture" && !token.starts_with("local-event-fixture-"){return Ok(json!({"status":"disabled"}));}
+    let cursor=db.prepare(&format!("SELECT COALESCE(MAX(sequence),0) AS cursor FROM {table} WHERE scope=?1 AND provider=?2"))
+        .bind(&[d1val(scope),d1val(peer)])?.first::<EventCursor>(None).await?.map(|r|r.cursor).unwrap_or(0);
+    let headers=Headers::new();
+    headers.set("Authorization",&format!("Bearer {token}"))?;
+    headers.set("Accept","application/json")?;
+    let mut init=RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers).with_redirect(RequestRedirect::Manual);
+    let request=Request::new_with_init(&format!("{origin}/api/v1/interop/{stream}?limit=50&after={cursor}"),&init)?;
+    let mut response=Fetch::Request(request).send().await?;
+    if response.status_code()!=200{return Ok(json!({"status":"unavailable"}));}
+    if response.headers().get("Content-Length")?.and_then(|s|s.parse::<usize>().ok()).is_some_and(|s|s>128000){return Ok(json!({"status":"unavailable"}));}
+    let bytes=response.bytes().await?;
+    if bytes.len()>128000{return Ok(json!({"status":"unavailable"}));}
+    let Ok(page)=serde_json::from_slice::<Value>(&bytes) else{return Ok(json!({"status":"unavailable"}));};
+    let Some((events,next,more))=clean_event_page(&page,peer,cursor,catalog) else{return Ok(json!({"status":"unavailable"}));};
+    let mut statements=Vec::new();
+    for e in &events{
+        let seq=e["sequence"].as_i64().unwrap_or_default();
+        let conflict=if catalog{"DO UPDATE SET payload=excluded.payload"}else{"DO NOTHING"};
+        statements.push(db.prepare(&format!("INSERT INTO {table}(scope,provider,sequence,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(scope,provider,sequence) {conflict}"))
+            .bind(&[d1val(scope),d1val(peer),d1num(seq),d1val(&e.to_string())])?);
+    }
+    if !statements.is_empty(){db.batch(statements).await?;}
+    Ok(json!({"status":"ok","received":events.len(),"nextCursor":next,"hasMore":more}))
+}
+async fn staff_booking_events(req:Request,env:Env,sync:bool,catalog:bool)->Result<Response>{
+    let Some(token)=staff_token(&req)? else{return error(401,"UNAUTHORIZED","Staff required");};
+    let db=env.d1("DB")?;
+    if staff_authorized(&db,&token).await?.is_none(){return error(401,"UNAUTHORIZED","Staff required");}
+    let scope=env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).unwrap_or_default();
+    if sync{
+        if req.headers().get("Origin")?.unwrap_or_default()!=req.url()?.origin().ascii_serialization(){return error(403,"INVALID_ORIGIN","Same origin required");}
+        let url=req.url()?;
+        let host=url.host_str().unwrap_or_default();
+        let mut peers=json!({});
+        for peer in ["hotel","wisata"]{
+            peers[peer]=pull_peer_events(&env,&db,&scope,peer,host,catalog).await.unwrap_or_else(|_|json!({"status":"unavailable"}));
+        }
+        return Response::from_json(&json!({"peers":peers}));
+    }
+    let table=if catalog{"catalog_event_inbox"}else{"booking_event_inbox"};
+    let rows=db.prepare(&format!("SELECT payload FROM {table} WHERE scope=?1 ORDER BY received_at DESC,provider,sequence DESC LIMIT 100"))
+        .bind(&[d1val(&scope)])?.all().await?.results::<InboxPayload>()?;
+    let events:Vec<Value>=rows.into_iter().filter_map(|r|serde_json::from_str(&r.payload).ok()).collect();
+    Response::from_json(&json!({"events":events}))
+}
+#[cfg(test)]
+mod booking_event_tests{
+    use super::*;
+    #[test]
+    fn catalogue_page_has_separate_identity_and_strict_flags(){
+        let e=json!({"eventId":"hotel:catalog:1","sequence":1,"provider":"hotel","type":"catalog.changed","resourceId":"R1","priceChanged":true,"capacityChanged":false,"occurredAt":"2026-11-29T06:00:00.000Z","private":"discard"});
+        let page=json!({"events":[e.clone()],"nextCursor":1,"hasMore":false});
+        let (events,next,_)=clean_event_page(&page,"hotel",0,true).unwrap();
+        assert_eq!(next,1);assert!(events[0].get("private").is_none());
+        assert!(clean_booking_page(&page,"hotel",0).is_none());
+        assert!(clean_event_page(&page,"wisata",0,true).is_none());
+        assert!(clean_event_page(&page,"hotel",1,true).is_none());
+        let mut invalid=e.clone();invalid["priceChanged"]=json!(1);
+        assert!(clean_catalog_event(&invalid,"hotel",0).is_none());
+        invalid=e;invalid["occurredAt"]=json!("2026-11-29T25:00:00.000Z");
+        assert!(clean_catalog_event(&invalid,"hotel",0).is_none());
+    }
+    #[test]
+    fn fixture_event_origins_are_explicit_and_loopback_only(){
+        assert_eq!(selected_event_peer_origin("local_fixture","hotel",true,"127.0.0.1"),Some("http://127.0.0.1:8790"));
+        assert_eq!(selected_event_peer_origin("local_fixture","wisata",true,"127.0.0.1"),Some("http://127.0.0.1:8791"));
+        assert!(selected_event_peer_origin("local_fixture","hotel",false,"127.0.0.1").is_none());
+        assert!(selected_event_peer_origin("local_fixture","hotel",true,"example.com").is_none());
+        assert!(selected_event_peer_origin("local_fixture","other",true,"127.0.0.1").is_none());
+        assert_eq!(selected_event_peer_origin("staging","hotel",true,"127.0.0.1"),event_peer_origin("staging","hotel"));
+        assert_eq!(selected_event_peer_origin("production","wisata",true,"127.0.0.1"),event_peer_origin("production","wisata"));
+    }
+    #[test]
+    fn clean_peer_page_rejects_wrong_identity_or_replay_and_discards_pii(){
+        let e=json!({"eventId":"hotel:1","sequence":1,"provider":"hotel","type":"booking.created","resourceId":"R1","visitDate":"2027-01-01","endDate":"2027-01-03","quantity":1,"status":"confirmed","occurredAt":"2026-11-29T06:00:00.000Z","guestName":"PRIVATE"});
+        let page=json!({"events":[e],"nextCursor":1,"hasMore":false});
+        let (events,cursor,_)=clean_booking_page(&page,"hotel",0).unwrap();
+        assert_eq!(cursor,1);assert!(events[0].get("guestName").is_none());
+        assert!(clean_booking_page(&page,"wisata",0).is_none());
+        assert!(clean_booking_page(&page,"hotel",1).is_none());
+        assert_eq!(event_peer_origin("staging","hotel"),Some("https://jogjastay-interop-02.jogjawisata.workers.dev"));
+        assert!(event_peer_origin("","hotel").is_none());
+    }
+}
+
+#[derive(Deserialize)]
+struct CatalogEventRow {
+    sequence:i64,event_type:String,resource_id:String,price_changed:i64,capacity_changed:i64,occurred_at:String,
+}
+async fn rental_catalog_events(req:Request,env:Env)->Result<Response>{
+    if !booking_event_authorized(&req,&env){return error(401,"UNAUTHORIZED","Booking event credential required");}
+    let url=req.url()?;
+    let mut after=0i64;let mut limit=50i64;
+    for (k,v) in url.query_pairs(){
+        let (target,maxlen)=match k.as_ref(){"after"=>(&mut after,16),"limit"=>(&mut limit,3),_=>continue};
+        if v.is_empty()||v.len()>maxlen||!v.bytes().all(|b|b.is_ascii_digit()){return error(400,"INVALID_CURSOR","Invalid event cursor or page size");}
+        let Ok(number)=v.parse::<i64>() else{return error(400,"INVALID_CURSOR","Invalid event cursor or page size");};
+        *target=number;
+    }
+    if !(0..=9_007_199_254_740_991).contains(&after)||!(1..=100).contains(&limit){return error(400,"INVALID_CURSOR","Invalid event cursor or page size");}
+    let db=env.d1("DB")?;
+    let rows=db.prepare("SELECT * FROM catalog_event_outbox WHERE sequence>?1 ORDER BY sequence LIMIT ?2")
+        .bind(&[d1num(after),d1num(limit+1)])?.all().await?.results::<CatalogEventRow>()?;
+    let events:Vec<Value>=rows.iter().take(limit as usize).map(|r|json!({
+        "eventId":format!("transport:catalog:{}",r.sequence),"sequence":r.sequence,"provider":"transport",
+        "type":r.event_type,"resourceId":r.resource_id,"priceChanged":r.price_changed!=0,
+        "capacityChanged":r.capacity_changed!=0,"occurredAt":r.occurred_at
+    })).collect();
+    let next=rows.iter().take(limit as usize).last().map(|r|r.sequence).unwrap_or(after);
+    let mut response=Response::from_json(&json!({"events":events,"nextCursor":next,"hasMore":rows.len()>limit as usize}))?;
+    response.headers_mut().set("Cache-Control","no-store")?;
+    Ok(response)
+}
+
+fn catalogue_revision_enabled(env:&Env)->bool{
+    env.var("CATALOG_EVENT_SYNC_ENABLED").ok().is_some_and(|v|v.to_string()=="true")
+}
+async fn catalogue_revision_view(env:&Env,db:&D1Database,host:&str)->Result<Response>{
+    let scope=env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).unwrap_or_default();
+    let fixture=env.var("INTEROP_LOCAL_FIXTURE_ONLY").ok().is_some_and(|v|v.to_string()=="true");
+    let enabled=catalogue_revision_enabled(env)&&selected_event_peer_origin(&scope,"hotel",fixture,host).is_some();
+    let mut revisions=json!({"hotel":0,"wisata":0});
+    if enabled{
+        for peer in ["hotel","wisata"]{
+            let row=db.prepare("SELECT COALESCE(MAX(sequence),0) AS cursor FROM catalog_event_inbox WHERE scope=?1 AND provider=?2")
+                .bind(&[d1val(&scope),d1val(peer)])?.first::<EventCursor>(None).await?;
+            revisions[peer]=json!(row.map(|r|r.cursor).unwrap_or(0));
+        }
+    }
+    let mut response=Response::from_json(&json!({"enabled":enabled,"revisions":revisions}))?;
+    response.headers_mut().set("Cache-Control","no-store")?;
+    Ok(response)
+}

@@ -185,6 +185,15 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
     }
     let mut result=json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher});
     if voucher.is_null(){result.as_object_mut().unwrap().remove("voucher");}
+    // The receipt is persisted atomically with partner payment, and the hold lookup
+    // has already been scoped to its owning partner. Do not expose the confirm key
+    // or invent a receipt for staff payments / unpaid reservations.
+    if state=="reserved"&&payment=="paid"{
+        if let Some(receipt)=interop_payment_receipt(db,&r.hold_id).await?{
+            if receipt.amount!=r.total_price{return Err(Error::RustError("Payment receipt amount mismatch".into()));}
+            result["payment"]=json!({"method":"simulated","reference":receipt.reference,"amount":receipt.amount});
+        }
+    }
     Ok(result)
 }
 async fn interop_create(mut req:Request,env:Env)->Result<Response>{
