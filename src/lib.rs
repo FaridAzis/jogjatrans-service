@@ -973,6 +973,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/bookings/:id/payment",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_mark_paid(req,ctx.env,&id).await})
+        .get_async("/api/v1/interop/catalog-events",|req,ctx|async move{rental_catalog_events(req,ctx.env).await})
         .get_async("/api/v1/interop/booking-events",|req,ctx|async move{rental_booking_events(req,ctx.env).await})
         .get_async("/api/v1/interop/capabilities",|req,ctx|async move{interop_capabilities(req,ctx.env).await})
         .get_async("/api/v1/interop/offers",|req,ctx|async move{interop_offers(req,ctx.env).await})

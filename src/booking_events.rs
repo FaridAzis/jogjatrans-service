@@ -185,3 +185,32 @@ mod booking_event_tests{
         assert!(event_peer_origin("","hotel").is_none());
     }
 }
+
+#[derive(Deserialize)]
+struct CatalogEventRow {
+    sequence:i64,event_type:String,resource_id:String,price_changed:i64,capacity_changed:i64,occurred_at:String,
+}
+async fn rental_catalog_events(req:Request,env:Env)->Result<Response>{
+    if !booking_event_authorized(&req,&env){return error(401,"UNAUTHORIZED","Booking event credential required");}
+    let url=req.url()?;
+    let mut after=0i64;let mut limit=50i64;
+    for (k,v) in url.query_pairs(){
+        let (target,maxlen)=match k.as_ref(){"after"=>(&mut after,16),"limit"=>(&mut limit,3),_=>continue};
+        if v.is_empty()||v.len()>maxlen||!v.bytes().all(|b|b.is_ascii_digit()){return error(400,"INVALID_CURSOR","Invalid event cursor or page size");}
+        let Ok(number)=v.parse::<i64>() else{return error(400,"INVALID_CURSOR","Invalid event cursor or page size");};
+        *target=number;
+    }
+    if !(0..=9_007_199_254_740_991).contains(&after)||!(1..=100).contains(&limit){return error(400,"INVALID_CURSOR","Invalid event cursor or page size");}
+    let db=env.d1("DB")?;
+    let rows=db.prepare("SELECT * FROM catalog_event_outbox WHERE sequence>?1 ORDER BY sequence LIMIT ?2")
+        .bind(&[d1num(after),d1num(limit+1)])?.all().await?.results::<CatalogEventRow>()?;
+    let events:Vec<Value>=rows.iter().take(limit as usize).map(|r|json!({
+        "eventId":format!("transport:catalog:{}",r.sequence),"sequence":r.sequence,"provider":"transport",
+        "type":r.event_type,"resourceId":r.resource_id,"priceChanged":r.price_changed!=0,
+        "capacityChanged":r.capacity_changed!=0,"occurredAt":r.occurred_at
+    })).collect();
+    let next=rows.iter().take(limit as usize).last().map(|r|r.sequence).unwrap_or(after);
+    let mut response=Response::from_json(&json!({"events":events,"nextCursor":next,"hasMore":rows.len()>limit as usize}))?;
+    response.headers_mut().set("Cache-Control","no-store")?;
+    Ok(response)
+}

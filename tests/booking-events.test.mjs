@@ -20,3 +20,21 @@ test('rental booking outbox records committed changes only and contains no PII',
  for(const s of ['PRIVATE-ID','PRIVATE-TOKEN','PRIVATE-KEY','PRIVATE-FINGERPRINT','Private name','081234567890'])assert.ok(!JSON.stringify(events()).includes(s));
  }finally{db.close();}
 });
+
+test('mutable stock override catalogue events are transactional and independent',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec(readFileSync('db/schema.sql','utf8'));
+  db.exec(readFileSync('db/catalog-events.sql','utf8'));
+  const rows=()=>db.prepare('SELECT * FROM catalog_event_outbox ORDER BY sequence').all();
+  db.exec("BEGIN; INSERT INTO rental_stock_overrides VALUES('MOTOR-QA',2,'qa'); ROLLBACK;");
+  assert.equal(rows().length,0);
+  db.exec("INSERT INTO rental_stock_overrides VALUES('MOTOR-QA',2,'qa');");
+  db.exec("UPDATE rental_stock_overrides SET stock=3 WHERE vehicle_id='MOTOR-QA';");
+  db.exec("UPDATE rental_stock_overrides SET updated_at='later' WHERE vehicle_id='MOTOR-QA';");
+  db.exec("DELETE FROM rental_stock_overrides WHERE vehicle_id='MOTOR-QA';");
+  assert.deepEqual(rows().map(r=>[r.event_type,r.resource_id,r.price_changed,r.capacity_changed]),
+    Array.from({length:3},()=>['catalog.changed','MOTOR-QA',0,1]));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM booking_event_outbox').get().n,0);
+ }finally{db.close();}
+});
