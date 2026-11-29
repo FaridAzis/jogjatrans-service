@@ -1163,6 +1163,76 @@
           }
         ]
       }
+    },
+    "/api/v1/rentals/bookings/{id}/pay": {
+      "post": {
+        "summary": "Record an opt-in simulated payment for an owned standalone rental; no money moves",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Booking-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "amount",
+                  "consent"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "consent": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Same reservation with customer_simulated payment recorded"
+          },
+          "400": {
+            "description": "Invalid request or missing consent"
+          },
+          "401": {
+            "description": "Missing token"
+          },
+          "403": {
+            "description": "Wrong origin"
+          },
+          "404": {
+            "description": "Booking/token mismatch"
+          },
+          "409": {
+            "description": "Price changed or payment unavailable"
+          },
+          "503": {
+            "description": "Feature disabled"
+          }
+        }
+      }
     }
   },
   "components": {

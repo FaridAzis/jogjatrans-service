@@ -484,6 +484,7 @@ pub(crate) fn configured_partners(env:&Env,host:&str)->Vec<&'static str>{
     [Partner::Hotel,Partner::Wisata].into_iter().filter(|p|Client::new(env,*p,host).is_ok()).map(Partner::name).collect()
 }
 pub(crate) fn booking_response(mut data:Value,env:&Env,host:&str,status:u16)->worker::Result<worker::Response>{
+    data["customerSimulatedPaymentEnabled"]=json!(super::customer_simulated_payment_enabled(env));
     let enabled=configured_partners(env,host);
     if !enabled.is_empty(){data["directBookingProviders"]=json!(enabled);}
     super::json_status(&data,status)
