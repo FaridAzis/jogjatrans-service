@@ -76,3 +76,34 @@ assert.deepEqual(contestants.filter(r=>r.status!==201).map(r=>[r.status,r.data.c
 await Promise.all(winners.map(r=>call('holds/'+r.data.holdId+'/release',{method:'POST',idem:key()})));
 assert.equal((await call(raceQuery)).data.offers[0].remaining,candidate.remaining);
 console.log('PASS local authenticated hold, replay, ownership, confirm, release and inventory; no live writes.');
+
+// The seeded fleet includes single-unit vehicles. Use one on a separate date
+// and submit distinct requests so idempotent replays cannot count as winners.
+const lastDay = date(87);
+const lastUnitQuery = 'offers?type=mobil&limit=100&startDate=' + lastDay + '&endDate=' + lastDay;
+const initial = await call(lastUnitQuery);
+assert.equal(initial.status, 200);
+const lastUnit = initial.data.offers.find(item => item.remaining === 1);
+assert.ok(lastUnit, 'Expected a seeded vehicle with one available unit');
+
+const attempts = await Promise.all(Array.from({length: 30}, () => call('holds', {
+  method: 'POST',
+  idem: key(),
+  body: {...body, offerId: lastUnit.offerId, externalRef: 'LAST-' + key()}
+})));
+const accepted = attempts.filter(attempt => attempt.status === 201);
+assert.equal(accepted.length, 1);
+assert.equal(attempts.filter(attempt =>
+  attempt.status === 409 && attempt.data.code === 'NOT_AVAILABLE'
+).length, 29);
+const exhausted = await call(lastUnitQuery);
+assert.equal(exhausted.status, 200);
+assert.ok(!exhausted.data.offers.some(item => item.resourceId === lastUnit.resourceId));
+const released = await call('holds/' + accepted[0].data.holdId + '/release', {
+  method: 'POST', idem: key()
+});
+assert.equal(released.status, 200);
+const restored = await call(lastUnitQuery);
+assert.equal(restored.status, 200);
+assert.equal(restored.data.offers.find(item => item.resourceId === lastUnit.resourceId)?.remaining, 1);
+console.log('PASS last vehicle on local D1: 30 concurrent holds, 1 created, 29 unavailable, 1 restored after release.');
