@@ -160,3 +160,8 @@ BEGIN
  SELECT 'booking.changed',b.vehicle_id,b.start_date,b.end_date,1,b.status,b.start_date,b.status,NEW.payment_status,strftime('%Y-%m-%dT%H:%M:%fZ','now')
  FROM rental_bookings b WHERE b.booking_id=NEW.booking_id;
 END;
+
+CREATE TABLE IF NOT EXISTS booking_event_inbox (
+ scope TEXT NOT NULL, provider TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
+ received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(scope,provider,sequence)
+);

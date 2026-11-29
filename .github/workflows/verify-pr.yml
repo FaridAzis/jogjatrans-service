@@ -44,7 +44,9 @@ jobs:
       - name: Check Rust target
         run: cargo check --target wasm32-unknown-unknown
       - name: Test draft partner consumer validation and response fixtures
-        run: cargo test --lib addon_interop::tests
+        run: |
+          cargo test --lib addon_interop::tests
+          cargo test --lib booking_event_tests
       - name: Install Workers build tool
         run: cargo install worker-build --version 0.8.7 --locked
       - name: Build Cloudflare Worker (no deployment)

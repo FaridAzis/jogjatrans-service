@@ -965,6 +965,8 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/integrations/hotels",|req,ctx|async move{live_hotels(req,ctx.env).await})
         .get_async("/api/v1/integrations/wisata",|req,ctx|async move{live_wisata(req,ctx.env).await})
         .post_async("/api/v1/staff/login",|req,ctx|async move{staff_login(req,ctx.env).await})
+        .get_async("/api/v1/staff/booking-events",|req,ctx|async move{staff_booking_events(req,ctx.env,false).await})
+        .post_async("/api/v1/staff/booking-events/sync",|req,ctx|async move{staff_booking_events(req,ctx.env,true).await})
         .get_async("/api/v1/staff/summary",|req,ctx|async move{staff_summary(req,ctx.env).await})
         .get_async("/api/v1/staff/inventory",|req,ctx|async move{staff_inventory(req,ctx.env).await})
         .post_async("/api/v1/staff/inventory/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_stock(req,ctx.env,&id).await})
