@@ -1,5 +1,6 @@
 // Exercise the compiled Worker with an isolated on-disk D1 database across runtime restarts.
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -35,7 +36,25 @@ async function call(path,method='GET',body,key){
 try{
   let db=await runtime.getD1Database('DB');
   const schema=await readFile('db/schema.sql','utf8');
-  for(const sql of schema.replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)) await db.prepare(sql).run();
+  // SQLite's own statement recognizer preserves compound CREATE TRIGGER ... END bodies.
+  // The PR runner already uses Python 3 for OpenAPI verification.
+  const splitter=spawnSync('python3',['-c',`
+import json, sqlite3, sys
+statements = []
+pending = ''
+for char in sys.stdin.read():
+    pending += char
+    if char == ';' and sqlite3.complete_statement(pending):
+        statements.append(pending.strip())
+        pending = ''
+if pending.strip():
+    raise SystemExit('Incomplete schema statement')
+print(json.dumps(statements))
+`],{input:schema.replace(/^\s*--.*$/gm,''),encoding:'utf8'});
+  assert.equal(splitter.status,0,splitter.stderr||String(splitter.error||'SQL splitter failed'));
+  const statements=JSON.parse(splitter.stdout);
+  assert.ok(statements.length>0);
+  for(const sql of statements) await db.prepare(sql).run();
   const day=new Date(Date.now()+18*86400000).toISOString().slice(0,10);
   const query='offers?startDate='+day+'&endDate='+day+'&quantity=1';
   const offer=(await call(query)).data.offers[0];
