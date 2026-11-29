@@ -42,7 +42,7 @@ flowchart LR
     I --> W
 ```
 
-JogjaTrans, [JogjaStay](https://jogjastay-hotel-service.jogjawisata.workers.dev), dan [Wisata Jogja](https://wisata-jogja-ten.vercel.app) tetap memiliki proses bisnis serta basis data masing-masing. Katalog mitra dibaca melalui API. Common Representational System (CRS) mendefinisikan identitas sumber daya, wilayah, satuan harga, serta padanan status.
+JogjaTrans, [JogjaStay](https://jogjastay-hotel-service.jogjawisata.workers.dev), dan [Wisata Jogja](https://jogjawisata-service.vercel.app) tetap memiliki proses bisnis serta basis data masing-masing. Katalog mitra dibaca melalui API. Common Representational System (CRS) mendefinisikan identitas sumber daya, wilayah, satuan harga, serta padanan status.
 
 **Koreografi:** sesudah memesan kendaraan, pelanggan dapat menyimpan pilihan satu hotel dan maksimal tiga destinasi wisata. Tautan membawa ID layanan dan konteks tanggal ke penyedia; JogjaTrans tidak membuat booking atau pembayaran mitra.
 
