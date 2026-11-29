@@ -486,6 +486,7 @@ pub(crate) fn configured_partners(env:&Env,host:&str)->Vec<&'static str>{
 pub(crate) fn booking_response(mut data:Value,env:&Env,host:&str,status:u16)->worker::Result<worker::Response>{
     let enabled=configured_partners(env,host);
     if !enabled.is_empty(){data["directBookingProviders"]=json!(enabled);}
+    if origin_enabled(env){data["originCheckout"]=json!(true);}
     super::json_status(&data,status)
 }
 pub(crate) async fn route(req:&Request,env:&Env,booking_id:&str,token:&str,body:&[u8])->worker::Result<worker::Response>{
@@ -505,6 +506,7 @@ pub(crate) async fn route(req:&Request,env:&Env,booking_id:&str,token:&str,body:
     }
     let journal=Journal::new(&db);
     let result:Outcome<Value>=async {
+        if (origin_enabled(env)||origin_exists(&db,booking_id).await.map_err(|_|Failure::Unknown)?) && matches!(input.direct_action.as_str(),"hold"|"confirm"|"release"){return Err(Failure::Rejected(409,"USE_ORIGIN_CHECKOUT".into()));}
         match input.direct_action.as_str() {
             "capabilities"=>{client.capabilities().await?; Ok(json!({"ready":true}))},
             "offers"=>{
@@ -543,6 +545,8 @@ pub(crate) async fn route(req:&Request,env:&Env,booking_id:&str,token:&str,body:
     }.await;
     match result{Ok(v)=>worker::Response::from_json(&v),Err(e)=>reply_error(e)}
 }
+
+include!("origin_checkout.rs");
 
 #[cfg(test)]
 mod tests {

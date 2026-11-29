@@ -30,7 +30,7 @@ async fn rental_booking_public(db:&D1Database,row:&RentalBookingRow,include_toke
         value["paymentMethod"]=json!(o.payment_method);
         value["paymentState"]=json!(o.payment_status);
         value["paymentVerifiedAt"]=json!(o.paid_at);
-        value["paymentChannel"]=json!(if o.payment_status=="paid"&&o.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"});
+        value["paymentChannel"]=json!(if o.payment_status=="paid"&&o.paid_by.as_deref().is_some_and(|s|s.starts_with("origin:")){"origin_simulated"}else if o.payment_status=="paid"&&o.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"});
         value["addonInterests"]=json!({"region":o.addon_region,"hotelId":o.addon_hotel_id,
             "hotelName":o.addon_hotel_name,
             "wisata":serde_json::from_str::<Value>(&o.addon_wisata).unwrap_or(json!([]))});
@@ -89,6 +89,7 @@ async fn rental_save_options(mut req:Request,env:Env,id:&str)->Result<Response>{
        .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
     let Some(booking)=booking else {return error(404,"NOT_FOUND","Booking atau kode akses tidak cocok.");};
     if booking.status=="cancelled"{return error(409,"CANCELLED","Booking sudah dibatalkan.");}
+    if addon_interop::origin_exists(&db,id).await?{return error(409,"BASKET_EXISTS","Gunakan checkout gabungan.");}
     if rental_options_row(&db,id).await?.is_some_and(|x|x.payment_status=="paid"){
         return error(409,"PAYMENT_LOCKED","Pembayaran sudah diverifikasi; perubahan dikunci.");
     }
@@ -120,7 +121,7 @@ async fn rental_save_options(mut req:Request,env:Env,id:&str)->Result<Response>{
         }
     }
     let attraction_json=serde_json::to_string(&attractions).unwrap_or_else(|_|"[]".to_string());
-    db.prepare("INSERT INTO rental_booking_options(booking_id,payment_method,addon_region,addon_hotel_id,addon_hotel_name,addon_wisata,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(booking_id) DO UPDATE SET payment_method=excluded.payment_method,addon_region=excluded.addon_region,addon_hotel_id=excluded.addon_hotel_id,addon_hotel_name=excluded.addon_hotel_name,addon_wisata=excluded.addon_wisata,updated_at=excluded.updated_at WHERE rental_booking_options.payment_status='unpaid'")
+    db.prepare("INSERT INTO rental_booking_options(booking_id,payment_method,addon_region,addon_hotel_id,addon_hotel_name,addon_wisata,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(booking_id) DO UPDATE SET payment_method=excluded.payment_method,addon_region=excluded.addon_region,addon_hotel_id=excluded.addon_hotel_id,addon_hotel_name=excluded.addon_hotel_name,addon_wisata=excluded.addon_wisata,updated_at=excluded.updated_at WHERE rental_booking_options.payment_status='unpaid' AND NOT EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1)")
       .bind(&[d1val(id),d1val(&input.payment_method),
           selected_city.map(d1val).unwrap_or(JsValue::NULL),
           hotel_id.map(d1val).unwrap_or(JsValue::NULL),
@@ -153,8 +154,9 @@ async fn staff_mark_paid(mut req:Request,env:Env,id:&str)->Result<Response>{
         return error(400,"BAD_JSON","Status pembayaran tidak valid.");
     };
     if input.status!="paid"{return error(400,"INVALID_PAYMENT_STATUS","Status yang diizinkan hanya paid setelah dana diterima.");}
+    if addon_interop::origin_exists(&db,id).await?{return error(409,"BASKET_EXISTS","Pembayaran keranjang tidak boleh dipisah.");}
     let stamp=now_iso();
-    db.prepare("UPDATE rental_booking_options SET payment_status='paid',paid_at=?2,paid_by=?3,updated_at=?2 WHERE booking_id=?1 AND payment_status='unpaid' AND EXISTS(SELECT 1 FROM rental_bookings WHERE booking_id=?1 AND status='confirmed')")
+    db.prepare("UPDATE rental_booking_options SET payment_status='paid',paid_at=?2,paid_by=?3,updated_at=?2 WHERE booking_id=?1 AND payment_status='unpaid' AND EXISTS(SELECT 1 FROM rental_bookings WHERE booking_id=?1 AND status='confirmed') AND NOT EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1)")
       .bind(&[d1val(id),d1val(&stamp),d1val(&username)])?.run().await?;
     let row=rental_options_row(&db,id).await?;
     match row{

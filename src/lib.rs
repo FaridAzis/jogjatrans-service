@@ -800,7 +800,7 @@ async fn staff_update_status(mut req:Request,env:Env,id:&str)->Result<Response>{
     let sql=match input.status.as_str(){
         "contacted"=>"UPDATE rental_bookings SET status='contacted' WHERE booking_id=?1 AND status='recorded'",
         "confirmed"=>"UPDATE rental_bookings SET status='confirmed' WHERE booking_id=?1 AND status IN ('recorded','contacted')",
-        "cancelled"=>"UPDATE rental_bookings SET status='cancelled' WHERE booking_id=?1 AND status IN ('recorded','contacted','confirmed')",
+        "cancelled"=>{if addon_interop::origin_exists(&db,id).await?{return error(409,"BASKET_EXISTS","Pembatalan keranjang perlu pemeriksaan.");} "UPDATE rental_bookings SET status='cancelled' WHERE booking_id=?1 AND status IN ('recorded','contacted','confirmed') AND NOT EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1)"},
         _=>return error(400,"INVALID_STATUS","Status yang diperbolehkan: contacted, confirmed, cancelled.")
     };
     db.prepare(sql).bind(&[d1val(id)])?.run().await?;
@@ -996,6 +996,9 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/rentals/bookings/:id",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_lookup(req,ctx.env,&id).await
         })
+        .get_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"status").await})
+        .post_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"checkout").await})
+        .post_async("/api/v1/rentals/bookings/:id/origin-reconcile",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"reconcile").await})
         .post_async("/api/v1/rentals/bookings/:id/options",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_save_options(req,ctx.env,&id).await
         })
