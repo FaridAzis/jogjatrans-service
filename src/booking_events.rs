@@ -252,3 +252,23 @@ async fn rental_catalog_events(req:Request,env:Env)->Result<Response>{
     response.headers_mut().set("Cache-Control","no-store")?;
     Ok(response)
 }
+
+fn catalogue_revision_enabled(env:&Env)->bool{
+    env.var("CATALOG_EVENT_SYNC_ENABLED").ok().is_some_and(|v|v.to_string()=="true")
+}
+async fn catalogue_revision_view(env:&Env,db:&D1Database,host:&str)->Result<Response>{
+    let scope=env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).unwrap_or_default();
+    let fixture=env.var("INTEROP_LOCAL_FIXTURE_ONLY").ok().is_some_and(|v|v.to_string()=="true");
+    let enabled=catalogue_revision_enabled(env)&&selected_event_peer_origin(&scope,"hotel",fixture,host).is_some();
+    let mut revisions=json!({"hotel":0,"wisata":0});
+    if enabled{
+        for peer in ["hotel","wisata"]{
+            let row=db.prepare("SELECT COALESCE(MAX(sequence),0) AS cursor FROM catalog_event_inbox WHERE scope=?1 AND provider=?2")
+                .bind(&[d1val(&scope),d1val(peer)])?.first::<EventCursor>(None).await?;
+            revisions[peer]=json!(row.map(|r|r.cursor).unwrap_or(0));
+        }
+    }
+    let mut response=Response::from_json(&json!({"enabled":enabled,"revisions":revisions}))?;
+    response.headers_mut().set("Cache-Control","no-store")?;
+    Ok(response)
+}

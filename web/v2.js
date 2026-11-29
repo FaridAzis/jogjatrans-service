@@ -296,17 +296,43 @@
     const providers=(result.directBookingProviders||[]).filter(x=>x==='hotel'||x==='wisata');
     const request=(provider,directAction,extra={})=>api(base+'/options',{method:'POST',headers,body:JSON.stringify({provider,directAction,...extra})});
     const reconcile=()=>api(base+'/origin-reconcile',{method:'POST',headers});
-    const selected=[];let busy=false,frozen=false;
+    const selected=[];let busy=false,frozen=false,catalogPending=false,catalogBaseline=null,catalogGeneration=0;
+    const clearCatalogOffers=[];
     anchor.innerHTML='<div class="rental-partner-head"><span class="eyebrow">CHECKOUT GABUNGAN</span><h2>Lengkapi perjalananmu</h2><p>Rental telah tercatat, belum dibayar. Pilih hingga enam layanan tambahan sebelum satu pembayaran simulasi.</p></div><div id="originProviders"></div><div class="panel" id="originReview"><h3>Ringkasan pesanan</h3><div id="originItems"></div><div class="summary-total"><span>Total simulasi</span><strong id="originTotal"></strong></div><label class="field" id="originEmailWrap" hidden>Email penerima tiket<input id="originEmail" type="email" maxlength="120" autocomplete="email"></label><label class="field"><span><input type="checkbox" id="originConsent"> Saya menyetujui pembayaran simulasi dan pengiriman nama serta kontak yang diperlukan kepada provider terpilih.</span></label><p class="form-hint">Tidak ada transfer uang nyata. Tanpa add-on, rental tetap mengikuti pembayaran saat serah terima.</p><button type="button" id="originPay" class="btn btn-block" disabled>Review &amp; bayar simulasi</button><p id="originMessage" class="form-status" role="status"></p></div>';
     const list=anchor.querySelector('#originItems'),total=anchor.querySelector('#originTotal'),pay=anchor.querySelector('#originPay'),msg=anchor.querySelector('#originMessage'),consent=anchor.querySelector('#originConsent'),email=anchor.querySelector('#originEmail'),emailWrap=anchor.querySelector('#originEmailWrap');
     const render=()=>{
       list.innerHTML='<div class="summary-row"><span>Rental kendaraan</span><strong>'+money(result.totalPrice)+'</strong></div>'+selected.map((x,i)=>'<div class="summary-row"><span>'+safe(x.name)+'<small> · '+safe(x.startDate)+' – '+safe(x.endDate)+'</small></span><strong>'+money(x.totalPrice)+'</strong><button type="button" class="btn btn-outline btn-sm" data-origin-remove="'+i+'">Hapus</button></div>').join('');
       total.textContent=money(result.totalPrice+selected.reduce((n,x)=>n+x.totalPrice,0));emailWrap.hidden=!selected.some(x=>x.provider==='wisata');
-      pay.disabled=busy||!selected.length||!consent.checked||(!emailWrap.hidden&&(!email.value.trim()||!email.checkValidity()));
+      pay.disabled=busy||catalogPending||!selected.length||!consent.checked||(!emailWrap.hidden&&(!email.value.trim()||!email.checkValidity()));
       list.querySelectorAll('[data-origin-remove]').forEach(b=>{b.disabled=frozen;b.onclick=()=>{selected.splice(Number(b.dataset.originRemove),1);consent.checked=false;render();};});
     };
     consent.onchange=render;email.oninput=render;render();
+    async function checkCatalog(){
+      if(frozen||busy||catalogPending||!anchor.isConnected)return false;
+      catalogPending=true;render();
+      try{
+        const data=await api(base+'/catalog-revisions',{headers});
+        if(frozen||busy||!anchor.isConnected||data.enabled!==true)return false;
+        const next=data.revisions;
+        const changed=catalogBaseline&&providers.some(p=>catalogBaseline[p]!==next[p]);catalogBaseline=next;
+        if(changed){
+          const hadSelection=selected.length>0;
+          catalogGeneration++;selected.splice(0);consent.checked=false;
+          for(const clear of clearCatalogOffers)clear();
+          msg.textContent=hadSelection?'Katalog mitra berubah. Cari dan pilih ulang layanan sebelum membayar.':'Katalog mitra berubah. Cari penawaran terbaru.';
+          return true;
+        }
+        return false;
+      }catch{return false;}
+      finally{catalogPending=false;render();}
+    }
+    // Keep a separate snapshot; do not let a failing poll replace the last revision.
+    async function readInitialCatalogue(){
+      try{const d=await api(base+'/catalog-revisions',{headers});if(d.enabled===true)catalogBaseline=d.revisions;}catch{}
+    }
     try{const saved=await api(base+'/origin-checkout',{headers});if(saved.order){renderOriginReceipt(anchor,saved,reconcile);return;}}catch(e){msg.textContent='Status checkout belum dapat dipastikan. Periksa reservasi sebelum melanjutkan.';return;}
+    await readInitialCatalogue();
+    if(!anchor.isConnected)return;
     for(const provider of providers){
       const hotel=provider==='hotel';const panel=document.createElement('article');panel.className='panel';panel.dataset.originProvider=provider;
       panel.innerHTML='<span class="eyebrow">'+(hotel?'JOGJASTAY':'WISATA JOGJA')+'</span><h3>'+(hotel?'Tambah kamar hotel':'Tambah tiket wisata')+'</h3><div class="form-grid"><label class="field">Wilayah<select data-origin-region><option>Kota Yogyakarta</option><option>Sleman</option><option>Bantul</option><option>Gunungkidul</option><option>Kulon Progo</option></select></label><label class="field">'+(hotel?'Check-in':'Tanggal kunjungan')+'<input type="date" data-origin-start></label>'+(hotel?'<label class="field">Check-out<input type="date" data-origin-end></label>':'<label class="field">Jumlah tiket<input type="number" min="1" max="20" value="1" data-origin-qty></label>')+'<button type="button" class="btn btn-outline" data-origin-search disabled>Cari penawaran</button><label class="field span-2">Penawaran<select data-origin-offer><option value="">Pilih penawaran</option></select></label><button type="button" class="btn" data-origin-add disabled>Tambahkan ke pesanan</button><p class="form-status span-2" data-origin-note role="status">Memeriksa kesiapan provider…</p></div>';
@@ -314,17 +340,20 @@
       start.value=result.startDate;start.min=result.startDate;start.max=result.endDate;if(end){end.value=result.endDate;end.min=result.startDate;end.max=result.endDate;}
       let rows=[],ready=false,searching=false;
       const clear=()=>{rows=[];offer.replaceChildren(new Option('Pilih penawaran',''));add.disabled=true;};
+      clearCatalogOffers.push(clear);
       for(const el of [get('region'),start,end,get('qty')].filter(Boolean))el.onchange=clear;
       try{ready=(await request(provider,'capabilities')).ready===true;}catch{}
       if(!panel.isConnected)return;
       note.textContent=ready?'Cari harga dan stok terbaru.':'Provider belum mendukung pembayaran gabungan.';search.disabled=!ready;
-      search.onclick=async()=>{if(frozen||searching||!ready)return;const startDate=start.value,endDate=hotel?end.value:startDate,quantity=hotel?1:Number(get('qty').value);if(!validDate(startDate)||!validDate(endDate)||startDate<result.startDate||endDate>result.endDate||(hotel&&endDate<=startDate)||!Number.isInteger(quantity)||quantity<1||quantity>20){note.textContent='Periksa periode rental dan jumlah.';return;}searching=true;search.disabled=true;clear();try{const d=await request(provider,'offers',{region:get('region').value,startDate,endDate,quantity});rows=(d.offers||[]).filter(x=>typeof x.offerKey==='string'&&typeof x.name==='string'&&Number.isSafeInteger(x.totalPrice)&&x.totalPrice>=0&&Date.parse(x.expiresAt)>Date.now());for(const x of rows)offer.append(new Option(x.name+' — '+money(x.totalPrice),x.offerKey));note.textContent=rows.length?'Pilih penawaran.':'Tidak ada penawaran tersedia.';}catch(e){note.textContent=e.message;}finally{searching=false;search.disabled=frozen||!ready;}};
+      search.onclick=async()=>{if(frozen||searching||!ready)return;const startDate=start.value,endDate=hotel?end.value:startDate,quantity=hotel?1:Number(get('qty').value);if(!validDate(startDate)||!validDate(endDate)||startDate<result.startDate||endDate>result.endDate||(hotel&&endDate<=startDate)||!Number.isInteger(quantity)||quantity<1||quantity>20){note.textContent='Periksa periode rental dan jumlah.';return;}searching=true;search.disabled=true;clear();const generation=catalogGeneration;try{const d=await request(provider,'offers',{region:get('region').value,startDate,endDate,quantity});if(generation!==catalogGeneration||!panel.isConnected)return;rows=(d.offers||[]).filter(x=>typeof x.offerKey==='string'&&typeof x.name==='string'&&Number.isSafeInteger(x.totalPrice)&&x.totalPrice>=0&&Date.parse(x.expiresAt)>Date.now());for(const x of rows)offer.append(new Option(x.name+' — '+money(x.totalPrice),x.offerKey));note.textContent=rows.length?'Pilih penawaran.':'Tidak ada penawaran tersedia.';}catch(e){note.textContent=e.message;}finally{searching=false;search.disabled=frozen||!ready;}};
       offer.onchange=()=>{add.disabled=frozen||!offer.value;};
       add.onclick=()=>{if(frozen)return;const x=rows.find(x=>x.offerKey===offer.value);if(!x||Date.parse(x.expiresAt)<=Date.now()){note.textContent='Penawaran kedaluwarsa. Cari ulang.';return;}if(selected.some(s=>s.provider===provider&&s.offerKey===x.offerKey)||selected.length>=6){note.textContent='Penawaran sudah dipilih atau batas enam layanan tercapai.';return;}selected.push({...x,provider});consent.checked=false;render();note.textContent='Ditambahkan. Periksa ringkasan pesanan.';};
     }
+    const timer=setInterval(()=>{if(!anchor.isConnected||!anchor.querySelector('#originPay')){clearInterval(timer);return;}void checkCatalog();},15000);
     let payload=null;
     pay.onclick=async()=>{
-      if(busy||pay.disabled)return;
+      if(busy||pay.disabled||catalogPending)return;
+      if(!payload){const changed=await checkCatalog();if(changed||pay.disabled||!anchor.isConnected)return;}
       if(!payload&&selected.some(x=>Date.parse(x.expiresAt)<=Date.now())){msg.textContent='Penawaran kedaluwarsa. Hapus dan cari ulang sebelum membayar.';return;}
       if(!payload){payload={method:result.paymentMethod,consent:true,...(!emailWrap.hidden?{email:email.value.trim()}:{}),addons:selected.map(x=>({provider:x.provider,offerKey:x.offerKey,expectedTotalPrice:x.totalPrice}))};}
       frozen=true;busy=true;anchor.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);msg.textContent='Memvalidasi semua hold dan memproses satu pembayaran simulasi…';

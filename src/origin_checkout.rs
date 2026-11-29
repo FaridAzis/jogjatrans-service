@@ -146,9 +146,10 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
  let url=req.url()?;let host=url.host_str().unwrap_or_default();
  let token=req.headers().get("X-Booking-Token")?.unwrap_or_default();
  if token.len()<10||token.len()>256{return super::error(401,"TOKEN_REQUIRED","Kode akses diperlukan.");}
- if action!="status"&&req.headers().get("Origin")?.as_deref()!=Some(url.origin().ascii_serialization().as_str()){return super::error(403,"INVALID_ORIGIN","Permintaan harus dari situs JogjaTrans.");}
+ if action!="status"&&action!="revisions"&&req.headers().get("Origin")?.as_deref()!=Some(url.origin().ascii_serialization().as_str()){return super::error(403,"INVALID_ORIGIN","Permintaan harus dari situs JogjaTrans.");}
  let db=env.d1("DB")?;
  let Some(b)=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2").bind(&[d1val(id),d1val(&token)])?.first::<super::RentalBookingRow>(None).await? else{return super::error(404,"NOT_FOUND","Booking atau kode akses tidak cocok.");};
+ if action=="revisions"{return super::catalogue_revision_view(&env,&db,host).await;}
  let result=match action{
  "status"=>origin_view(&db,id).await,
  "reconcile"=>origin_reconcile(&db,&env,host,id).await,

@@ -999,6 +999,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/rentals/bookings/:id",|req,ctx|async move{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_lookup(req,ctx.env,&id).await
         })
+        .get_async("/api/v1/rentals/bookings/:id/catalog-revisions",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"revisions").await})
         .get_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"status").await})
         .post_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"checkout").await})
         .post_async("/api/v1/rentals/bookings/:id/origin-reconcile",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"reconcile").await})
