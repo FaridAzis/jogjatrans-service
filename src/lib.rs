@@ -771,7 +771,7 @@ async fn staff_summary(req:Request,env:Env)->Result<Response>{
         .first::<StaffBookingValues>(None).await?.unwrap_or(StaffBookingValues{active_value:0,confirmed_value:0,active_count:0});
     let recent:Vec<Value>=recent.iter().map(|r|json!({"bookingId":r.booking_id,"vehicleId":r.vehicle_id,
         "startDate":r.start_date,"endDate":r.end_date,"status":r.status,"totalPrice":r.total_price,"customerName":r.customer_name,"customerPhone":r.customer_phone,
-        "paymentMethod":r.payment_method,"paymentState":r.payment_status,"paymentChannel":if r.payment_status.as_deref()==Some("paid")&&r.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"},"addonHotelName":r.addon_hotel_name,
+        "paymentMethod":r.payment_method,"paymentState":r.payment_status,"paymentChannel":if r.payment_status.as_deref()==Some("paid")&&r.paid_by.as_deref().is_some_and(|s|s.starts_with("origin:")){"origin_simulated"}else if r.payment_status.as_deref()==Some("paid")&&r.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"},"addonHotelName":r.addon_hotel_name,
         "addonRegion":r.addon_region,
         "addonWisata":r.addon_wisata.as_ref().and_then(|x|serde_json::from_str::<Value>(x).ok()).unwrap_or(json!([]))})).collect();
     Response::from_json(&json!({"username":username,"rentalBookings":rental,"transportBookings":transport,
