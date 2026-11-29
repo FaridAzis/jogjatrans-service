@@ -303,7 +303,7 @@ impl<'a> Journal<'a> {
         let offer_json=serde_json::to_string(offer).map_err(|_|Failure::Unknown)?;
         let key=order_key(&external,offer.partner.name(),"hold");
         // An existing order cannot be overwritten by a different price, contact or offer.
-        self.db.prepare("INSERT INTO rental_addon_orders(booking_id,provider,external_ref,request_hash,offer_json,hold_key,updated_at) SELECT booking_id,?2,?3,?4,?5,?6,?7 FROM rental_bookings WHERE booking_id=?1 AND access_token=?8 AND status!='cancelled' ON CONFLICT DO NOTHING")
+        self.db.prepare("INSERT INTO rental_addon_orders(booking_id,provider,external_ref,request_hash,offer_json,hold_key,updated_at) SELECT booking_id,?2,?3,?4,?5,?6,?7 FROM rental_bookings WHERE booking_id=?1 AND access_token=?8 AND status!='cancelled' AND NOT EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1) ON CONFLICT DO NOTHING")
             .bind(&[super::d1val(booking),super::d1val(offer.partner.name()),super::d1val(&external),super::d1val(&request_hash),super::d1val(&offer_json),super::d1val(&key),super::d1val(&super::now_iso()),super::d1val(token)])
             .map_err(|_|Failure::Unknown)?.run().await.map_err(|_|Failure::Unknown)?;
         let row=self.load(booking,token,offer.partner).await?;

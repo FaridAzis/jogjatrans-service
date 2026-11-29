@@ -127,6 +127,7 @@ async fn rental_save_options(mut req:Request,env:Env,id:&str)->Result<Response>{
           hotel_id.map(d1val).unwrap_or(JsValue::NULL),
           hotel_name.as_deref().map(d1val).unwrap_or(JsValue::NULL),
           d1val(&attraction_json),d1val(&now_iso())])?.run().await?;
+    if addon_interop::origin_exists(&db,id).await?{return error(409,"BASKET_EXISTS","Gunakan checkout gabungan.");}
     if rental_options_row(&db,id).await?.is_some_and(|x|x.payment_status=="paid"){
         return error(409,"PAYMENT_LOCKED","Pembayaran sudah diverifikasi; pilihan tidak diubah.");
     }
