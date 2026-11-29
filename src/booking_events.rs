@@ -66,7 +66,7 @@ fn clean_booking_event(e:&Value,peer:&str,after:i64)->Option<Value>{
     for key in ["visitDate","endDate","previousDate"]{
         if e[key].is_null()&&key!="visitDate"{continue;}
         let value=e[key].as_str()?;
-        if !valid_date(value){return None;}
+        if parsed_day(value).is_none(){return None;}
         clean[key]=json!(value);
     }
     for key in ["status","previousStatus","paymentState"]{
@@ -76,7 +76,7 @@ fn clean_booking_event(e:&Value,peer:&str,after:i64)->Option<Value>{
         clean[key]=json!(value);
     }
     let stamp=e["occurredAt"].as_str()?;
-    if stamp.len()!=24||!stamp.is_ascii()||!valid_date(&stamp[..10])||&stamp[10..11]!="T"||&stamp[13..14]!=":"||&stamp[16..17]!=":"||&stamp[19..20]!="."||&stamp[23..]!="Z"{return None;}
+    if stamp.len()!=24||!stamp.is_ascii()||parsed_day(&stamp[..10]).is_none()||&stamp[10..11]!="T"||&stamp[13..14]!=":"||&stamp[16..17]!=":"||&stamp[19..20]!="."||&stamp[23..]!="Z"{return None;}
     for (start,end,max) in [(11,13,23),(14,16,59),(17,19,59),(20,23,999)]{
         let digits=&stamp[start..end];
         if !digits.bytes().all(|b|b.is_ascii_digit())||digits.parse::<u16>().ok()?>max{return None;}
