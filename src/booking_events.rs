@@ -5,7 +5,7 @@ fn booking_event_authorized(req:&Request,env:&Env)->bool{
     if !(32..=256).contains(&token.len()){return false;}
     let Ok(secret)=env.secret("BOOKING_EVENT_FEED_KEYS") else{return false;};
     let raw=secret.to_string();
-    let mut keys=std::collections::HashMap::new();
+    let mut keys:std::collections::HashMap<&str,&str>=std::collections::HashMap::new();
     for item in raw.split(',').map(str::trim).filter(|s|!s.is_empty()){
         let Some((peer,key))=item.split_once(':') else{return false;};
         let key=key.trim();
