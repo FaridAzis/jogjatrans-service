@@ -96,12 +96,31 @@ fn clean_booking_event(e:&Value,peer:&str,after:i64)->Option<Value>{
     clean["occurredAt"]=json!(stamp);
     Some(clean)
 }
+fn clean_catalog_event(e:&Value,peer:&str,after:i64)->Option<Value>{
+    let seq=e["sequence"].as_i64()?;
+    if seq<=after||seq>9_007_199_254_740_991||e["provider"].as_str()!=Some(peer)||e["eventId"].as_str()?!=format!("{peer}:catalog:{seq}"){return None;}
+    let kind=e["type"].as_str()?;
+    if !matches!(kind,"catalog.created"|"catalog.changed"|"catalog.deleted"){return None;}
+    let resource=e["resourceId"].as_str()?;
+    if resource.is_empty()||resource.len()>128||!resource.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'|b':')){return None;}
+    let price=e["priceChanged"].as_bool()?;let capacity=e["capacityChanged"].as_bool()?;
+    let stamp=e["occurredAt"].as_str()?;
+    if stamp.len()!=24||!stamp.is_ascii()||parsed_day(&stamp[..10]).is_none()||&stamp[10..11]!="T"||&stamp[13..14]!=":"||&stamp[16..17]!=":"||&stamp[19..20]!="."||&stamp[23..]!="Z"{return None;}
+    for (start,end,max) in [(11,13,23),(14,16,59),(17,19,59),(20,23,999)]{
+        let digits=&stamp[start..end];
+        if !digits.bytes().all(|b|b.is_ascii_digit())||digits.parse::<u16>().ok()?>max{return None;}
+    }
+    Some(json!({"eventId":format!("{peer}:catalog:{seq}"),"sequence":seq,"provider":peer,"type":kind,"resourceId":resource,"priceChanged":price,"capacityChanged":capacity,"occurredAt":stamp}))
+}
 fn clean_booking_page(page:&Value,peer:&str,after:i64)->Option<(Vec<Value>,i64,bool)>{
+    clean_event_page(page,peer,after,false)
+}
+fn clean_event_page(page:&Value,peer:&str,after:i64,catalog:bool)->Option<(Vec<Value>,i64,bool)>{
     let events=page["events"].as_array()?;
     let more=page["hasMore"].as_bool()?;
     if events.len()>50||(more&&events.is_empty()){return None;}
     let mut cursor=after;let mut cleaned=Vec::new();
-    for e in events{let event=clean_booking_event(e,peer,cursor)?;cursor=event["sequence"].as_i64()?;cleaned.push(event);}
+    for e in events{let event=if catalog{clean_catalog_event(e,peer,cursor)?}else{clean_booking_event(e,peer,cursor)?};cursor=event["sequence"].as_i64()?;cleaned.push(event);}
     if page["nextCursor"].as_i64()?!=cursor{return None;}
     Some((cleaned,cursor,more))
 }
@@ -109,38 +128,42 @@ fn clean_booking_page(page:&Value,peer:&str,after:i64)->Option<(Vec<Value>,i64,b
 struct EventCursor { cursor:i64 }
 #[derive(Deserialize)]
 struct InboxPayload { payload:String }
-async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_host:&str)->Result<Value>{
+async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_host:&str,catalog:bool)->Result<Value>{
+    if catalog && !env.var("CATALOG_EVENT_SYNC_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Ok(json!({"status":"disabled"}));}
+    let table=if catalog{"catalog_event_inbox"}else{"booking_event_inbox"};
+    let stream=if catalog{"catalog-events"}else{"booking-events"};
     let fixture_enabled=env.var("INTEROP_LOCAL_FIXTURE_ONLY").ok().is_some_and(|v|v.to_string()=="true");
     let Some(origin)=selected_event_peer_origin(scope,peer,fixture_enabled,request_host) else{return Ok(json!({"status":"disabled"}));};
     let Ok(secret)=env.secret(&format!("BOOKING_EVENT_{}_TOKEN",peer.to_ascii_uppercase())) else{return Ok(json!({"status":"disabled"}));};
     let token=secret.to_string();
     if !(32..=256).contains(&token.len())||token.bytes().any(|b|b.is_ascii_whitespace()||b.is_ascii_control()){return Ok(json!({"status":"disabled"}));}
     if scope=="local_fixture" && !token.starts_with("local-event-fixture-"){return Ok(json!({"status":"disabled"}));}
-    let cursor=db.prepare("SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_inbox WHERE scope=?1 AND provider=?2")
+    let cursor=db.prepare(&format!("SELECT COALESCE(MAX(sequence),0) AS cursor FROM {table} WHERE scope=?1 AND provider=?2"))
         .bind(&[d1val(scope),d1val(peer)])?.first::<EventCursor>(None).await?.map(|r|r.cursor).unwrap_or(0);
     let headers=Headers::new();
     headers.set("Authorization",&format!("Bearer {token}"))?;
     headers.set("Accept","application/json")?;
     let mut init=RequestInit::new();
     init.with_method(Method::Get).with_headers(headers).with_redirect(RequestRedirect::Manual);
-    let request=Request::new_with_init(&format!("{origin}/api/v1/interop/booking-events?limit=50&after={cursor}"),&init)?;
+    let request=Request::new_with_init(&format!("{origin}/api/v1/interop/{stream}?limit=50&after={cursor}"),&init)?;
     let mut response=Fetch::Request(request).send().await?;
     if response.status_code()!=200{return Ok(json!({"status":"unavailable"}));}
     if response.headers().get("Content-Length")?.and_then(|s|s.parse::<usize>().ok()).is_some_and(|s|s>128000){return Ok(json!({"status":"unavailable"}));}
     let bytes=response.bytes().await?;
     if bytes.len()>128000{return Ok(json!({"status":"unavailable"}));}
     let Ok(page)=serde_json::from_slice::<Value>(&bytes) else{return Ok(json!({"status":"unavailable"}));};
-    let Some((events,next,more))=clean_booking_page(&page,peer,cursor) else{return Ok(json!({"status":"unavailable"}));};
+    let Some((events,next,more))=clean_event_page(&page,peer,cursor,catalog) else{return Ok(json!({"status":"unavailable"}));};
     let mut statements=Vec::new();
     for e in &events{
         let seq=e["sequence"].as_i64().unwrap_or_default();
-        statements.push(db.prepare("INSERT INTO booking_event_inbox(scope,provider,sequence,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(scope,provider,sequence) DO NOTHING")
+        let conflict=if catalog{"DO UPDATE SET payload=excluded.payload"}else{"DO NOTHING"};
+        statements.push(db.prepare(&format!("INSERT INTO {table}(scope,provider,sequence,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(scope,provider,sequence) {conflict}"))
             .bind(&[d1val(scope),d1val(peer),d1num(seq),d1val(&e.to_string())])?);
     }
     if !statements.is_empty(){db.batch(statements).await?;}
     Ok(json!({"status":"ok","received":events.len(),"nextCursor":next,"hasMore":more}))
 }
-async fn staff_booking_events(req:Request,env:Env,sync:bool)->Result<Response>{
+async fn staff_booking_events(req:Request,env:Env,sync:bool,catalog:bool)->Result<Response>{
     let Some(token)=staff_token(&req)? else{return error(401,"UNAUTHORIZED","Staff required");};
     let db=env.d1("DB")?;
     if staff_authorized(&db,&token).await?.is_none(){return error(401,"UNAUTHORIZED","Staff required");}
@@ -151,11 +174,12 @@ async fn staff_booking_events(req:Request,env:Env,sync:bool)->Result<Response>{
         let host=url.host_str().unwrap_or_default();
         let mut peers=json!({});
         for peer in ["hotel","wisata"]{
-            peers[peer]=pull_peer_events(&env,&db,&scope,peer,host).await.unwrap_or_else(|_|json!({"status":"unavailable"}));
+            peers[peer]=pull_peer_events(&env,&db,&scope,peer,host,catalog).await.unwrap_or_else(|_|json!({"status":"unavailable"}));
         }
         return Response::from_json(&json!({"peers":peers}));
     }
-    let rows=db.prepare("SELECT payload FROM booking_event_inbox WHERE scope=?1 ORDER BY received_at DESC,provider,sequence DESC LIMIT 100")
+    let table=if catalog{"catalog_event_inbox"}else{"booking_event_inbox"};
+    let rows=db.prepare(&format!("SELECT payload FROM {table} WHERE scope=?1 ORDER BY received_at DESC,provider,sequence DESC LIMIT 100"))
         .bind(&[d1val(&scope)])?.all().await?.results::<InboxPayload>()?;
     let events:Vec<Value>=rows.into_iter().filter_map(|r|serde_json::from_str(&r.payload).ok()).collect();
     Response::from_json(&json!({"events":events}))
@@ -163,6 +187,20 @@ async fn staff_booking_events(req:Request,env:Env,sync:bool)->Result<Response>{
 #[cfg(test)]
 mod booking_event_tests{
     use super::*;
+    #[test]
+    fn catalogue_page_has_separate_identity_and_strict_flags(){
+        let e=json!({"eventId":"hotel:catalog:1","sequence":1,"provider":"hotel","type":"catalog.changed","resourceId":"R1","priceChanged":true,"capacityChanged":false,"occurredAt":"2026-11-29T06:00:00.000Z","private":"discard"});
+        let page=json!({"events":[e.clone()],"nextCursor":1,"hasMore":false});
+        let (events,next,_)=clean_event_page(&page,"hotel",0,true).unwrap();
+        assert_eq!(next,1);assert!(events[0].get("private").is_none());
+        assert!(clean_booking_page(&page,"hotel",0).is_none());
+        assert!(clean_event_page(&page,"wisata",0,true).is_none());
+        assert!(clean_event_page(&page,"hotel",1,true).is_none());
+        let mut invalid=e.clone();invalid["priceChanged"]=json!(1);
+        assert!(clean_catalog_event(&invalid,"hotel",0).is_none());
+        invalid=e;invalid["occurredAt"]=json!("2026-11-29T25:00:00.000Z");
+        assert!(clean_catalog_event(&invalid,"hotel",0).is_none());
+    }
     #[test]
     fn fixture_event_origins_are_explicit_and_loopback_only(){
         assert_eq!(selected_event_peer_origin("local_fixture","hotel",true,"127.0.0.1"),Some("http://127.0.0.1:8790"));
