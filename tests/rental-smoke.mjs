@@ -62,3 +62,22 @@ if(staffPassword){
   assert.equal((await catalog('mobil',true)).find(v=>v.id===first.id).unitsAvailable,1);
   console.log('PASS local recovery: unauthorized cancellation denied, FULL after stock change, same-key reconciliation, staff cancellation and released stock.');
 }else console.log('SKIP local staff recovery: LOCAL_QA_STAFF_PASSWORD not configured.');
+
+if(process.env.LOCAL_QA_CUSTOMER_PAYMENT==='1'){
+  const startDate=day(21),endDate=day(22);
+  const catalogPath='/api/v1/rentals/vehicles?'+new URLSearchParams({startDate,endDate,type:'motor',withDriver:'false'});
+  const v=(await call(catalogPath)).body.vehicles.find(v=>v.available&&v.unitsAvailable>0);assert.ok(v);
+  const book=await post({vehicleId:v.id,startDate,endDate,withDriver:false,customerName:'Local Payment QA',customerPhone:'080000000000',expectedTotalPrice:v.totalPrice},{...headers,'Idempotency-Key':'pay-local-'+crypto.randomUUID()});
+  assert.equal(book.status,201);assert.equal(book.body.customerSimulatedPaymentEnabled,true);
+  const p='/api/v1/rentals/bookings/'+book.body.bookingId+'/pay';
+  const h={'Content-Type':'application/json','Origin':base.origin,'X-Booking-Token':book.body.accessToken};
+  const pay=(body,headers=h)=>call(p,{method:'POST',headers,body:JSON.stringify(body)});
+  assert.equal((await pay({amount:v.totalPrice,consent:false})).status,400);
+  assert.equal((await pay({amount:v.totalPrice+1,consent:true})).status,409);
+  assert.equal((await pay({amount:v.totalPrice,consent:true},{...h,'X-Booking-Token':'wrong-local-token'})).status,404);
+  assert.equal((await pay({amount:v.totalPrice,consent:true},{...h,Origin:'https://invalid.example'})).status,403);
+  const paid=await pay({amount:v.totalPrice,consent:true});assert.equal(paid.status,200);assert.equal(paid.body.paymentState,'paid');assert.equal(paid.body.paymentChannel,'customer_simulated');assert.equal(paid.body.status,'recorded');
+  const replay=await pay({amount:v.totalPrice,consent:true});assert.equal(replay.status,200);assert.equal(replay.body.paymentVerifiedAt,paid.body.paymentVerifiedAt);
+  const current=(await call(catalogPath)).body.vehicles.find(x=>x.id===v.id);assert.equal(current.unitsAvailable,v.unitsAvailable-1);
+  console.log('PASS customer simulated payment: consent, exact amount, authorization, replay, single inventory commitment and no automatic staff fulfillment');
+}

@@ -30,7 +30,7 @@ async fn rental_booking_public(db:&D1Database,row:&RentalBookingRow,include_toke
         value["paymentMethod"]=json!(o.payment_method);
         value["paymentState"]=json!(o.payment_status);
         value["paymentVerifiedAt"]=json!(o.paid_at);
-        value["paymentChannel"]=json!(if o.payment_status=="paid"&&o.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else{"pickup"});
+        value["paymentChannel"]=json!(if o.payment_status=="paid"&&o.paid_by.as_deref().is_some_and(|s|s.starts_with("interop:")){"partner_simulated"}else if o.payment_status=="paid"&&o.paid_by.as_deref()==Some("customer_simulated:v1"){"customer_simulated"}else{"pickup"});
         value["addonInterests"]=json!({"region":o.addon_region,"hotelId":o.addon_hotel_id,
             "hotelName":o.addon_hotel_name,
             "wisata":serde_json::from_str::<Value>(&o.addon_wisata).unwrap_or(json!([]))});
@@ -162,4 +162,46 @@ async fn staff_mark_paid(mut req:Request,env:Env,id:&str)->Result<Response>{
         Some(_)=>error(409,"PAYMENT_NOT_READY","Konfirmasi reservasi dan verifikasi penerimaan dana terlebih dahulu."),
         None=>error(404,"PAYMENT_NOT_FOUND","Metode pembayaran belum tercatat.")
     }
+}
+
+
+// Separate, opt-in customer simulation. Existing onsite and partner payments remain intact.
+fn customer_simulated_payment_enabled(env:&Env)->bool{
+    env.var("RENTAL_SIMULATED_PAYMENT_ENABLED").ok().is_some_and(|v|v.to_string()=="true")
+}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct CustomerSimulatedPayment { amount:i64, consent:bool }
+async fn rental_simulated_payment(mut req:Request,env:Env,id:&str)->Result<Response>{
+    if !customer_simulated_payment_enabled(&env){return error(503,"PAYMENT_NOT_CONFIGURED","Pembayaran simulasi belum diaktifkan.");}
+    if req.headers().get("Origin")?.unwrap_or_default()!=req.url()?.origin().ascii_serialization(){
+        return error(403,"INVALID_ORIGIN","Permintaan harus dari situs JogjaTrans.");
+    }
+    let token=req.headers().get("X-Booking-Token")?.unwrap_or_default();
+    if token.len()<10{return error(401,"TOKEN_REQUIRED","Kode akses diperlukan.");}
+    if req.headers().get("Content-Type")?.map(|v|!v.to_ascii_lowercase().starts_with("application/json")).unwrap_or(true){
+        return error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");
+    }
+    let body=req.bytes().await?;
+    if body.len()>256{return error(413,"TOO_LARGE","Permintaan terlalu panjang.");}
+    let Ok(input)=serde_json::from_slice::<CustomerSimulatedPayment>(&body) else{return error(400,"BAD_JSON","Format pembayaran tidak valid.");};
+    if !input.consent{return error(400,"CONSENT_REQUIRED","Setujui simulasi pembayaran terlebih dahulu.");}
+    let db=env.d1("DB")?;
+    let row=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2")
+        .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
+    let Some(row)=row else{return error(404,"NOT_FOUND","Booking atau kode akses tidak cocok.");};
+    if input.amount!=row.total_price||input.amount<0{return error(409,"PRICE_CHANGED","Nominal tidak sesuai dengan reservasi.");}
+    // The conditional update is atomic, scoped to the same booking and excludes all partner holds.
+    // Repeated requests cannot mark a second payment or overwrite a staff/partner payment.
+    let stamp=now_iso();
+    db.prepare("UPDATE rental_booking_options SET payment_status='paid',paid_at=?2,paid_by='customer_simulated:v1',updated_at=?2 WHERE booking_id=?1 AND payment_status='unpaid' AND EXISTS(SELECT 1 FROM rental_bookings WHERE booking_id=?1 AND access_token=?3 AND total_price=?4 AND status IN ('recorded','contacted','confirmed') AND end_date>=date('now')) AND NOT EXISTS(SELECT 1 FROM interop_holds WHERE booking_id=?1)")
+        .bind(&[d1val(id),d1val(&stamp),d1val(&token),d1num(input.amount)])?.run().await?;
+    let current=db.prepare("SELECT * FROM rental_bookings WHERE booking_id=?1 AND access_token=?2")
+        .bind(&[d1val(id),d1val(&token)])?.first::<RentalBookingRow>(None).await?;
+    let Some(current)=current else{return error(404,"NOT_FOUND","Reservasi tidak ditemukan.");};
+    let options=rental_options_row(&db,id).await?;
+    if current.status=="cancelled"||!options.is_some_and(|o|o.payment_status=="paid"&&o.paid_by.as_deref()==Some("customer_simulated:v1")){
+        return error(409,"PAYMENT_NOT_READY","Reservasi tidak dapat dibayar melalui simulasi ini.");
+    }
+    Response::from_json(&rental_booking_public(&db,&current,false).await?)
 }
