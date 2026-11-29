@@ -29,9 +29,9 @@ test('rate-limit SQL is additive, keeps existing booking table, and counts attem
   assert.ok(db.prepare("PRAGMA table_info(rental_bookings)").all().some(row=>row.name==='customer_phone'));
   const cols=db.prepare("PRAGMA table_info(rental_lookup_limits)").all().map(x=>x.name);
   assert.deepEqual(cols,['request_key','window_id','attempts']);
-  db.prepare('INSERT INTO rental_lookup_limits(request_key,window_id,attempts) VALUES(?1,?2,1)').run('test-hash',100);
-  db.prepare('INSERT INTO rental_lookup_limits(request_key,window_id,attempts) VALUES(?1,?2,1) ON CONFLICT(request_key,window_id) DO UPDATE SET attempts=attempts+1').run('test-hash',100);
-  const row=db.prepare('SELECT attempts FROM rental_lookup_limits WHERE request_key=?1 AND window_id=?2').get('test-hash',100);
+  db.prepare('INSERT INTO rental_lookup_limits(request_key,window_id,attempts) VALUES(?1,?2,1)').run({'?1':'test-hash','?2':100});
+  db.prepare('INSERT INTO rental_lookup_limits(request_key,window_id,attempts) VALUES(?1,?2,1) ON CONFLICT(request_key,window_id) DO UPDATE SET attempts=attempts+1').run({'?1':'test-hash','?2':100});
+  const row=db.prepare('SELECT attempts FROM rental_lookup_limits WHERE request_key=?1 AND window_id=?2').get({'?1':'test-hash','?2':100});
   assert.equal(row.attempts,2);
   db.exec(schema);
   db.close();

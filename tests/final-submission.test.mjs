@@ -28,9 +28,9 @@ test('lookup maintenance executes the actual Rust SQL, retains active counters, 
     insert.run('boundary',56,4);
     insert.run('active',200,15);
     const clean=db.prepare(query);
-    assert.equal(Number(clean.run(56).changes),200);
-    assert.equal(Number(clean.run(56).changes),50);
-    assert.equal(Number(clean.run(56).changes),0);
+    assert.equal(Number(clean.run({'?1':56}).changes),200);
+    assert.equal(Number(clean.run({'?1':56}).changes),50);
+    assert.equal(Number(clean.run({'?1':56}).changes),0);
     const kept=db.prepare('SELECT request_key,attempts FROM rental_lookup_limits ORDER BY request_key').all();
     assert.deepEqual(kept.map(x=>[x.request_key,x.attempts]),[['active',15],['boundary',4]]);
     assert.ok(db.prepare("PRAGMA index_list(rental_lookup_limits)").all().some(x=>x.name==='idx_rental_lookup_window'));
