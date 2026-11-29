@@ -58,3 +58,28 @@ test('release intent cannot become confirm intent, and expiry is terminal',()=>{
     assert.throws(()=>change(db,3,'held','hold-1'));
   }finally{db.close();}
 });
+
+test('origin refund ledger rejects noneligible lines, wrong amount and duplicate credit',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec("CREATE TABLE rental_origin_orders(booking_id TEXT PRIMARY KEY,payment_state TEXT,state TEXT,owner TEXT); CREATE TABLE rental_origin_items(booking_id TEXT,item_id TEXT,state TEXT,hold_id TEXT,offer_json TEXT,PRIMARY KEY(booking_id,item_id));");
+  const migration=readFileSync(new URL('../db/origin-refunds.sql',import.meta.url),'utf8');
+  db.exec(migration);db.exec(migration);
+  db.prepare('INSERT INTO rental_origin_orders VALUES(?,?,?,?)').run('RT-QA','paid','PARTIAL',null);
+  const item=db.prepare('INSERT INTO rental_origin_items VALUES(?,?,?,?,?)');
+  item.run('RT-QA','failed','CONFIRM_FAILED','H-FAILED',JSON.stringify({total_price:40000}));
+  item.run('RT-QA','confirmed','CONFIRMED','H-CONFIRMED',JSON.stringify({total_price:70000}));
+  item.run('RT-QA','unknown','CONFIRM_UNKNOWN','H-UNKNOWN',JSON.stringify({total_price:50000}));
+  const insert=db.prepare('INSERT INTO rental_origin_refunds(booking_id,item_id,amount,reference) VALUES(?,?,?,?)');
+  assert.throws(()=>insert.run('RT-QA','failed',40000,'REF-1'));
+  db.prepare("UPDATE rental_origin_orders SET state='REFUND_VERIFYING',owner='QA'").run();
+  assert.throws(()=>insert.run('RT-QA','failed',40001,'REF-1'));
+  assert.throws(()=>insert.run('RT-QA','confirmed',70000,'REF-2'));
+  assert.throws(()=>insert.run('RT-QA','unknown',50000,'REF-3'));
+  assert.equal(insert.run('RT-QA','failed',40000,'REF-1').changes,1);
+  assert.throws(()=>insert.run('RT-QA','failed',40000,'REF-4'));
+  assert.equal(db.prepare('SELECT SUM(amount) AS n FROM rental_origin_refunds').get().n,40000);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rental_origin_refunds').get().n,1);
+  assert.equal(db.prepare("SELECT state FROM rental_origin_items WHERE item_id='confirmed'").get().state,'CONFIRMED');
+ }finally{db.close();}
+});
