@@ -282,13 +282,17 @@
   // Optional direct checkout. No requests are made unless the server exposes
   // the approved provider and its authenticated capability probe succeeds.
   // Origin basket is separate from the legacy partner handoff.
-  function renderOriginReceipt(root,data,reconcile){
+  function renderOriginReceipt(root,data,reconcile,refund){
     const order=data?.order;if(!order)throw Error('Status keranjang belum dapat dipastikan.');
     const receipt=root.closest('.success-pane')?.querySelector('.booking-receipt-details');
     if(receipt&&order.paymentState==='paid'){const state=receipt.querySelector('.booking-payment-pending');if(state)state.textContent='Pembayaran rental tercatat · simulasi JogjaTrans';const method=receipt.querySelector('.booking-receipt-fact:nth-of-type(3) strong');if(method)method.textContent='Simulasi melalui JogjaTrans';}
     const complete=data.status==='CONFIRMED'&&order.paymentState==='paid'&&data.addons.every(x=>x.state==='CONFIRMED'&&x.paymentState==='paid'&&x.voucherCode);
     root.innerHTML='<span class="eyebrow">INVOICE SIMULASI</span><h2>'+ (complete?'Seluruh layanan terkonfirmasi':order.paymentState==='paid'?'Pembayaran tercatat · layanan belum lengkap':'Pesanan belum dibayar')+'</h2><p>Status keranjang: '+safe(data.status)+'</p><div class="summary-row"><span>Rental kendaraan</span><strong>'+money(order.rentalTotal)+'</strong></div>'+data.addons.map(x=>'<div class="summary-row"><span>'+safe(x.name||x.provider)+'<small> · '+safe(x.state)+' · '+safe(x.paymentState)+(x.state==='CONFIRMED'&&x.paymentState==='paid'&&x.voucherCode?' · Voucher '+safe(x.voucherCode):'')+'</small></span><strong>'+money(x.totalPrice)+'</strong></div>').join('')+'<div class="summary-total"><span>Total simulasi</span><strong>'+money(order.totalPrice)+'</strong></div><p>Alokasi terverifikasi: '+money(order.allocatedTotal)+' · Menunggu: '+money(order.pendingAllocation)+'</p>'+(order.paymentReference?'<p>Referensi pembayaran: '+safe(order.paymentReference)+'</p>':'')+'<p class="form-hint">Pembayaran simulasi tidak berarti penugasan kendaraan sudah dikonfirmasi staf.</p>'+(!complete?'<p>Jangan membuat pembayaran baru untuk pesanan yang belum pasti.</p>':'')+(!complete&&reconcile&&order.recoveryAvailable&&data.status!=='REVIEW_REQUIRED'?'<button type="button" class="btn btn-outline" data-origin-reconcile>Periksa status provider</button>':'');
-    const btn=root.querySelector('[data-origin-reconcile]');if(btn)btn.onclick=async()=>{btn.disabled=true;try{renderOriginReceipt(root,await reconcile(),reconcile);}catch(e){notice(e.message);btn.disabled=false;}};
+    if(order.refundedTotal>0){const note=document.createElement('p');note.textContent='Refund simulasi: '+money(order.refundedTotal)+' · Neto dibayar: '+money(order.netPaid);root.append(note);}
+    for(const item of data.addons.filter(i=>i.refund)){const note=document.createElement('p');note.textContent='Refund '+item.name+': '+money(item.refund.amount)+' · '+item.refund.reference;root.append(note);}
+    const refundable=data.addons.filter(i=>i.refundEligible===true);
+    if(refund&&refundable.length){const b=document.createElement('button');b.type='button';b.className='btn btn-outline';b.textContent='Refund simulasi layanan gagal';root.append(b);b.onclick=async()=>{if(!confirm('Catat refund simulasi layanan gagal yang tidak teralokasi? Layanan terkonfirmasi tetap berlaku.'))return;b.disabled=true;try{renderOriginReceipt(root,await refund(refundable.map(i=>i.itemId)),reconcile,refund);}catch(e){notice(e.message);b.disabled=false;}};}
+    const btn=root.querySelector('[data-origin-reconcile]');if(btn)btn.onclick=async()=>{btn.disabled=true;try{renderOriginReceipt(root,await reconcile(),reconcile,refund);}catch(e){notice(e.message);btn.disabled=false;}};
   }
   async function loadOriginAddons(root,result){
     const anchor=root.querySelector('#rentalPartnerOffers');if(!anchor||!result.accessToken)return;
@@ -296,6 +300,7 @@
     const providers=(result.directBookingProviders||[]).filter(x=>x==='hotel'||x==='wisata');
     const request=(provider,directAction,extra={})=>api(base+'/options',{method:'POST',headers,body:JSON.stringify({provider,directAction,...extra})});
     const reconcile=()=>api(base+'/origin-reconcile',{method:'POST',headers});
+    const refund=itemIds=>api(base+'/origin-refund',{method:'POST',headers,body:JSON.stringify({consent:true,itemIds})});
     const selected=[];let busy=false,frozen=false,catalogPending=false,catalogBaseline=null,catalogGeneration=0;
     const clearCatalogOffers=[];
     anchor.innerHTML='<div class="rental-partner-head"><span class="eyebrow">CHECKOUT GABUNGAN</span><h2>Lengkapi perjalananmu</h2><p>Rental telah tercatat, belum dibayar. Pilih hingga enam layanan tambahan sebelum satu pembayaran simulasi.</p></div><div id="originProviders"></div><div class="panel" id="originReview"><h3>Ringkasan pesanan</h3><div id="originItems"></div><div class="summary-total"><span>Total simulasi</span><strong id="originTotal"></strong></div><label class="field" id="originEmailWrap" hidden>Email penerima tiket<input id="originEmail" type="email" maxlength="120" autocomplete="email"></label><label class="field"><span><input type="checkbox" id="originConsent"> Saya menyetujui pembayaran simulasi dan pengiriman nama serta kontak yang diperlukan kepada provider terpilih.</span></label><p class="form-hint">Tidak ada transfer uang nyata. Tanpa add-on, rental tetap mengikuti pembayaran saat serah terima.</p><button type="button" id="originPay" class="btn btn-block" disabled>Review &amp; bayar simulasi</button><p id="originMessage" class="form-status" role="status"></p></div>';
@@ -330,7 +335,7 @@
     async function readInitialCatalogue(){
       try{const d=await api(base+'/catalog-revisions',{headers});if(d.enabled===true)catalogBaseline=d.revisions;}catch{}
     }
-    try{const saved=await api(base+'/origin-checkout',{headers});if(saved.order){renderOriginReceipt(anchor,saved,reconcile);return;}}catch(e){msg.textContent='Status checkout belum dapat dipastikan. Periksa reservasi sebelum melanjutkan.';return;}
+    try{const saved=await api(base+'/origin-checkout',{headers});if(saved.order){renderOriginReceipt(anchor,saved,reconcile,refund);return;}}catch(e){msg.textContent='Status checkout belum dapat dipastikan. Periksa reservasi sebelum melanjutkan.';return;}
     await readInitialCatalogue();
     if(!anchor.isConnected)return;
     for(const provider of providers){
@@ -357,8 +362,8 @@
       if(!payload&&selected.some(x=>Date.parse(x.expiresAt)<=Date.now())){msg.textContent='Penawaran kedaluwarsa. Hapus dan cari ulang sebelum membayar.';return;}
       if(!payload){payload={method:result.paymentMethod,consent:true,...(!emailWrap.hidden?{email:email.value.trim()}:{}),addons:selected.map(x=>({provider:x.provider,offerKey:x.offerKey,expectedTotalPrice:x.totalPrice}))};}
       frozen=true;busy=true;anchor.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);msg.textContent='Memvalidasi semua hold dan memproses satu pembayaran simulasi…';
-      try{const d=await api(base+'/origin-checkout',{method:'POST',headers,body:JSON.stringify(payload)});renderOriginReceipt(anchor,d,reconcile);}
-      catch(e){try{const d=await api(base+'/origin-checkout',{headers});if(d.order){renderOriginReceipt(anchor,d,reconcile);return;}}catch{}msg.textContent=e.message+' Periksa kembali pesanan yang sama; jangan membuat reservasi baru.';busy=false;pay.disabled=false;pay.textContent='Periksa ulang checkout yang sama';}
+      try{const d=await api(base+'/origin-checkout',{method:'POST',headers,body:JSON.stringify(payload)});renderOriginReceipt(anchor,d,reconcile,refund);}
+      catch(e){try{const d=await api(base+'/origin-checkout',{headers});if(d.order){renderOriginReceipt(anchor,d,reconcile,refund);return;}}catch{}msg.textContent=e.message+' Periksa kembali pesanan yang sama; jangan membuat reservasi baru.';busy=false;pay.disabled=false;pay.textContent='Periksa ulang checkout yang sama';}
     };
   }
   function loadDirectAddons(root,result){

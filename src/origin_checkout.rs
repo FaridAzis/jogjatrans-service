@@ -9,6 +9,12 @@ pub(crate) fn origin_enabled(env:&Env)->bool{env.var("RENTAL_ORIGIN_CHECKOUT_ENA
 struct OriginPick{provider:Partner,offer_key:String,expected_total_price:u64}
 #[derive(Deserialize)] #[serde(rename_all="camelCase",deny_unknown_fields)]
 struct OriginInput{consent:bool,method:String,email:Option<String>,addons:Vec<OriginPick>}
+#[derive(Deserialize)] struct OriginRefund{item_id:String,amount:i64,reference:String}
+#[derive(Deserialize)] #[serde(rename_all="camelCase",deny_unknown_fields)]
+struct OriginRefundInput{consent:bool,item_ids:Vec<String>}
+async fn origin_refunds(db:&D1Database,id:&str)->Outcome<Vec<OriginRefund>>{
+ db.prepare("SELECT item_id,amount,reference FROM rental_origin_refunds WHERE booking_id=?1").bind(&[d1val(id)]).map_err(origin_err)?.all().await.map_err(origin_err)?.results::<OriginRefund>().map_err(origin_err)
+}
 fn origin_err(e:worker::Error)->Failure{let _=e;Failure::Unknown}
 async fn origin_load(db:&D1Database,id:&str)->worker::Result<Option<OriginOrder>>{
  db.prepare("SELECT * FROM rental_origin_orders WHERE booking_id=?1").bind(&[d1val(id)])?.first::<OriginOrder>(None).await
@@ -29,13 +35,16 @@ pub(crate) async fn origin_public(db:&D1Database,id:&str)->worker::Result<Value>
 async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
  let Some(r)=origin_load(db,id).await.map_err(origin_err)? else{return Ok(json!({"status":"NONE","order":null,"addons":[]}));};
  let mut allocated=if r.payment_state=="paid"{r.rental_total}else{0};
+ let refunds=origin_refunds(db,id).await?;
+ let refunded_total:i64=refunds.iter().map(|v|v.amount).sum();
  let mut items=Vec::new();
  for i in origin_items(db,id).await.map_err(origin_err)?{
   let o=origin_offer(&i)?;
   if i.state=="CONFIRMED"{allocated+=o.total_price as i64;}
-  items.push(json!({"itemId":i.item_id,"provider":o.partner.name(),"name":o.name,"state":i.state,"totalPrice":o.total_price,"voucherCode":i.voucher_code,"errorCode":i.error_code,"paymentState":if i.state=="CONFIRMED"{"paid"}else if r.payment_state=="paid"{"unknown"}else{"unpaid"}}));
+  let refund=refunds.iter().find(|v|v.item_id==i.item_id);
+  items.push(json!({"itemId":i.item_id,"provider":o.partner.name(),"name":o.name,"state":i.state,"totalPrice":o.total_price,"voucherCode":i.voucher_code,"errorCode":i.error_code,"paymentState":if refund.is_some(){"refunded"}else if i.state=="CONFIRMED"{"paid"}else if i.state=="CONFIRM_FAILED"{"unpaid"}else if r.payment_state=="paid"{"unknown"}else{"unpaid"},"refund":refund.map(|v|json!({"amount":v.amount,"reference":v.reference})),"refundEligible":refund.is_none()&&r.payment_state=="paid"&&r.owner.is_none()&&matches!(r.state.as_str(),"PARTIAL"|"UNKNOWN")&&i.state=="CONFIRM_FAILED"&&i.hold_id.is_some()}));
  }
- Ok(json!({"status":r.state,"order":{"id":r.booking_id,"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
+ Ok(json!({"status":r.state,"order":{"id":r.booking_id,"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
 }
 async fn origin_change(db:&D1Database,id:&str,owner:&str,i:&OriginItem,state:&str,hold:Option<&str>,expiry:Option<i64>,voucher:Option<&str>,code:Option<&str>)->Outcome<()>{
  let opt=|x:Option<&str>|x.map(d1val).unwrap_or(JsValue::NULL);
@@ -56,10 +65,11 @@ async fn origin_abort(db:&D1Database,env:&Env,host:&str,id:&str,owner:&str)->Out
   if i.state!="HELD"{continue;}
   let o=origin_offer(i)?;let h=i.hold_id.as_deref().ok_or(Failure::Unknown)?;
   origin_change(db,id,owner,i,"RELEASE_PENDING",None,None,None,None).await?;
-  let d=match Client::new(env,o.partner,host){Ok(c)=>c.release(h,&origin_ref(i),&o,&origin_key(i,"release")).await,Err(e)=>Err(e)};
+  let d=match Client::new(env,o.partner,host){Ok(c)=>{let _=c.release(h,&origin_ref(i),&o,&origin_key(i,"release")).await;c.status(h,&origin_ref(i),&o).await},Err(e)=>Err(e)};
   let ok=d.as_ref().is_ok_and(|v|matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid");
   origin_change(db,id,owner,i,if ok{"RELEASED"}else{"RELEASE_UNKNOWN"},None,None,None,None).await?;
  }
+ for i in origin_items(db,id).await.map_err(origin_err)?{if i.state=="NOT_STARTED"{origin_change(db,id,owner,&i,"HOLD_FAILED",None,None,None,Some("NOT_DISPATCHED")).await?;}}
  let uncertain=origin_items(db,id).await.map_err(origin_err)?.iter().any(|i|matches!(i.state.as_str(),"HOLD_IN_FLIGHT"|"HOLD_UNKNOWN"|"HELD"|"RELEASE_PENDING"|"RELEASE_UNKNOWN"));
  origin_finish(db,id,owner,if uncertain{"UNKNOWN_BEFORE_PAYMENT"}else{"REVIEW_REQUIRED"}).await
 }
@@ -128,8 +138,9 @@ async fn origin_reconcile(db:&D1Database,env:&Env,host:&str,id:&str)->Outcome<Va
  let owner=super::Uuid::new_v4().to_string();
  let claimed=db.prepare("UPDATE rental_origin_orders SET owner=?1,state='RECOVERING',updated_ms=?2 WHERE booking_id=?3 AND owner IS ?4 AND updated_ms=?5 RETURNING *").bind(&[d1val(&owner),d1num(origin_now()),d1val(id),r.owner.as_deref().map(d1val).unwrap_or(JsValue::NULL),d1num(r.updated_ms)]).map_err(origin_err)?.first::<OriginOrder>(None).await.map_err(origin_err)?;
  if claimed.is_none(){return origin_view(db,id).await;}
+ let refunded=origin_refunds(db,id).await?;
  for i in origin_items(db,id).await.map_err(origin_err)?{
-  if matches!(i.state.as_str(),"CONFIRMED"|"HOLD_FAILED"|"RELEASED"){continue;}
+  if refunded.iter().any(|v|v.item_id==i.item_id)||matches!(i.state.as_str(),"CONFIRMED"|"HOLD_FAILED"|"RELEASED"){continue;}
   let o=origin_offer(&i)?;
   let d=if let Some(h)=i.hold_id.as_deref(){match Client::new(env,o.partner,host){Ok(c)=>c.status(h,&origin_ref(&i),&o).await,Err(e)=>Err(e)}}else{Err(Failure::Unknown)};
   if let Ok(v)=&d{
@@ -142,6 +153,47 @@ async fn origin_reconcile(db:&D1Database,env:&Env,host:&str,id:&str)->Outcome<Va
  let state=if r.payment_state=="paid"{if items.iter().all(|i|i.state=="CONFIRMED"){"CONFIRMED"}else if items.iter().any(|i|i.state=="CONFIRM_FAILED"){"PARTIAL"}else{"UNKNOWN"}}else if items.iter().all(|i|matches!(i.state.as_str(),"HOLD_FAILED"|"RELEASED")){"REVIEW_REQUIRED"}else{"UNKNOWN_BEFORE_PAYMENT"};
  origin_finish(db,id,&owner,state).await
 }
+async fn origin_refund(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRefundInput)->Outcome<Value>{
+ if !input.consent||input.item_ids.is_empty()||input.item_ids.len()>6||input.item_ids.iter().any(|x|!valid_id(x,100))||input.item_ids.iter().collect::<std::collections::HashSet<_>>().len()!=input.item_ids.len(){return Err(Failure::InvalidInput);}
+ let denied=||Failure::Rejected(409,"REFUND_NOT_ELIGIBLE".into());
+ let r=origin_load(db,id).await.map_err(origin_err)?.ok_or_else(denied)?;
+ if r.owner.is_some()||r.payment_state!="paid"||!matches!(r.state.as_str(),"PARTIAL"|"UNKNOWN"){return Err(denied());}
+ let items=origin_items(db,id).await.map_err(origin_err)?;
+ let existing=origin_refunds(db,id).await?;
+ let mut fresh=Vec::new();
+ for key in &input.item_ids{
+  let i=items.iter().find(|i|&i.item_id==key).ok_or_else(denied)?;
+  if existing.iter().any(|v|v.item_id==i.item_id){continue;}
+  if i.state!="CONFIRM_FAILED"||i.hold_id.is_none(){return Err(denied());}
+  fresh.push(i);
+ }
+ if fresh.is_empty(){return origin_view(db,id).await;}
+ let owner=super::Uuid::new_v4().to_string();
+ let claimed=db.prepare("UPDATE rental_origin_orders SET owner=?1,state='REFUND_VERIFYING',updated_ms=?2 WHERE booking_id=?3 AND owner IS NULL AND state=?4 AND payment_state='paid' AND updated_ms=?5 RETURNING *")
+  .bind(&[d1val(&owner),d1num(origin_now()),d1val(id),d1val(&r.state),d1num(r.updated_ms)]).map_err(origin_err)?.first::<OriginOrder>(None).await.map_err(origin_err)?;
+ if claimed.is_none(){return Err(denied());}
+ let result:Outcome<()>=async{
+  let mut stmts=Vec::new();
+  for i in fresh{
+   let o=origin_offer(i)?;
+   let h=i.hold_id.as_deref().ok_or_else(denied)?;
+   let d=Client::new(env,o.partner,host)?.status(h,&origin_ref(i),&o).await?;
+   if !matches!(d["reservationState"].as_str(),Some("cancelled"|"expired"))||d["paymentState"]!="unpaid"{return Err(denied());}
+   let reference=format!("REF-{}",&digest(&format!("{id}:{}",i.item_id))[..48]);
+   stmts.push(db.prepare("INSERT INTO rental_origin_refunds(booking_id,item_id,amount,reference) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1 AND owner=?5 AND state='REFUND_VERIFYING')")
+    .bind(&[d1val(id),d1val(&i.item_id),d1num(o.total_price as i64),d1val(&reference),d1val(&owner)]).map_err(origin_err)?);
+  }
+  stmts.push(db.prepare("UPDATE rental_origin_orders SET state=?1,owner=NULL,updated_ms=?2 WHERE booking_id=?3 AND owner=?4")
+   .bind(&[d1val(&r.state),d1num(origin_now()),d1val(id),d1val(&owner)]).map_err(origin_err)?);
+  db.batch(stmts).await.map_err(origin_err)?;
+  Ok(())
+ }.await;
+ if let Err(e)=result{
+  let _=origin_finish(db,id,&owner,&r.state).await;
+  return Err(e);
+ }
+ origin_view(db,id).await
+}
 pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->worker::Result<worker::Response>{
  let url=req.url()?;let host=url.host_str().unwrap_or_default();
  let token=req.headers().get("X-Booking-Token")?.unwrap_or_default();
@@ -153,6 +205,12 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
  let result=match action{
  "status"=>origin_view(&db,id).await,
  "reconcile"=>origin_reconcile(&db,&env,host,id).await,
+ "refund"=>{
+  if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
+  let raw=req.bytes().await?;if raw.len()>4096{return super::error(413,"TOO_LARGE","Permintaan terlalu besar.");}
+  let Ok(input)=serde_json::from_slice::<OriginRefundInput>(&raw) else{return reply_error(Failure::InvalidInput);};
+  origin_refund(&db,&env,host,id,input).await
+ },
  "checkout"=>{
   if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
   let raw=req.bytes().await?;if raw.len()>8192{return super::error(413,"TOO_LARGE","Keranjang terlalu besar.");}
