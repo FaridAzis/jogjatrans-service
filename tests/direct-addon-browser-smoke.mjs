@@ -8,7 +8,7 @@ const page=await browser.newPage({locale:'id-ID',viewport:{width:1280,height:900
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const vehicle={id:'BRIO',name:'Honda Brio',type:'mobil',category:'city-car',seats:5,transmission:'Automatic',description:'Fixture',dailyPrice:300000,driverDailyPrice:150000,available:true,unitsAvailable:5,days:2,totalPrice:600000};
 const code='fixture-only-private-token';
-let originMode=process.env.LOCAL_QA_ORIGIN_UI==='true',originResult=null,originWrites=0;
+let originMode=process.env.LOCAL_QA_ORIGIN_UI==='true',originResult=null,originWrites=0,catalogRevision=0;
 let holdCalls=0,confirmCalls=0,order=null,searches=0,capabilityWisata=0;
 const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
 const offer={offerKey:'a'.repeat(64),name:'Kamar fixture',resourceId:'R-FIXTURE',startDate:day(20),endDate:day(22),quantity:1,totalPrice:120000,expiresAt:new Date(Date.now()+300000).toISOString()};
@@ -22,6 +22,10 @@ await page.route('**/*',async route=>{
  if(path.startsWith('/api/v1/rentals/vehicles'))return route.fulfill(json(path.endsWith('/BRIO')?vehicle:{vehicles:[vehicle]}));
  if(path==='/api/v1/rentals/bookings'){
    const b=JSON.parse(req.postData());return route.fulfill(json({bookingId:'RT-AAAAAAAAAA',accessToken:code,vehicleName:vehicle.name,days:2,totalPrice:vehicle.totalPrice,startDate:b.startDate,endDate:b.endDate,paymentMethod:b.paymentMethod,paymentState:'unpaid',directBookingProviders:['hotel','wisata'],...(originMode?{originCheckout:true}:{})},201));
+ }
+ if(originMode&&path.endsWith('/catalog-revisions')){
+   assert.equal(req.headers()['x-booking-token'],code);
+   return route.fulfill(json({enabled:true,revisions:{hotel:catalogRevision,wisata:0}}));
  }
  if(originMode&&path.endsWith('/origin-checkout')){
    assert.equal(req.headers()['x-booking-token'],code);
@@ -73,6 +77,19 @@ try{
  assert.equal(await page.locator('#originItems [data-origin-remove]').count(),3);
  assert.equal(await page.locator('#originPay').isDisabled(),true);assert.equal(originWrites,0);
  await page.locator('#originEmail').fill('qa@example.test');await page.locator('#originConsent').check();
+ catalogRevision=1;
+ await page.locator('#originPay').click();
+ await page.getByText('Katalog mitra berubah. Cari dan pilih ulang layanan sebelum membayar.',{exact:true}).waitFor();
+ assert.equal(originWrites,0);assert.equal(await page.locator('#originItems [data-origin-remove]').count(),0);
+ assert.equal(await page.locator('#originConsent').isChecked(),false);
+ assert.equal(await page.locator('#originPay').isDisabled(),true);
+ searches=0;
+ for(const panel of [hotel,wisata,wisata]){
+   await panel.locator('[data-origin-search]').click();
+   await panel.locator('[data-origin-offer] option').nth(1).waitFor({state:'attached'});
+   await panel.locator('[data-origin-offer]').selectOption({index:1});await panel.locator('[data-origin-add]').click();
+ }
+ await page.locator('#originConsent').check();
  await page.locator('#originPay').click();await page.getByRole('heading',{name:'Seluruh layanan terkonfirmasi'}).waitFor();
  assert.equal(originWrites,1);assert.match(await page.locator('#rentalPartnerOffers').innerText(),/PAY-ORIGIN-QA/);
  assert.match(await page.locator('#rentalPartnerOffers').innerText(),/V-QA-2/);
