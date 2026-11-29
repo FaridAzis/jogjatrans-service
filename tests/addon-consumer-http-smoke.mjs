@@ -15,8 +15,8 @@ const tokenFor=p=>'local-fixture-only-'+p+'-consumer-token';
 async function fixture(p,port){
  const entity=p==='hotel'?'lodging':'tourist_attraction',resource=p==='hotel'?'room-fixture':'1001';
  const offers=new Map(),holds=new Map(),keys=new Map();
- const count={post:0,created:0,confirm:0,release:0};
- let failNextHold=!originQA&&p==='hotel',rejectNext=false,ready=true,loseConfirm=false;
+ const count={post:0,created:0,confirm:0,release:0,getHold:0};
+ let failNextHold=!originQA&&p==='hotel',rejectNext=false,ready=true,loseConfirm=false,expireConfirm=false;
  function snapshot(h){
    const {offer:o}=h;
    const reserved=h.state==='reserved';
@@ -65,6 +65,7 @@ async function fixture(p,port){
        const [,id,action]=path.match(/^\/holds\/([^/]+)\/(confirm|release)$/)||[];
        const h=holds.get(id);if(!h)return send(404,{code:'NOT_FOUND'});
        if(action==='confirm'){
+         if(expireConfirm&&h.state==='awaiting_payment'){expireConfirm=false;h.state='expired';return send(409,{code:'HOLD_EXPIRED'});}
          if(h.state==='cancelled')return send(409,{code:'HOLD_RELEASED'});
          if(h.state==='awaiting_payment'){if(originQA){let raw='';for await(const chunk of req)raw+=chunk;const {payment}=JSON.parse(raw);assert.equal(payment.method,'simulated');assert.equal(payment.amount,h.offer.totalPrice);h.payment=payment;}h.state='reserved';count.confirm++;if(loseConfirm){loseConfirm=false;return send(503,{code:'UNKNOWN_FIXTURE_OUTCOME'});}}
        }else{
@@ -74,11 +75,12 @@ async function fixture(p,port){
        return send(200,snapshot(h));
      }
      const h=holds.get(path.split('/').pop());
+     if(h)count.getHold++;
      return h?send(200,snapshot(h)):send(404,{code:'NOT_FOUND'});
    }catch(e){console.error('Fixture assertion failed:',e.message);send(500,{code:'FIXTURE_FAILURE'});}
  });
  await new Promise((resolve,reject)=>server.listen(port,'127.0.0.1',resolve).on('error',reject));
- return {server,count,disable(){ready=false;},enable(){ready=true;},rejectNext(){rejectNext=true;},loseConfirm(){loseConfirm=true;},holds};
+ return {server,count,disable(){ready=false;},enable(){ready=true;},rejectNext(){rejectNext=true;},loseConfirm(){loseConfirm=true;},expireConfirm(){expireConfirm=true;},holds};
 }
 const h=await fixture('hotel',8790),w=await fixture('wisata',8791);
 async function call(path,body,headers={}){
@@ -86,8 +88,8 @@ async function call(path,body,headers={}){
  const raw=await res.text();let data;try{data=JSON.parse(raw);}catch{throw Error('Non-JSON response '+res.status);}
  return {status:res.status,data};
 }
-async function rental(){
- const from=day(90),to=day(91);
+async function rental(offset=90){
+ const from=day(offset),to=day(offset+1);
  const response=await fetch(new URL('/api/v1/rentals/vehicles?'+new URLSearchParams({startDate:from,endDate:to,type:'motor',withDriver:'false'}),base));
  const {vehicles}=await response.json();const v=vehicles.find(x=>x.available&&x.unitsAvailable>0);
  const b=await call('/api/v1/rentals/bookings',{vehicleId:v.id,startDate:from,endDate:to,withDriver:false,
@@ -116,6 +118,38 @@ try{
  const second=await submit(b2,{...payload,addons:[{provider:'hotel',offerKey:room2.offerKey,expectedTotalPrice:room2.totalPrice},{provider:'wisata',offerKey:w2.offerKey,expectedTotalPrice:w2.totalPrice}]});
  assert.equal(second.status,200,JSON.stringify(second.data));assert.equal(second.data.status,'REVIEW_REQUIRED');assert.equal(second.data.order.paymentState,'unpaid');assert.equal(h.count.release,1);
  const unpaid=await fetch(new URL('/api/v1/rentals/bookings/'+b2.bookingId,base),{headers:{'X-Booking-Token':b2.accessToken}}).then(r=>r.json());assert.equal(unpaid.paymentState,'unpaid');
+ const b3=await rental(94),room3=(await search(b3,'hotel')).data.offers[0],ticket3=(await search(b3,'wisata')).data.offers[0];
+ w.expireConfirm();
+ const partial=await submit(b3,{...payload,addons:[{provider:'hotel',offerKey:room3.offerKey,expectedTotalPrice:room3.totalPrice},{provider:'wisata',offerKey:ticket3.offerKey,expectedTotalPrice:ticket3.totalPrice}]});
+ assert.equal(partial.status,200,JSON.stringify(partial.data));assert.equal(partial.data.status,'PARTIAL',JSON.stringify(partial.data));assert.equal(partial.data.order.paymentState,'paid');
+ const failed=partial.data.addons.find(i=>i.provider==='wisata'),confirmed=partial.data.addons.find(i=>i.provider==='hotel');
+ assert.equal(failed.refundEligible,true);assert.equal(confirmed.state,'CONFIRMED');assert.ok(confirmed.voucherCode);
+ const refund=(body,headers={})=>call('/api/v1/rentals/bookings/'+b3.bookingId+'/origin-refund',body,{'X-Booking-Token':b3.accessToken,...headers});
+ const request={consent:true,itemIds:[failed.itemId]};
+ assert.equal((await refund(request,{'X-Booking-Token':'invalid-token-long-enough'})).status,404);
+ assert.equal((await refund({...request,consent:false})).status,400);
+ assert.equal((await refund({...request,itemIds:[confirmed.itemId]})).status,409);
+ const posts=h.count.post+w.count.post,gets=w.count.getHold;
+ const providerHold=[...w.holds.values()].find(v=>v.state==='expired');assert.ok(providerHold);
+ const oldAmount=providerHold.offer.totalPrice;providerHold.offer.totalPrice=oldAmount+1;
+ assert.notEqual((await refund(request)).status,200,'Mismatched provider amount must not authorize refund');
+ providerHold.offer.totalPrice=oldAmount;
+ const refunded=await refund(request);
+ assert.equal(refunded.status,200,JSON.stringify(refunded.data));assert.equal(refunded.data.status,'PARTIAL');
+ assert.equal(refunded.data.order.refundedTotal,failed.totalPrice);
+ assert.equal(refunded.data.order.netPaid,refunded.data.order.allocatedTotal);
+ assert.equal(refunded.data.order.pendingAllocation,0);
+ assert.equal(refunded.data.addons.find(i=>i.itemId===failed.itemId).paymentState,'refunded');
+ assert.ok(refunded.data.addons.find(i=>i.itemId===failed.itemId).refund.reference);
+ assert.equal(refunded.data.addons.find(i=>i.itemId===confirmed.itemId).voucherCode,confirmed.voucherCode);
+ assert.equal(h.count.post+w.count.post,posts,'Refund must not mutate providers');
+ assert.equal(w.count.getHold,gets+2,'Each new refund attempt must verify provider state');
+ const replayGets=w.count.getHold;
+ assert.deepEqual((await refund(request)).data,refunded.data);
+ assert.equal(w.count.getHold,replayGets,'Refund replay must not read or write providers');
+ const lookup3=await call('/api/v1/rentals/lookup',{bookingId:b3.bookingId,customerPhone:'080000000000'});
+ assert.equal(lookup3.status,200);assert.deepEqual(lookup3.data.originBasket,refunded.data);
+ console.log('PASS Rust Worker/D1 partial refund: terminal fixture evidence, wrong amount rejected, exact refund, voucher preserved, owner guard and replay');
  console.log('PASS actual Rust Worker/D1 origin checkout with provider fixtures: multiple offers, one receipt, lost response GET, replay, owner guard and reverse release');
  }else{
  const b=await rental();
