@@ -133,3 +133,30 @@ CREATE TABLE IF NOT EXISTS interop_simulated_payments (
   confirm_key TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- Event journal records committed rental reservations and payment transitions only.
+-- Never copy customer identity, tokens, booking IDs or fingerprints.
+CREATE TABLE IF NOT EXISTS booking_event_outbox (
+ sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+ event_type TEXT NOT NULL, resource_id TEXT NOT NULL, visit_date TEXT NOT NULL,
+ end_date TEXT NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL,
+ previous_date TEXT, previous_status TEXT, payment_state TEXT NOT NULL, occurred_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS rental_event_insert_v1 AFTER INSERT ON rental_bookings BEGIN
+ INSERT INTO booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,payment_state,occurred_at)
+ VALUES('booking.created',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,NEW.status,'unpaid',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS rental_event_update_v1 AFTER UPDATE ON rental_bookings
+WHEN OLD.status IS NOT NEW.status OR OLD.start_date IS NOT NEW.start_date OR OLD.end_date IS NOT NEW.end_date OR OLD.vehicle_id IS NOT NEW.vehicle_id
+BEGIN
+ INSERT INTO booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_date,previous_status,payment_state,occurred_at)
+ VALUES('booking.changed',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,NEW.status,OLD.start_date,OLD.status,
+ COALESCE((SELECT payment_status FROM rental_booking_options WHERE booking_id=NEW.booking_id),'unpaid'),strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS rental_event_payment_v1 AFTER UPDATE OF payment_status ON rental_booking_options
+WHEN OLD.payment_status IS NOT NEW.payment_status
+BEGIN
+ INSERT INTO booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_date,previous_status,payment_state,occurred_at)
+ SELECT 'booking.changed',b.vehicle_id,b.start_date,b.end_date,1,b.status,b.start_date,b.status,NEW.payment_status,strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ FROM rental_bookings b WHERE b.booking_id=NEW.booking_id;
+END;

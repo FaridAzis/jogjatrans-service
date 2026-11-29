@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+test('rental booking outbox records committed changes only and contains no PII',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+ db.exec(readFileSync('db/schema.sql','utf8'));
+ db.exec(readFileSync('db/schema.sql','utf8'));
+ const insert=()=>db.prepare("INSERT INTO rental_bookings(booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run('PRIVATE-ID','PRIVATE-TOKEN','PRIVATE-KEY','PRIVATE-FINGERPRINT','MOTOR-QA','2027-01-01','2027-01-02',0,'Private name','081234567890',2,100000,'2026-11-29');
+ const events=()=>db.prepare('SELECT * FROM booking_event_outbox ORDER BY sequence').all();
+ db.exec('BEGIN');insert();db.exec('ROLLBACK');assert.equal(events().length,0);
+ insert();db.exec("INSERT INTO rental_booking_options(booking_id,updated_at) VALUES('PRIVATE-ID','2026-11-29')");
+ db.exec("UPDATE rental_booking_options SET payment_status='paid' WHERE booking_id='PRIVATE-ID'");
+ db.exec("UPDATE rental_booking_options SET payment_status='paid' WHERE booking_id='PRIVATE-ID'");
+ db.exec("UPDATE rental_bookings SET status='cancelled' WHERE booking_id='PRIVATE-ID'");
+ assert.equal(events().length,3);
+ assert.deepEqual(events().map(x=>x.payment_state),['unpaid','paid','paid']);
+ assert.equal(events()[2].status,'cancelled');assert.equal(events()[0].quantity,1);
+ for(const s of ['PRIVATE-ID','PRIVATE-TOKEN','PRIVATE-KEY','PRIVATE-FINGERPRINT','Private name','081234567890'])assert.ok(!JSON.stringify(events()).includes(s));
+ }finally{db.close();}
+});
