@@ -40,6 +40,18 @@ fn origin_key(i:&OriginItem,action:&str)->String{
  if canonical_line_id(&i.item_id){let suffix=match action{"hold"=>"HOLD","confirm"=>"CONF","release"=>"REL","cancel"=>"CANC",_=>action};format!("{}-{suffix}",i.item_id)}
  else{format!("{action}-{}",&i.item_id[..40])}
 }
+// For unpaid compensation only, validate identity using the actual held price.
+// Never use this relaxed check to confirm paid services or authorize a refund.
+fn origin_unpaid_snapshot(p:Partner,d:Value,id:Option<&str>,external:&str,o:&Offer)->Outcome<Value>{
+ let price=d["totalPrice"].as_u64().filter(|v|*v<=1_000_000_000).ok_or(Failure::Unknown)?;
+ if d["paymentState"]!="unpaid"||!d["payment"].is_null()||!matches!(d["reservationState"].as_str(),Some("awaiting_payment"|"cancelled"|"expired")){return Err(Failure::Unknown);}
+ let mut actual=o.clone();actual.total_price=price;
+ snapshot(p,d,id,external,&actual)
+}
+async fn origin_unpaid_get(c:&Client<'_>,h:&str,i:&OriginItem,o:&Offer)->Outcome<Value>{
+ let d=c.request(Method::Get,&format!("/holds/{h}"),&[],None,None).await?;
+ origin_unpaid_snapshot(o.partner,d,Some(h),&origin_ref(i),o)
+}
 fn origin_paid(d:&Value,r:&OriginOrder,o:&Offer)->bool{
  d["reservationState"]=="reserved"&&d["paymentState"]=="paid"&&d["payment"]["method"]=="simulated"&&d["payment"]["reference"]==r.reference&&d["payment"]["amount"].as_u64()==Some(o.total_price)&&d["voucher"]["code"].as_str().is_some_and(|s|valid_id(s,100))
 }
@@ -95,9 +107,9 @@ async fn origin_abort(db:&D1Database,env:&Env,host:&str,id:&str,owner:&str)->Out
   if i.state!="HELD"{continue;}
   let o=origin_offer(i)?;let h=i.hold_id.as_deref().ok_or(Failure::Unknown)?;
   origin_change(db,id,owner,i,"RELEASE_PENDING",None,None,None,None).await?;
-  let d=match Client::new(env,o.partner,host){Ok(c)=>{let c=c.with_trace(origin_line_correlation(i));let _=c.release(h,&origin_ref(i),&o,&origin_key(i,"release")).await;c.status(h,&origin_ref(i),&o).await},Err(e)=>Err(e)};
-  let ok=d.as_ref().is_ok_and(|v|matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid");
-  origin_change(db,id,owner,i,if ok{"RELEASED"}else{"RELEASE_UNKNOWN"},None,None,None,None).await?;
+  let d=match Client::new(env,o.partner,host){Ok(c)=>{let c=c.with_trace(origin_line_correlation(i));let _=c.request(Method::Post,&format!("/holds/{h}/release"),&[],Some(&origin_key(i,"release")),None).await;origin_unpaid_get(&c,h,i,&o).await},Err(e)=>Err(e)};
+  let ok=d.as_ref().is_ok_and(|v|matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid"&&v["payment"].is_null());
+  origin_change(db,id,owner,i,if ok{"RELEASED"}else{"RELEASE_UNKNOWN"},None,None,None,i.error_code.as_deref()).await?;
  }
  for i in origin_items(db,id).await.map_err(origin_err)?{if i.state=="NOT_STARTED"{origin_change(db,id,owner,&i,"HOLD_FAILED",None,None,None,Some("NOT_DISPATCHED")).await?;}}
  let uncertain=origin_items(db,id).await.map_err(origin_err)?.iter().any(|i|matches!(i.state.as_str(),"HOLD_IN_FLIGHT"|"HOLD_UNKNOWN"|"HELD"|"RELEASE_PENDING"|"RELEASE_UNKNOWN"));
@@ -118,7 +130,8 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
  for p in &input.addons{
   if journal.find(id,token,p.provider).await?.is_some(){return Err(Failure::Rejected(409,"LEGACY_ADDON_EXISTS".into()));}
   let o=journal.selected(id,token,p.provider,&p.offer_key).await?;
-  if o.total_price!=p.expected_total_price||o.total_price>1_000_000_000||o.selection.start<b.start_date||o.selection.end>b.end_date{return Err(Failure::InvalidInput);}
+  if o.total_price!=p.expected_total_price{return Err(Failure::Rejected(409,"OFFER_CHANGED".into()));}
+  if o.total_price>1_000_000_000||o.selection.start<b.start_date||o.selection.end>b.end_date{return Err(Failure::InvalidInput);}
   let c=Client::new(env,p.provider,host)?.with_trace(correlation.as_deref());let cap=c.request(Method::Get,"/capabilities",&[],None,None).await?;ready(p.provider,&cap)?;
   if cap["paymentSupported"]!=true||cap["paymentMode"]!="simulated"{return Err(Failure::NotReady);}
   hold_body(&o,"JTB-validation-0123456789",&b.customer_name,Some(&b.customer_phone),input.email.as_deref(),true)?;
@@ -139,11 +152,13 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
  for i in origin_items(db,id).await.map_err(origin_err)?{
   let o=origin_offer(&i)?;let c=Client::new(env,o.partner,host)?.with_trace(origin_line_correlation(&i));
   origin_change(db,id,&owner,&i,"HOLD_IN_FLIGHT",None,None,None,None).await?;
-  match c.hold(&o,&origin_ref(&i),&origin_key(&i,"hold"),&b.customer_name,Some(&b.customer_phone),input.email.as_deref(),true).await{
+  let body=hold_body(&o,&origin_ref(&i),&b.customer_name,Some(&b.customer_phone),input.email.as_deref(),true)?;
+  match c.request(Method::Post,"/holds",&[],Some(&origin_key(&i,"hold")),Some(body)).await.and_then(|d|origin_unpaid_snapshot(o.partner,d,None,&origin_ref(&i),&o)){
    Ok(d) if d["reservationState"]=="awaiting_payment"=>{
     let h=field(&d,"holdId")?;let expiry=js_sys::Date::parse(field(&d,"expiresAt")?) as i64;
-    origin_change(db,id,&owner,&i,"HELD",Some(h),Some(expiry),None,None).await?;
-    if d["paymentState"]!="unpaid"||expiry<=origin_now()+30000{return origin_abort(db,env,host,id,&owner).await;}
+    let reason=if d["totalPrice"].as_u64()!=Some(o.total_price){Some("OFFER_CHANGED")}else if expiry<=origin_now()+30000{Some("HOLD_EXPIRED")}else{None};
+    origin_change(db,id,&owner,&i,"HELD",Some(h),Some(expiry),None,reason).await?;
+    if reason.is_some(){return origin_abort(db,env,host,id,&owner).await;}
    },
    Err(Failure::Rejected(status,code)) if definitely_no_hold(status,&code)=>{
     origin_change(db,id,&owner,&i,"HOLD_FAILED",None,None,None,Some(&code)).await?;
@@ -162,7 +177,7 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
   let mut d=c.request(Method::Post,&path,&[],Some(&origin_key(&i,"confirm")),Some(body)).await.and_then(|v|snapshot(o.partner,v,Some(h),&origin_ref(&i),&o));
   if !d.as_ref().is_ok_and(|v|origin_paid(v,&r,&o)){d=c.status(h,&origin_ref(&i),&o).await;}
   if let Ok(v)=&d{if origin_paid(v,&r,&o){origin_change(db,id,&owner,&i,"CONFIRMED",None,None,v["voucher"]["code"].as_str(),None).await?;continue;}}
-  let failed=d.as_ref().is_ok_and(|v|matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid");
+  let failed=d.as_ref().is_ok_and(|v|matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid"&&v["payment"].is_null());
   origin_change(db,id,&owner,&i,if failed{"CONFIRM_FAILED"}else{"CONFIRM_UNKNOWN"},None,None,None,Some("OUTCOME_UNKNOWN")).await?;
   // Continue confirming remaining independent paid holds.
  }
@@ -180,15 +195,15 @@ async fn origin_reconcile(db:&D1Database,env:&Env,host:&str,id:&str)->Outcome<Va
  for i in origin_items(db,id).await.map_err(origin_err)?{
   if refunded.iter().any(|v|v.item_id==i.item_id)||matches!(i.state.as_str(),"CONFIRMED"|"HOLD_FAILED"|"RELEASED"){continue;}
   let o=origin_offer(&i)?;
-  let d=if let Some(h)=i.hold_id.as_deref(){match Client::new(env,o.partner,host){Ok(c)=>c.with_trace(origin_line_correlation(&i)).status(h,&origin_ref(&i),&o).await,Err(e)=>Err(e)}}else{Err(Failure::Unknown)};
+  let d=if let Some(h)=i.hold_id.as_deref(){match Client::new(env,o.partner,host){Ok(c)=>{let c=c.with_trace(origin_line_correlation(&i));if r.payment_state=="paid"{c.status(h,&origin_ref(&i),&o).await}else{origin_unpaid_get(&c,h,&i,&o).await}},Err(e)=>Err(e)}}else{Err(Failure::Unknown)};
   if let Ok(v)=&d{
    if r.payment_state=="paid"&&origin_paid(v,&r,&o){origin_change(db,id,&owner,&i,"CONFIRMED",None,None,v["voucher"]["code"].as_str(),None).await?;continue;}
-   if matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid"{origin_change(db,id,&owner,&i,if r.payment_state=="paid"{"CONFIRM_FAILED"}else{"RELEASED"},None,None,None,None).await?;continue;}
+   if matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid"&&v["payment"].is_null(){origin_change(db,id,&owner,&i,if r.payment_state=="paid"{"CONFIRM_FAILED"}else{"RELEASED"},None,None,None,None).await?;continue;}
   }
   origin_change(db,id,&owner,&i,if r.payment_state=="paid"{"CONFIRM_UNKNOWN"}else if i.state=="NOT_STARTED"{"HOLD_FAILED"}else{"HOLD_UNKNOWN"},None,None,None,None).await?;
  }
  let items=origin_items(db,id).await.map_err(origin_err)?;
- let state=if r.payment_state=="paid"{if items.iter().all(|i|i.state=="CONFIRMED"){"CONFIRMED"}else if items.iter().any(|i|i.state=="CONFIRM_FAILED"){"PARTIAL"}else{"UNKNOWN"}}else if items.iter().all(|i|matches!(i.state.as_str(),"HOLD_FAILED"|"RELEASED")){"REVIEW_REQUIRED"}else{"UNKNOWN_BEFORE_PAYMENT"};
+ let state=if r.payment_state=="paid"{if items.iter().all(|i|i.state=="CONFIRMED"){"CONFIRMED"}else if items.iter().any(|i|i.state=="CONFIRM_UNKNOWN"){"UNKNOWN"}else if items.iter().any(|i|i.state=="CONFIRM_FAILED"){"PARTIAL"}else{"UNKNOWN"}}else if items.iter().all(|i|matches!(i.state.as_str(),"HOLD_FAILED"|"RELEASED")){"REVIEW_REQUIRED"}else{"UNKNOWN_BEFORE_PAYMENT"};
  origin_finish(db,id,&owner,state).await
 }
 async fn origin_refund(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRefundInput)->Outcome<Value>{
@@ -216,7 +231,7 @@ async fn origin_refund(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRef
    let o=origin_offer(i)?;
    let h=i.hold_id.as_deref().ok_or_else(denied)?;
    let d=Client::new(env,o.partner,host)?.with_trace(origin_line_correlation(i)).status(h,&origin_ref(i),&o).await?;
-   if !matches!(d["reservationState"].as_str(),Some("cancelled"|"expired"))||d["paymentState"]!="unpaid"{return Err(denied());}
+   if !matches!(d["reservationState"].as_str(),Some("cancelled"|"expired"))||d["paymentState"]!="unpaid"||!d["payment"].is_null(){return Err(denied());}
    let reference=format!("REF-{}",&digest(&format!("{id}:{}",i.item_id))[..48]);
    stmts.push(db.prepare("INSERT INTO rental_origin_refunds(booking_id,item_id,amount,reference) SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1 AND owner=?5 AND state='REFUND_VERIFYING')")
     .bind(&[d1val(id),d1val(&i.item_id),d1num(o.total_price as i64),d1val(&reference),d1val(&owner)]).map_err(origin_err)?);

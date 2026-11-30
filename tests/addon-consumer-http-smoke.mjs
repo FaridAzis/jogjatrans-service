@@ -18,7 +18,7 @@ async function fixture(p,port){
  const contract = p === 'wisata' ? '0.3.0' : '0.2.0';
  const offers=new Map(),holds=new Map(),keys=new Map();
  const count={post:0,created:0,confirm:0,release:0,getHold:0,cancel:0};
- let failNextHold=!originQA&&p==='hotel',rejectNext=false,ready=true,loseConfirm=false,expireConfirm=false,loseCancel=false;
+ let failNextHold=!originQA&&p==='hotel',rejectNext=false,ready=true,loseConfirm=false,expireConfirm=false,loseCancel=false,priceDrift=false;
  function snapshot(h){
    const {offer:o}=h;
    const reserved=h.state==='reserved';
@@ -59,7 +59,8 @@ async function fixture(p,port){
          if(rejectNext){rejectNext=false;return send(409,{code:'NOT_AVAILABLE'});}
          const o=offers.get(b.offerId);if(!o)return send(422,{code:'INVALID_OFFER'});
          assert.equal(b.quantity,o.quantity);assert.match(b.externalRef,originQA?/^JTB-[a-f0-9]{40}$/:/^JT-[a-f0-9]{32}$/);
-         const h={id:'hold-'+randomUUID(),offer:o,externalRef:b.externalRef,body:raw,state:'awaiting_payment',expiry:new Date(Date.now()+900000).toISOString()};
+         const heldOffer=priceDrift?{...o,totalPrice:o.totalPrice+1}:o;priceDrift=false;
+         const h={id:'hold-'+randomUUID(),offer:heldOffer,externalRef:b.externalRef,body:raw,state:'awaiting_payment',expiry:new Date(Date.now()+900000).toISOString()};
          keys.set(key,h);holds.set(h.id,h);count.created++;
          if(failNextHold){failNextHold=false;return send(503,{code:'UNKNOWN_FIXTURE_OUTCOME'});}
          return send(201,snapshot(h));
@@ -89,7 +90,7 @@ async function fixture(p,port){
    }catch(e){console.error('Fixture assertion failed:',e.message);send(500,{code:'FIXTURE_FAILURE'});}
  });
  await new Promise((resolve,reject)=>server.listen(port,'127.0.0.1',resolve).on('error',reject));
- return {server,count,disable(){ready=false;},enable(){ready=true;},rejectNext(){rejectNext=true;},loseConfirm(){loseConfirm=true;},expireConfirm(){expireConfirm=true;},loseCancel(){loseCancel=true;},holds};
+ return {server,count,disable(){ready=false;},enable(){ready=true;},rejectNext(){rejectNext=true;},loseConfirm(){loseConfirm=true;},expireConfirm(){expireConfirm=true;},loseCancel(){loseCancel=true;},priceDrift(){priceDrift=true;},holds};
 }
 const h=await fixture('hotel',8790),w=await fixture('wisata',8791);
 async function call(path,body,headers={}){
@@ -192,6 +193,16 @@ try{
  assert.equal(allAttempted.status,200,JSON.stringify(allAttempted.data));
  assert.equal(allAttempted.data.status,'PARTIAL');assert.equal(allAttempted.data.addons.find(x=>x.provider==='hotel').state,'CONFIRM_FAILED');
  assert.equal(allAttempted.data.addons.find(x=>x.provider==='wisata').state,'CONFIRMED');
+ const priceBooking=await rental(102);
+ const priceOffer=(await search(priceBooking,'hotel')).data.offers[0];
+ h.priceDrift();
+ const beforePriceConfirm=h.count.confirm;
+ const priceResult=await submit(priceBooking,{...payload,addons:[{provider:'hotel',offerKey:priceOffer.offerKey,expectedTotalPrice:priceOffer.totalPrice}]});
+ assert.equal(priceResult.status,200,JSON.stringify(priceResult.data));
+ assert.equal(priceResult.data.status,'REVIEW_REQUIRED');assert.equal(priceResult.data.order.paymentState,'unpaid');
+ assert.equal(priceResult.data.addons[0].state,'RELEASED');assert.equal(priceResult.data.addons[0].errorCode,'OFFER_CHANGED');
+ assert.equal(h.count.confirm,beforePriceConfirm);
+ console.log('PASS price change of one rupiah stops charge and releases exact unpaid hold');
  console.log('PASS actual Rust independent confirmation after failed paid line');
  console.log('PASS actual Rust Worker/D1 origin checkout with provider fixtures: multiple offers, one receipt, lost response GET, replay, owner guard and reverse release');
  }else{
