@@ -14,6 +14,13 @@ fn booking_event_authorized(req:&Request,env:&Env)->bool{
     }
     keys.values().fold(false,|found,key|found|interop_equal(key,token))
 }
+fn booking_event_peer(req:&Request,env:&Env)->Option<String>{
+ if !booking_event_authorized(req,env){return None;}
+ let header=req.headers().get("Authorization").ok()??;
+ let token=header.strip_prefix("Bearer ")?;
+ let raw=env.secret("BOOKING_EVENT_FEED_KEYS").ok()?.to_string();
+ raw.split(',').filter_map(|v|v.trim().split_once(':')).find(|(_,v)|interop_equal(token,v.trim())).map(|(peer,_)|peer.to_owned())
+}
 #[derive(Deserialize)]
 struct RentalEventRow{
     sequence:i64,event_type:String,resource_id:String,visit_date:String,end_date:Option<String>,quantity:i64,status:String,
@@ -174,12 +181,20 @@ async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_h
     for e in &events{
         let seq=e["sequence"].as_i64().unwrap_or_default();
         // A conflicting concurrent replay violates the NOT NULL constraint and rolls back the page.
-        let conflict="DO UPDATE SET payload=CASE WHEN payload=excluded.payload THEN payload ELSE NULL END";
-        statements.push(db.prepare(&format!("INSERT INTO {table}(scope,provider,sequence,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(scope,provider,sequence) {conflict}"))
-            .bind(&[d1val(scope),d1val(peer),d1num(seq),d1val(&e.to_string())])?);
+        let payload=e.to_string();
+        statements.push(db.prepare(&format!("INSERT INTO {table}(scope,provider,sequence,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(scope,provider,sequence) DO NOTHING RETURNING sequence"))
+            .bind(&[d1val(scope),d1val(peer),d1num(seq),d1val(&payload)])?);
+        statements.push(db.prepare(&format!("UPDATE {table} SET payload=CASE WHEN payload=?4 THEN payload ELSE NULL END WHERE scope=?1 AND provider=?2 AND sequence=?3"))
+            .bind(&[d1val(scope),d1val(peer),d1num(seq),d1val(&payload)])?);
     }
-    if !statements.is_empty(){db.batch(statements).await?;}
-    if !catalog&&log_enabled(env){for e in &events{let data=json!({"reservationState":e["status"],"paymentState":e["paymentState"],"quantity":e["quantity"],"schemaVersion":e["schemaVersion"]});let _=log_record(db,peer,true,"EVENT_PROCESS",None,log_start,&Value::Null,&data,None,None,false,e["eventId"].as_str(),Some("stored")).await;}}
+    let results=if statements.is_empty(){vec![]}else{db.batch(statements).await?};
+    if !catalog&&log_enabled(env){
+        for (index,e) in events.iter().enumerate(){
+            let data=json!({"reservationState":e["status"],"paymentState":e["paymentState"],"quantity":e["quantity"],"schemaVersion":e["schemaVersion"]});
+            let action=results.get(index*2).and_then(|r|r.results::<Value>().ok()).map(|r|if r.is_empty(){"duplicate_ignored"}else{"stored"});
+            let _=log_record(db,peer,true,"EVENT_PROCESS",None,log_start,&Value::Null,&data,None,None,false,e["eventId"].as_str(),action).await;
+        }
+    }
     Ok(json!({"status":"ok","received":events.len(),"nextCursor":next,"hasMore":more}))
 }
 async fn staff_booking_events(req:Request,env:Env,sync:bool,catalog:bool)->Result<Response>{

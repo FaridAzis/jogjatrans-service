@@ -9,7 +9,7 @@ import * as miniflare from 'miniflare';
 
 const state=await mkdtemp(join(tmpdir(),'rental-interop-'));
 const randomSecret=()=>randomBytes(32).toString('hex');
-const token=randomSecret();
+const token=randomSecret(),logToken=randomSecret(),logCorrelation='STY-HB-'+randomUUID().slice(0,8);
 const root=resolve('build');
 const options={
   modulesRoot:root,
@@ -18,7 +18,7 @@ const options={
   }))),
   compatibilityDate:'2026-11-01',cf:false,host:'127.0.0.1',
   d1Databases:{DB:'transport-regression'},
-  bindings:{INTEROP_PARTNER_HOTEL_TOKEN:token,INTEROP_OFFER_SIGNING_KEY:randomSecret(),INTEROP_SIMULATED_PAYMENT_ENABLED:'true'}
+  bindings:{INTEROP_PARTNER_HOTEL_TOKEN:token,INTEROP_OFFER_SIGNING_KEY:randomSecret(),INTEROP_SIMULATED_PAYMENT_ENABLED:'true',INTEROP_LOG_ENABLED:'true',INTEROP_LOG_READ_TOKEN:logToken}
 };
 function start(){
   return new miniflare.Miniflare(miniflare.convertV4MiniflareOptions
@@ -143,7 +143,7 @@ print(json.dumps(statements))
   assert.equal(afterCancel.data.voucher,undefined);
   assert.equal((await call(query)).data.offers.find(v=>v.resourceId===offer2.resourceId).remaining,beforeCancel+1);
   const legacyOffer=(await call(query)).data.offers[0];
-  const h4=await call('holds','POST',{offerId:legacyOffer.offerId,externalRef:'unpaid-'+randomUUID(),consent:true,customer},randomUUID());
+  const h4=await call('holds','POST',{offerId:legacyOffer.offerId,externalRef:logCorrelation+'-L1',consent:true,customer},randomUUID());
   assert.equal(h4.status,201);
   assert.equal((await call('holds/'+h4.data.holdId+'/confirm','POST',null,randomUUID())).data.paymentState,'unpaid');
   const legacyCancel='holds/'+h4.data.holdId+'/cancel',legacyKey=randomUUID();
@@ -165,6 +165,31 @@ print(json.dumps(statements))
   assert.deepEqual((await feed(canonical.data.nextCursor)).data.events,[]);
   await runtime.dispose();options.bindings.BOOKING_EVENT_CANONICAL_ENABLED='false';runtime=start();
   assert.equal((await feed(canonical.data.nextCursor)).status,503);
+
+  db=await runtime.getD1Database('DB');
+  const getLogs=async(q='',auth=logToken,accept='application/json')=>{
+    const r=await fetch(new URL('/api/v1/interop/log'+q,await runtime.ready),{headers:{Authorization:'Bearer '+auth,Accept:accept}});
+    return {status:r.status,headers:r.headers,data:accept==='text/csv'?await r.text():await r.json()};
+  };
+  assert.equal((await getLogs('',token)).status,401);
+  assert.equal((await getLogs('',eventToken)).status,401);
+  const lp=await getLogs('?correlationId='+logCorrelation+'&limit=1');
+  assert.equal(lp.status,200,JSON.stringify(lp.data));assert.equal(lp.data.logs.length,1);assert.ok(lp.data.hasMore);
+  const allLogs=await getLogs('?correlationId='+logCorrelation);
+  assert.ok(allLogs.data.logs.some(r=>r.operation==='CANCEL'&&r.after_json.refundAmount===0));
+  const next=await getLogs('?correlationId='+logCorrelation+'&after='+lp.data.nextCursor);
+  assert.ok(next.data.logs.length>0);assert.notEqual(next.data.logs[0].log_id,lp.data.nextCursor);
+  assert.equal((await getLogs('?limit=1001')).status,400);
+  const csv=await getLogs('?correlationId='+logCorrelation,logToken,'text/csv');
+  assert.equal(csv.status,200);assert.match(csv.data,/log_id,correlation_id/);
+  assert.ok(!csv.data.includes(token)&&!csv.data.includes(logToken));
+  const stale=allLogs.data.logs[0].log_id;
+  await db.prepare("UPDATE interop_log SET created_at='2000-01-01T00:00:00.000Z' WHERE seq=?").bind(Number(stale)).run();
+  assert.ok(!(await getLogs('?correlationId='+logCorrelation)).data.logs.some(r=>r.log_id===stale));
+  await call('capabilities');
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM interop_log WHERE seq=?').bind(Number(stale)).first()).n,0);
+  console.log('PASS actual Rust Worker monitor: isolated reader, correlated cancellation, cursor, CSV, 90-day retention');
+
   console.log('PASS opt-in provider cancellation, explicit refund policy, legacy unpaid, stock restoration and durable replay.');
   console.log('PASS payment after reservation with same booking ID and no duplicate.');
   console.log('PASS partner simulated payment, persisted reference/amount proof on CONFIRM and GET after restart, durable replay and conflict.');

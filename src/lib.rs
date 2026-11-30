@@ -930,7 +930,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
     }
     let log_start=interop_now();
     let log_op=path.strip_prefix("/api/v1/interop/").and_then(|p|log_operation(p,if req.method()==Method::Post{"POST"}else{"GET"}));
-    let log_peer=if log_enabled(&env)&&log_op.is_some(){interop_auth(&req,&env)}else{None};
+    let log_peer=if log_enabled(&env)&&log_op.is_some(){if log_op==Some("BOOKING_EVENTS"){booking_event_peer(&req,&env)}else{interop_auth(&req,&env)}}else{None};
     let log_db=if log_peer.is_some(){env.d1("DB").ok()}else{None};
     let raw_trace=req.headers().get("traceparent")?.unwrap_or_default();
     let trace_replaced=!raw_trace.is_empty()&&log_parse_trace(&raw_trace).is_none();
