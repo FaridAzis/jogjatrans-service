@@ -24,8 +24,21 @@ async fn origin_items(db:&D1Database,id:&str)->worker::Result<Vec<OriginItem>>{
  db.prepare("SELECT * FROM rental_origin_items WHERE booking_id=?1 ORDER BY item_id").bind(&[d1val(id)])?.all().await?.results::<OriginItem>()
 }
 fn origin_offer(i:&OriginItem)->Outcome<Offer>{serde_json::from_str(&i.offer_json).map_err(|_|Failure::Unknown)}
-fn origin_ref(i:&OriginItem)->String{format!("JTB-{}",&i.item_id[..40])}
-fn origin_key(i:&OriginItem,action:&str)->String{format!("{action}-{}",&i.item_id[..40])}
+fn canonical_line_id(s:&str)->bool{
+ if let Some((parent,line))=s.rsplit_once("-L"){
+  parent.starts_with("TRN-")&&(8..=56).contains(&parent.len())&&parent.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')&&matches!(line,"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9")
+ }else{false}
+}
+fn origin_correlation(id:&str)->Outcome<String>{
+ let value=format!("TRN-{id}");
+ if !(8..=56).contains(&value.len())||!value.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'){return Err(Failure::InvalidInput);}
+ Ok(value)
+}
+fn origin_ref(i:&OriginItem)->String{if canonical_line_id(&i.item_id){i.item_id.clone()}else{format!("JTB-{}",&i.item_id[..40])}}
+fn origin_key(i:&OriginItem,action:&str)->String{
+ if canonical_line_id(&i.item_id){let suffix=match action{"hold"=>"HOLD","confirm"=>"CONF","release"=>"REL","cancel"=>"CANC",_=>action};format!("{}-{suffix}",i.item_id)}
+ else{format!("{action}-{}",&i.item_id[..40])}
+}
 fn origin_paid(d:&Value,r:&OriginOrder,o:&Offer)->bool{
  d["reservationState"]=="reserved"&&d["paymentState"]=="paid"&&d["payment"]["method"]=="simulated"&&d["payment"]["reference"]==r.reference&&d["payment"]["amount"].as_u64()==Some(o.total_price)&&d["voucher"]["code"].as_str().is_some_and(|s|valid_id(s,100))
 }
@@ -60,7 +73,7 @@ async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
  let order_status=canonical_order_status(status,&items);
  let canonical_payment=if refunded_total>0{if refunded_total==r.total{"refunded"}else{"partially_refunded"}}else{r.payment_state.as_str()};
  let canonical_cancel=if primary.as_ref().is_some_and(|p|p.state=="done"){"done"}else if primary.is_some()||cancellations.iter().any(|c|!matches!(c.state.as_str(),"done"|"rejected")){"requested"}else if cancellations.iter().any(|c|c.state=="done"){"done"}else if !cancellations.is_empty(){"rejected"}else{"none"};
- Ok(json!({"status":status,"orderStatus":order_status,"order":{"id":r.booking_id,"canonical":{"orderStatus":order_status,"paymentState":canonical_payment,"settlementState":if reversed>0{Some("reversed")}else if r.payment_state=="paid"&&r.total==allocated+refunded_total{Some("allocated")}else{None},"cancellationState":canonical_cancel,"refundState":if status=="CANCEL_PENDING"{"pending"}else if refunded_total>0{"done"}else{"none"}},"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"primaryCancellation":primary.as_ref().map(|p|json!({"state":p.state,"reference":p.reference,"refundAmount":p.refund_amount,"paymentState":p.payment_state,"errorCode":p.error_code})),"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
+ Ok(json!({"status":status,"orderStatus":order_status,"order":{"id":r.booking_id,"correlationId":r.reference.strip_prefix("PAY-").filter(|x|x.starts_with("TRN-")),"canonical":{"orderStatus":order_status,"paymentState":canonical_payment,"settlementState":if reversed>0{Some("reversed")}else if r.payment_state=="paid"&&r.total==allocated+refunded_total{Some("allocated")}else{None},"cancellationState":canonical_cancel,"refundState":if status=="CANCEL_PENDING"{"pending"}else if refunded_total>0{"done"}else{"none"}},"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"primaryCancellation":primary.as_ref().map(|p|json!({"state":p.state,"reference":p.reference,"refundAmount":p.refund_amount,"paymentState":p.payment_state,"errorCode":p.error_code})),"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
 }
 async fn origin_change(db:&D1Database,id:&str,owner:&str,i:&OriginItem,state:&str,hold:Option<&str>,expiry:Option<i64>,voucher:Option<&str>,code:Option<&str>)->Outcome<()>{
  let opt=|x:Option<&str>|x.map(d1val).unwrap_or(JsValue::NULL);
@@ -109,10 +122,12 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
   hold_body(&o,"JTB-validation-0123456789",&b.customer_name,Some(&b.customer_phone),input.email.as_deref(),true)?;
   total+=o.total_price as i64;offers.push(o);
  }
- let owner=super::Uuid::new_v4().to_string();let reference=format!("PAY-{}",&digest(&format!("trans-origin:{id}"))[..48]);
+ let owner=super::Uuid::new_v4().to_string();
+ let correlation=if env.var("INTEROP_CORRELATION_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){Some(origin_correlation(id)?)}else{None};
+ let reference=correlation.as_ref().map(|x|format!("PAY-{x}")).unwrap_or_else(||format!("PAY-{}",&digest(&format!("trans-origin:{id}"))[..48]));
  let mut stmts=vec![db.prepare("INSERT INTO rental_origin_orders(booking_id,fingerprint,reference,method,rental_total,total,state,owner,updated_ms) SELECT b.booking_id,?2,?3,?4,b.total_price,?5,'PREPARING',?6,?7 FROM rental_bookings b JOIN rental_booking_options o ON o.booking_id=b.booking_id WHERE b.booking_id=?1 AND b.access_token=?8 AND b.status IN ('recorded','contacted','confirmed') AND o.payment_status='unpaid' AND o.payment_method=?4 AND NOT EXISTS(SELECT 1 FROM interop_holds WHERE booking_id=b.booking_id) AND NOT EXISTS(SELECT 1 FROM rental_addon_orders WHERE booking_id=b.booking_id) ON CONFLICT DO NOTHING").bind(&[d1val(id),d1val(&fingerprint),d1val(&reference),d1val(&input.method),d1num(total),d1val(&owner),d1num(origin_now()),d1val(token)]).map_err(origin_err)?];
  for (idx,o) in offers.iter().enumerate(){
-  let item=format!("{:02}{}",idx,&digest(&format!("{}:{}:{}",id,o.partner.name(),o.id))[..62]);
+  let item=correlation.as_ref().map(|c|format!("{c}-L{}",idx+1)).unwrap_or_else(||format!("{:02}{}",idx,&digest(&format!("{}:{}:{}",id,o.partner.name(),o.id))[..62]));
   stmts.push(db.prepare("INSERT INTO rental_origin_items(booking_id,item_id,offer_json,state) SELECT ?1,?2,?3,'NOT_STARTED' WHERE EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1 AND owner=?4)").bind(&[d1val(id),d1val(&item),d1val(&serde_json::to_string(o).map_err(|_|Failure::Unknown)?),d1val(&owner)]).map_err(origin_err)?);
  }
  db.batch(stmts).await.map_err(origin_err)?;
@@ -420,4 +435,19 @@ pub(crate) async fn scheduled_origin_recovery(env:&Env)->Outcome<()>{
   db.prepare("UPDATE rental_origin_recovery SET state=?1,next_attempt_ms=?2,lease_id=NULL,lease_until_ms=0 WHERE booking_id=?3 AND lease_id=?4").bind(&[d1val(state),d1num((now/120000+1)*120000),d1val(id),d1val(&lease)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
  }
  Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn origin_correlation_and_operation_keys_preserve_legacy(){
+ let id=origin_correlation("RT-QA012345").unwrap();
+ assert_eq!(id,"TRN-RT-QA012345");
+ assert!(origin_correlation("bad_id").is_err());
+ assert!(origin_correlation(&"a".repeat(53)).is_err());
+ let mut item=OriginItem{item_id:format!("{id}-L2"),offer_json:"{}".into(),state:"CONFIRMED".into(),hold_id:None,expires_ms:None,voucher_code:None,error_code:None};
+ assert_eq!(origin_ref(&item),"TRN-RT-QA012345-L2");
+ for (action,suffix) in [("hold","HOLD"),("confirm","CONF"),("release","REL"),("cancel","CANC")]{assert_eq!(origin_key(&item,action),format!("{id}-L2-{suffix}"));}
+ item.item_id="a".repeat(64);
+ assert_eq!(origin_ref(&item),format!("JTB-{}","a".repeat(40)));
+ assert_eq!(origin_key(&item,"confirm"),format!("confirm-{}","a".repeat(40)));
 }
