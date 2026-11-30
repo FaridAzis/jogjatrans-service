@@ -177,8 +177,8 @@ print(json.dumps(statements))
   assert.equal(lp.status,200,JSON.stringify(lp.data));assert.equal(lp.data.logs.length,1);assert.ok(lp.data.hasMore);
   const allLogs=await getLogs('?correlationId='+logCorrelation);
   assert.ok(allLogs.data.logs.some(r=>r.operation==='CANCEL'&&r.after_json.refundAmount===0));
-  const next=await getLogs('?correlationId='+logCorrelation+'&after='+lp.data.nextCursor);
-  assert.ok(next.data.logs.length>0);assert.notEqual(next.data.logs[0].log_id,lp.data.nextCursor);
+  const nextLogPage=await getLogs('?correlationId='+logCorrelation+'&after='+lp.data.nextCursor);
+  assert.ok(nextLogPage.data.logs.length>0);assert.notEqual(nextLogPage.data.logs[0].log_id,lp.data.nextCursor);
   assert.equal((await getLogs('?limit=1001')).status,400);
   const csv=await getLogs('?correlationId='+logCorrelation,logToken,'text/csv');
   assert.equal(csv.status,200);assert.match(csv.data,/log_id,correlation_id/);
