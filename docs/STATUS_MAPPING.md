@@ -1,6 +1,6 @@
 # Pemetaan status JogjaTrans
 
-Kandidat untuk tinjauan pemilik sistem dan PM. Acuan kontrak adalah [PR JogjaTrip #43, commit 07a0661](https://github.com/Sapexxx/jogjatrip-itinerary/blob/07a066190dbd2339092a1ba0ec4496a8cbdbe48c/docs/STATUS_VOCABULARY.md). Persetujuan tabel ini diperlukan sebelum feed mengumumkan `schemaVersion: "1"`.
+Kandidat untuk tinjauan pemilik sistem dan PM. Acuan kontrak adalah [PR JogjaTrip #43, commit 2b6e8f2](https://github.com/Sapexxx/jogjatrip-itinerary/blob/2b6e8f2f830761bbcf41d06a920dc1f538a052c1/docs/STATUS_VOCABULARY.md). Persetujuan tabel ini diperlukan sebelum feed mengumumkan `schemaVersion: "1"`.
 
 ### Pesanan asal
 
@@ -15,7 +15,7 @@ Pembacaan berasal dari `rental_origin_orders`, `rental_origin_items` dan `rental
 | CONFIRMED dan induk paid; semua baris memiliki bukti konfirmasi mitra | paid | Pembayaran dan reservasi tercatat |
 | REVIEW_REQUIRED sebelum pembayaran | draft | Persetujuan dan pilihan baru diperlukan |
 
-Selama hasil satu baris masih tidak pasti, jangan menampilkan baris itu sebagai berhasil ataupun menjanjikan refund. Status RECOVERING hanya mencatat percobaan rekonsiliasi. Pembatalan penuh induk berbayar dan penjadwalan cek status per dua menit sampai 30 menit masih memerlukan implementasi.
+Selama hasil satu baris masih tidak pasti, jangan menampilkan baris itu sebagai berhasil ataupun menjanjikan refund. Status RECOVERING hanya mencatat percobaan rekonsiliasi. Pembatalan penuh induk berbayar dan recovery dengan tenggat 30 menit serta interval percobaan dua menit tersedia pada kandidat. Jadwal deployment dan bukti staging belum terverifikasi.
 
 ### Reservasi dan pembayaran per baris
 
@@ -36,10 +36,10 @@ Hasil GET lama `cancelled` tanpa riwayat operasi mengikuti jawaban penyedia. Sta
 
 | Dimensi | Bukti yang ada di kandidat | Kriteria proyeksi dan pekerjaan tersisa |
 | --- | --- | --- |
-| settlementState | origin_view menghitung allocatedTotal dari rental yang dibayar dan baris CONFIRMED. Sisa dicatat sebagai pendingAllocation | allocated untuk alokasi yang terbukti. Reversal karena cancel memerlukan bukti provider dan nilai refundAmount. Jurnal reversal per baris belum ada |
-| cancellationState | Pembatalan staf berlaku untuk rental tanpa keranjang asal. Hold aktif memiliki operasi release | Pembatalan rental yang berhasil memberi done untuk rental itu. Permintaan yang akhirnya ditolak memberi rejected. Propagasi requested/done/rejected kepada mitra berbayar belum tersedia |
+| settlementState | origin_view menghitung allocatedTotal dari rental yang dibayar dan baris CONFIRMED. Sisa dicatat sebagai pendingAllocation | allocated untuk alokasi yang terbukti. Reversal karena cancel memerlukan bukti provider dan nilai refundAmount. Jurnal cancellation per baris mencatat refund_amount sebagai dasar reversal; validasi staging diperlukan |
+| cancellationState | Pembatalan staf berlaku untuk rental tanpa keranjang asal. Hold aktif memiliki operasi release | Pembatalan rental yang berhasil memberi done untuk rental itu. Permintaan yang akhirnya ditolak memberi rejected. Jurnal pembatalan asal sudah tersedia, dengan hasil tidak pasti tetap pending; validasi staging diperlukan |
 | refundState | rental_origin_refunds menyimpan bukti refund penuh baris CONFIRM_FAILED. origin_view mengirim refunded untuk baris itu | none sebelum refund diminta dan done setelah dicatat. pending memerlukan permintaan yang benar-benar tersimpan. Kebijakan cancel berbayar yang memberi 0 < refundAmount < harga baris harus menghasilkan partially_refunded, bukan refunded |
-| syncState | Pembacaan event staf melaporkan ok, unavailable atau disabled; inbox menyimpan sequence yang diterima | current perlu bukti feed mutakhir. hasMore atau keterlambatan perlu ditindaklanjuti; kegagalan pembacaan harus dicatat. Belum ada state current/lagging/failed persisten beserta pengukuran p95 |
+| syncState | Pembacaan event staf melaporkan ok, unavailable atau disabled; inbox menyimpan sequence yang diterima | current perlu bukti feed mutakhir. hasMore atau keterlambatan perlu ditindaklanjuti; kegagalan pembacaan harus dicatat. Proyeksi current/lagging/failed tersedia; p95 aktual belum diukur |
 
 Nominal refund penuh per baris berarti `paymentState=refunded`. Bila induk yang dibayar mencakup baris lain yang tetap berlaku, nominal bersih membedakan refund penuh dan sebagian atas induk. Nominal 0 pada pembatalan baris berbayar mempertahankan paid. `paymentState=failed` perlu bukti kegagalan pembayaran, sedangkan `expired` pada wire lama perlu konteks operasinya.
 
@@ -47,7 +47,7 @@ Feed lama mengekspor status mentah dari rental_bookings beserta paymentState. Pr
 
 ### Candidate incoming cancellation (flag off)
 
-`db/interop-cancellations.sql` adds an immutable-by-API refund journal without rewriting legacy `rental_booking_options`. GET reads the journal for cancelled partner holds. Legacy unpaid returns `not_applicable` and zero; paid requires a matching simulated receipt and explicit `INTEROP_CANCEL_REFUND_PERCENT` (0–100). No percentage is presumed approved. Cancellation is restricted to dates before rental start in WIB. Do not enable until policy, canonical event projection, customer-facing status and staging acceptance are complete. Original payment receipt remains historical evidence, not net payment state.
+`db/interop-cancellations.sql` adds an immutable-by-API refund journal without rewriting legacy `rental_booking_options`. GET reads the journal for cancelled partner holds. New legacy unpaid cancellation exposes `unpaid` and zero after wire migration (canonical journal remains `not_applicable`); paid requires a matching simulated receipt and explicit `INTEROP_CANCEL_REFUND_PERCENT` (0–100). No percentage is presumed approved. Cancellation is restricted to dates before rental start in WIB. Do not enable until policy, canonical event projection, customer-facing status and staging acceptance are complete. Original payment receipt remains historical evidence, not net payment state.
 
 ## Candidate runtime projection
 
@@ -55,3 +55,7 @@ Origin responses preserve legacy fields and add orderStatus, order.canonical and
 
 ### Cancellation receipt wire compatibility
 Install `db/interop-cancel-wire.sql` before enabling cancellation. New unpaid legacy cancellations expose `unpaid` with zero refund; historical cancellation journal results remain unchanged. The canonical journal retains its no-payment classification `not_applicable`. Scoped GET after cancellation exposes the original simulated receipt with persisted timestamp and the journal refund amount; no voucher is exposed. Capability requires the wire migration and explicit approved refund policy. No production feature or version activation is implied.
+
+### Final 0.3 reconciliation gate
+
+Final contract requires GET after successful CANCEL to return the persisted refundAmount including zero, and the original receipt when paid. Origin refund proof rejects missing, mismatched or unsafe integer amounts above 9007199254740991 IDR. Legacy unpaid cancellation creates no fictitious refund or reversal; RELEASE is distinct. Source inspection and local regression are not remote acceptance.
