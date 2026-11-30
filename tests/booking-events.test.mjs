@@ -94,3 +94,32 @@ test('canonical hold journal distinguishes release, expiry, confirm and partial 
  ['cancelled','reserved','partially_refunded']]);
  }finally{db.close();}
 });
+
+
+test('origin recovery journal is created atomically with paid transition and has durable deadline',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec(readFileSync('db/schema.sql','utf8'));
+  db.exec(readFileSync('db/origin-recovery.sql','utf8'));
+  db.prepare("INSERT INTO rental_bookings(booking_id,access_token,idempotency_key,request_fingerprint,vehicle_id,start_date,end_date,with_driver,customer_name,customer_phone,rental_days,total_price,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run('RECOVERY-QA','TOKEN','KEY','FP','MOTOR-QA','2027-01-01','2027-01-02',0,'Synthetic','0000000000',2,100000,'2026-11-30');
+  db.exec("INSERT INTO rental_booking_options(booking_id,updated_at) VALUES('RECOVERY-QA','2026-11-30')");
+  const at=Date.now();
+  db.prepare("INSERT INTO rental_origin_orders(booking_id,fingerprint,reference,method,rental_total,total,state,payment_state,owner,updated_ms) VALUES('RECOVERY-QA','fp','PAY-QA','cash_on_pickup',100000,200000,'PREPARING','unpaid','owner',?)").run(at);
+  db.prepare("INSERT INTO rental_origin_items(booking_id,item_id,offer_json,state,hold_id,expires_ms) VALUES('RECOVERY-QA','line','{}','HELD','H-1',?)").run(at+900000);
+  db.exec("BEGIN; UPDATE rental_origin_orders SET state='PAID_CONFIRMING',payment_state='paid'; ROLLBACK;");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM rental_origin_recovery").get().n,0);
+  db.exec("UPDATE rental_origin_orders SET state='PAID_CONFIRMING',payment_state='paid'");
+  const j=db.prepare("SELECT * FROM rental_origin_recovery").get();
+  assert.equal(j.started_ms,at);assert.equal(j.deadline_ms,at+1800000);assert.equal(j.next_attempt_ms,at+120000);
+  const claim=db.prepare("UPDATE rental_origin_recovery SET lease_id=?,lease_until_ms=?,attempts=attempts+1 WHERE booking_id='RECOVERY-QA' AND state='pending' AND next_attempt_ms<=? AND deadline_ms>? AND lease_until_ms<=? RETURNING *");
+  assert.equal(claim.get('early',at+120000,at+119999,at+119999,at+119999),undefined);
+  assert.equal(claim.get('first',at+240000,at+120000,at+120000,at+120000).attempts,1);
+  assert.equal(claim.get('second',at+240000,at+120000,at+120000,at+120000),undefined);
+  db.exec("UPDATE rental_origin_orders SET state='UNKNOWN',updated_ms=999999999");
+  assert.equal(db.prepare("SELECT deadline_ms FROM rental_origin_recovery").get().deadline_ms,j.deadline_ms);
+  assert.equal(claim.get('late',at+1920000,at+1800000,at+1800000,at+1800000),undefined);
+  db.prepare("UPDATE rental_origin_recovery SET state='manual_required',lease_id=NULL WHERE state='pending' AND deadline_ms<=? AND lease_until_ms<=?").run(j.deadline_ms,j.deadline_ms);
+  assert.equal(db.prepare("SELECT state FROM rental_origin_recovery").get().state,'manual_required');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM rental_origin_refunds").get().n,0);
+ }finally{db.close();}
+});
