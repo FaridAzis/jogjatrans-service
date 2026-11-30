@@ -350,7 +350,7 @@ async fn origin_cancellations(db:&D1Database,id:&str)->Outcome<Vec<OriginCancell
 fn cancellation_proof(d:&Value,total:u64)->Option<(i64,&'static str)>{
  if d["reservationState"]!="cancelled"{return None;}
  let amount=d["refundAmount"].as_u64()?;
- if amount>total||amount>i64::MAX as u64{return None;}
+ if amount>total||amount>9_007_199_254_740_991_u64{return None;}
  let state=if amount==total{"refunded"}else if amount>0{"partially_refunded"}else{"paid"};
  if d["paymentState"]!=state{return None;}Some((amount as i64,state))
 }
@@ -413,6 +413,8 @@ fn origin_cancel_proof_rejects_fabricated_or_legacy_refund(){
  assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":101}),100),None);
  assert_eq!(cancellation_proof(&json!({"reservationState":"reserved","paymentState":"refunded","refundAmount":100}),100),None);
  assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":50}),100),None);
+ assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":9_007_199_254_740_992_u64}),9_007_199_254_740_992_u64),None);
+ assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":9_007_199_254_740_991_u64}),9_007_199_254_740_991_u64),Some((9_007_199_254_740_991_i64,"refunded")));
 }
 
 
