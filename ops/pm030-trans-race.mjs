@@ -7,7 +7,7 @@ import {resolve} from 'node:path';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02';
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
 const W='https://jogjawisata-interop-staging.vercel.app';
-const expected='1d1872c1-10cc-4e78-a0e9-2dfa3969d605';
+const expected='2c830c2e-d101-43a7-b70e-4780677e534d';
 const candidate='151074b1c20a108dc64e42efc8cffe656ebdc832';
 const binding='INTEROP_CHECKER_A_TOKEN',bindingB='INTEROP_CHECKER_B_TOKEN';
 const run=process.env.RUN_ID;assert.ok(/^\d+$/.test(run??''));
@@ -58,17 +58,56 @@ async function deploy(gate){
  await inspect(gate);return v;
 }
 async function probe(tok){
- const r=await fetch(origin(T)+'/api/v1/interop/capabilities',{method:'GET',redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+tok}});
+ const r=await fetch(origin(T)+'/api/v1/interop/capabilities',{method:'GET',redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+tok,'Cache-Control':'no-store',Connection:'close'}});
  return r.status;
 }
 async function request(path,tok,method='GET',body,idem){
  assert.ok(method==='GET'&&/^\/(capabilities|offers\?|holds\/IH-[a-f0-9]+$)/.test(path)||method==='POST'&&(path==='/holds'||/^\/holds\/IH-[a-f0-9]+\/release$/.test(path)));
- const r=await fetch(origin(T)+'/api/v1/interop'+path,{method,redirect:'error',signal:AbortSignal.timeout(20000),headers:{Accept:'application/json',Authorization:'Bearer '+tok,...(idem?{'Idempotency-Key':idem}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+ const r=await fetch(origin(T)+'/api/v1/interop'+path,{method,redirect:'error',signal:AbortSignal.timeout(20000),headers:{Accept:'application/json',Authorization:'Bearer '+tok,'Cache-Control':'no-store',...(idem?{'Idempotency-Key':idem}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  let data=null;try{data=await r.json()}catch{}return {status:r.status,data};
 }
-async function owned(){
- const r=await cf('/d1/database/'+id+'/query','POST',{sql:"SELECT hold_id,state,customer_name IS NULL AND customer_phone IS NULL AS scrubbed FROM interop_holds WHERE partner_id=? AND external_ref LIKE ?",params:['checker_a',reference+'-%']});
+async function owned(prefix=reference+'-'){
+ const r=await cf('/d1/database/'+id+'/query','POST',{sql:"SELECT hold_id,state,customer_name IS NULL AND customer_phone IS NULL AS scrubbed FROM interop_holds WHERE partner_id=? AND external_ref LIKE ?",params:['checker_a',prefix+'%']});
  assert.ok(r[0]?.success);return r[0].results;
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function converge(){
+ // Verify the same level of concurrency as the actual mutation test.
+ evidence.authBatches=[];
+ let stable=0;
+ for(let i=0;i<10&&stable<3;i++){
+  const r=await Promise.allSettled(Array.from({length:30},(_,n)=>probe(n%2?tokenB:token)));
+  const statuses=r.map(x=>x.status==='fulfilled'?x.value:'network_error');
+  evidence.authBatches.push({attempt:i+1,ok:statuses.filter(x=>x===200).length,unauthorized:statuses.filter(x=>x===401).length,other:statuses.filter(x=>x!==200&&x!==401).length});
+  stable=statuses.every(x=>x===200)?stable+1:0;
+  if(stable<3)await sleep(5000);
+ }
+ assert.equal(stable,3,'QA authentication not converged for parallel requests');
+}
+async function releaseVerified(row){
+ assert.match(row.hold_id,/^IH-[a-f0-9]+$/);
+ assert.ok(['awaiting_payment','expired','cancelled'].includes(row.state),'Unexpected QA state; no paid mutation');
+ if(['expired','cancelled'].includes(row.state)&&row.scrubbed===1)return;
+ const k=key();
+ for(let i=0;i<8;i++){
+  let r;
+  try{r=await request('/holds/'+row.hold_id+'/release',token,'POST',undefined,k);}
+  catch(e){if(e.name!=='TimeoutError'&&e.name!=='TypeError')throw e;}
+  if(r?.status===200&&['cancelled','expired'].includes(r.data?.reservationState))return;
+  if(r)assert.ok([401,429,502,503,504].includes(r.status),'Unexpected release HTTP '+r.status);
+  await sleep(5000);
+ }
+ throw Error('QA release not verified after bounded retries');
+}
+async function recoverPrevious(){
+ const prefix='PM030-46444615793-';
+ const rows=await owned(prefix);
+ assert.equal(rows.length,1,'Previous race must contain exactly one owned QA hold');
+ for(const row of rows)await releaseVerified(row);
+ const after=await owned(prefix);
+ assert.equal(after.length,1);
+ assert.ok(after.every(x=>['cancelled','expired'].includes(x.state)&&x.scrubbed===1),'Previous QA hold cleanup incomplete');
+ evidence.previousRecovered=true;
 }
 try{
  const matches=(await cf('/d1/database?name='+T+'-demo-db')).filter(x=>x.name===T+'-demo-db');
@@ -89,6 +128,10 @@ try{
  let status=0;
  for(let i=0;i<6;i++){status=await probe(token);if(status===200)break;await new Promise(r=>setTimeout(r,3000));}
  assert.equal(status,200);
+ await converge();
+ await recoverPrevious();
+ assert.deepEqual(await counts(),before);
+ check('prior failed run hold released and scrubbed',evidence.previousRecovered===true);
  check('second QA identity authorized',await probe(tokenB)===200);
  const q='/offers?startDate=2026-12-20&endDate=2026-12-21&entityType=vehicle_rental&quantity=1&type=mobil&withDriver=false&limit=100';
  const caps=await request('/capabilities',token);
@@ -105,12 +148,13 @@ try{
  const rows=await owned(),hid=successes[0].value.data.holdId;
  check('exactly one persisted hold',rows.length===1&&rows[0].hold_id===hid&&rows[0].state==='awaiting_payment');
  const during=await request(q,token);check('last vehicle no longer offered',during.status===200&&Array.isArray(during.data?.offers)&&!during.data.offers.some(x=>x.resourceId===o.resourceId));
- const released=await request('/holds/'+hid+'/release',token,'POST',undefined,key());check('winning hold released',released.status===200&&released.data?.reservationState==='cancelled');
+ await releaseVerified(rows[0]);check('winning hold released',(await owned()).some(x=>x.hold_id===hid&&x.state==='cancelled'&&x.scrubbed===1));
  const after=await request(q,token);check('one unit restored',after.status===200&&after.data?.offers?.find(x=>x.resourceId===o.resourceId)?.remaining===1);
  const final=await owned();check('winning hold scrubbed',final.length===1&&final[0].state==='cancelled'&&final[0].scrubbed===1);
  check('no payment or booking rows created',JSON.stringify(await counts())===JSON.stringify(before));
  evidence.result='PASS';
-}finally{
+}catch(e){evidence.executionFailure={type:e.name,message:e.message};throw e;}
+finally{
  try{
   // Disable the QA gate and remove ONLY the newly created temporary credential.
   // Do not force rollback or touch any existing partner bindings.
@@ -118,14 +162,14 @@ try{
    let cleanupError;
    try{
     if(attemptedGate){
-     for(const row of await owned())if(row.state==='awaiting_payment')await request('/holds/'+row.hold_id+'/release',token,'POST',undefined,key());
+     for(const row of await owned())await releaseVerified(row);
      const left=await owned();assert.ok(left.every(x=>['cancelled','expired'].includes(x.state)&&x.scrubbed===1),'Fixture cleanup failed');
      if(before)assert.deepEqual(await counts(),before);evidence.cleaned=true;
     }
-   }catch(e){cleanupError=e;}
+   }catch(e){cleanupError=e;evidence.cleanupFailure=e.message;}
    try{
     if(attemptedGate)evidence.closedVersion=await deploy('false');
-   }catch(e){cleanupError=e;}
+   }catch(e){cleanupError??=e;}
    try{
     const b=(await cf(base+'/settings')).bindings;
     for(const k of [binding,bindingB])if(b.some(x=>x.name===k))await cf(base+'/secrets/'+k,'DELETE');

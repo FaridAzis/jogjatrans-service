@@ -93,7 +93,7 @@ jobs:
           const e=JSON.parse(readFileSync('verified-wisata-hold/pm030-wisata-hold-release.json','utf8'));
           assert.equal(e.result,'PASS');assert.equal(e.restored,true);assert.equal(e.cleaned,true);assert.equal(e.checks.length,14);assert.ok(e.checks.every(x=>x.pass===true));
           JS
-      - name: Trans race of 30 distinct holds for one unit
+      - name: Recover previous QA hold, verify parallel authentication and rerun strict race
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
