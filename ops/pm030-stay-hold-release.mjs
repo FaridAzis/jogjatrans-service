@@ -37,7 +37,7 @@ async function request(path,identity,{method='GET',body,idem}={}){
 async function prerequisitePassed(){
  const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+prerequisite,{redirect:'error',signal:AbortSignal.timeout(15000)});
  assert.equal(r.status,200);const j=await r.json();
- assert.equal(j.name,'PM030 Wisata canonical HTTPS read-only');assert.equal(j.head_branch,'ops/stage-contract-02-final');assert.equal(j.conclusion,'success');
+ assert.equal(j.name,'PM030 Wisata canonical HTTPS read-only');assert.equal(j.head_branch,'ops/stage-contract-02-final');assert.equal(j.conclusion,'success');assert.equal(j.head_sha,'76de476fb1d8fe2a1fdd530732facfb0323b7bd2');
 }
 async function ownedRows(x){return query('SELECT h.id,h.state,h.customer_name IS NULL AND h.customer_phone IS NULL AS scrubbed FROM lodging_holds h JOIN api_clients c ON c.id=h.partner_id WHERE c.name=? AND c.token_hash=?',[x.name,x.digest]);}
 try{
