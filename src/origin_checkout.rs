@@ -36,15 +36,24 @@ async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
  let Some(r)=origin_load(db,id).await.map_err(origin_err)? else{return Ok(json!({"status":"NONE","order":null,"addons":[]}));};
  let mut allocated=if r.payment_state=="paid"{r.rental_total}else{0};
  let refunds=origin_refunds(db,id).await?;
- let refunded_total:i64=refunds.iter().map(|v|v.amount).sum();
+ let cancellations=origin_cancellations(db,id).await?;
+ let reversed:i64=cancellations.iter().filter(|x|x.state=="done").map(|x|x.refund_amount.unwrap_or(0)).sum();
+ let refunded_total:i64=refunds.iter().map(|v|v.amount).sum::<i64>()+reversed;
  let mut items=Vec::new();
  for i in origin_items(db,id).await.map_err(origin_err)?{
   let o=origin_offer(&i)?;
   if i.state=="CONFIRMED"{allocated+=o.total_price as i64;}
   let refund=refunds.iter().find(|v|v.item_id==i.item_id);
-  items.push(json!({"itemId":i.item_id,"provider":o.partner.name(),"name":o.name,"state":i.state,"totalPrice":o.total_price,"voucherCode":i.voucher_code,"errorCode":i.error_code,"paymentState":if refund.is_some(){"refunded"}else if i.state=="CONFIRMED"{"paid"}else if i.state=="CONFIRM_FAILED"{"unpaid"}else if r.payment_state=="paid"{"unknown"}else{"unpaid"},"refund":refund.map(|v|json!({"amount":v.amount,"reference":v.reference})),"refundEligible":refund.is_none()&&r.payment_state=="paid"&&r.owner.is_none()&&matches!(r.state.as_str(),"PARTIAL"|"UNKNOWN")&&i.state=="CONFIRM_FAILED"&&i.hold_id.is_some()}));
+  let mut line=json!({"itemId":i.item_id,"provider":o.partner.name(),"name":o.name,"state":i.state,"totalPrice":o.total_price,"voucherCode":i.voucher_code,"errorCode":i.error_code,"paymentState":if refund.is_some(){"refunded"}else if i.state=="CONFIRMED"{"paid"}else if i.state=="CONFIRM_FAILED"{"unpaid"}else if r.payment_state=="paid"{"unknown"}else{"unpaid"},"refund":refund.map(|v|json!({"amount":v.amount,"reference":v.reference})),"refundEligible":refund.is_none()&&r.payment_state=="paid"&&r.owner.is_none()&&matches!(r.state.as_str(),"PARTIAL"|"UNKNOWN")&&i.state=="CONFIRM_FAILED"&&i.hold_id.is_some()});
+  if let Some(c)=cancellations.iter().find(|x|x.item_id==i.item_id){
+   line["cancellationState"]=json!(c.state);line["cancellationError"]=json!(c.error_code);
+   if c.state=="done"{let amount=c.refund_amount.ok_or(Failure::Unknown)?;allocated-=amount;line["state"]=json!("CANCELLED");line["reservationState"]=json!("cancelled");line["paymentState"]=json!(c.payment_state);line["refund"]=json!({"amount":amount,"reference":c.reference});line["refundState"]=json!(if amount>0{"done"}else{"none"});line["settlementState"]=json!(if amount>0{"reversed"}else{"allocated"});line["settlementReversedAmount"]=json!(amount);line["voucherCode"]=Value::Null;line["refundEligible"]=json!(false);}
+   else if c.armed!=0&&c.state=="pending_confirmation"{line["voucherCode"]=Value::Null;}
+  }
+  items.push(line);
  }
- Ok(json!({"status":r.state,"order":{"id":r.booking_id,"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
+ let status=if cancellations.iter().any(|x|x.armed!=0&&x.state=="pending_confirmation"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.state=="done"){"PARTIALLY_FULFILLED"}else{r.state.as_str()};
+ Ok(json!({"status":status,"order":{"id":r.booking_id,"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
 }
 async fn origin_change(db:&D1Database,id:&str,owner:&str,i:&OriginItem,state:&str,hold:Option<&str>,expiry:Option<i64>,voucher:Option<&str>,code:Option<&str>)->Outcome<()>{
  let opt=|x:Option<&str>|x.map(d1val).unwrap_or(JsValue::NULL);
@@ -207,6 +216,12 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
  let result=match action{
  "status"=>origin_view(&db,id).await,
  "reconcile"=>origin_reconcile(&db,&env,host,id).await,
+ "cancel"=>{
+  if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
+  let raw=req.bytes().await?;if raw.len()>4096{return super::error(413,"TOO_LARGE","Permintaan terlalu besar.");}
+  let Ok(input)=serde_json::from_slice::<OriginRefundInput>(&raw) else{return reply_error(Failure::InvalidInput);};
+  origin_cancel(&db,&env,host,id,input).await
+ },
  "refund"=>{
   if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
   let raw=req.bytes().await?;if raw.len()>4096{return super::error(413,"TOO_LARGE","Permintaan terlalu besar.");}
@@ -220,4 +235,74 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
   origin_checkout(&db,&env,host,&b,&token,input).await
  },_=>Err(Failure::InvalidInput)};
  match result{Ok(v)=>worker::Response::from_json(&v),Err(e)=>reply_error(e)}
+}
+
+
+#[derive(Deserialize)]
+struct OriginCancellation{item_id:String,cancel_key:String,reference:String,state:String,armed:i64,refund_amount:Option<i64>,payment_state:Option<String>,error_code:Option<String>}
+async fn origin_cancellations(db:&D1Database,id:&str)->Outcome<Vec<OriginCancellation>>{
+ db.prepare("SELECT item_id,cancel_key,reference,state,armed,refund_amount,payment_state,error_code FROM rental_origin_cancellations WHERE booking_id=?1").bind(&[d1val(id)]).map_err(origin_err)?.all().await.map_err(origin_err)?.results::<OriginCancellation>().map_err(origin_err)
+}
+fn cancellation_proof(d:&Value,total:u64)->Option<(i64,&'static str)>{
+ if d["reservationState"]!="cancelled"{return None;}
+ let amount=d["refundAmount"].as_u64()?;
+ if amount>total||amount>i64::MAX as u64{return None;}
+ let state=if amount==total{"refunded"}else if amount>0{"partially_refunded"}else{"paid"};
+ if d["paymentState"]!=state{return None;}Some((amount as i64,state))
+}
+async fn save_origin_cancel(db:&D1Database,id:&str,iid:&str,owner:&str,state:&str,error:Option<&str>,proof:Option<(i64,&str)>,arm:bool)->Outcome<()>{
+ let result=db.prepare("UPDATE rental_origin_cancellations SET state=?1,error_code=?2,refund_amount=?3,payment_state=?4,
+   armed=CASE WHEN ?5=1 THEN 1 ELSE armed END,owner=?6,lease_until=?7 WHERE booking_id=?8 AND item_id=?9 AND owner=?10 RETURNING item_id")
+   .bind(&[d1val(state),error.map(d1val).unwrap_or(JsValue::NULL),proof.map(|p|d1num(p.0)).unwrap_or(JsValue::NULL),proof.map(|p|d1val(p.1)).unwrap_or(JsValue::NULL),d1num(if arm{1}else{0}),if arm{d1val(owner)}else{JsValue::NULL},d1num(if arm{origin_now()+120000}else{0}),d1val(id),d1val(iid),d1val(owner)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;
+ if result.is_none(){return Err(Failure::Unknown);}Ok(())
+}
+async fn origin_cancel(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRefundInput)->Outcome<Value>{
+ if !env.var("RENTAL_ORIGIN_CANCEL_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Err(Failure::Disabled);}
+ let ids=input.item_ids;
+ if !input.consent||ids.is_empty()||ids.len()>6||ids.iter().enumerate().any(|(n,x)|!valid_id(x,100)||ids[..n].contains(x)){return Err(Failure::InvalidInput);}
+ let r=origin_load(db,id).await.map_err(origin_err)?.ok_or(Failure::NotReady)?;
+ let items=origin_items(db,id).await.map_err(origin_err)?;
+ if r.state!="CONFIRMED"||r.payment_state!="paid"||r.owner.is_some()||ids.iter().any(|x|!items.iter().any(|i|i.item_id==*x&&i.state=="CONFIRMED"&&i.hold_id.is_some())){return Err(Failure::Rejected(409,"CANCEL_NOT_READY".into()));}
+ for iid in ids{
+  let i=items.iter().find(|i|i.item_id==iid).ok_or(Failure::Unknown)?;
+  let o=origin_offer(i)?;
+  let h=i.hold_id.as_deref().ok_or(Failure::Unknown)?;
+  let owner=uuid::Uuid::new_v4().to_string();
+  let cancel_key=origin_key(i,"cancel");
+  let reference=format!("REF-{}",&i.item_id[..40]);
+  let at=origin_now();
+  db.prepare("INSERT INTO rental_origin_cancellations(booking_id,item_id,cancel_key,reference,state)
+   SELECT ?1,?2,?3,?4,'requested' WHERE EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1 AND state='CONFIRMED' AND payment_state='paid' AND owner IS NULL) ON CONFLICT(booking_id,item_id) DO NOTHING")
+   .bind(&[d1val(id),d1val(&iid),d1val(&cancel_key),d1val(&reference)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
+  let claim=db.prepare("UPDATE rental_origin_cancellations SET owner=?1,lease_until=?2 WHERE booking_id=?3 AND item_id=?4
+   AND state IN ('requested','pending_confirmation','manual_required','rejected') AND (owner IS NULL OR lease_until<=?5)
+   AND EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?3 AND state='CONFIRMED' AND payment_state='paid' AND owner IS NULL) RETURNING *")
+   .bind(&[d1val(&owner),d1num(at+120000),d1val(id),d1val(&iid),d1num(at)]).map_err(origin_err)?.first::<OriginCancellation>(None).await.map_err(origin_err)?;
+  let Some(j)=claim else{continue;};
+  let c=match Client::new(env,o.partner,host){Ok(c)=>c,Err(_)=>{save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",Some("PROVIDER_UNAVAILABLE"),None,false).await?;continue;}};
+  let cap=c.request(Method::Get,"/capabilities",&[],None,None).await;
+  let Ok(cap)=cap else{save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",Some("PROVIDER_UNAVAILABLE"),None,false).await?;continue;};
+  if ready(o.partner,&cap).is_err(){save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",Some("PROVIDER_UNAVAILABLE"),None,false).await?;continue;}
+  if cap["cancelSupported"]!=true&&j.armed==0{save_origin_cancel(db,id,&iid,&owner,"manual_required",Some("CANCEL_NOT_SUPPORTED"),None,false).await?;continue;}
+  let before=c.status(h,&origin_ref(i),&o).await;
+  let Ok(before)=before else{save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",Some("OUTCOME_UNKNOWN"),None,false).await?;continue;};
+  if j.armed==0&&!origin_paid(&before,&r,&o){save_origin_cancel(db,id,&iid,&owner,"manual_required",Some("PAYMENT_PROOF_REQUIRED"),None,false).await?;continue;}
+  save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",None,None,true).await?;
+  let response=c.request(Method::Post,&format!("/holds/{h}/cancel"),&[],Some(&j.cancel_key),Some(json!({"reason":"customer_request","refund":{"method":"simulated","reference":j.reference}}))).await;
+  let observed=c.status(h,&origin_ref(i),&o).await;
+  let proof=response.as_ref().ok().and_then(|d|cancellation_proof(d,o.total_price));
+  let verified=observed.as_ref().ok().and_then(|d|cancellation_proof(d,o.total_price));
+  if proof.is_some()&&proof==verified{save_origin_cancel(db,id,&iid,&owner,"done",None,proof,false).await?;}
+  else{save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",Some("OUTCOME_UNKNOWN"),None,false).await?;}
+ }
+ origin_view(db,id).await
+}
+#[cfg(test)]
+#[test]
+fn origin_cancel_proof_rejects_fabricated_or_legacy_refund(){
+ assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"partially_refunded","refundAmount":50}),100),Some((50,"partially_refunded")));
+ assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"not_applicable","refundAmount":0}),100),None);
+ assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":101}),100),None);
+ assert_eq!(cancellation_proof(&json!({"reservationState":"reserved","paymentState":"refunded","refundAmount":100}),100),None);
+ assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":50}),100),None);
 }

@@ -126,7 +126,7 @@ fn response(status: u16, data: Value) -> Outcome<Value> {
     let code = data["code"].as_str().unwrap_or("");
     let known = matches!((status,code),
         (400,"CONSENT_REQUIRED"|"INVALID_HOLD"|"INVALID_CUSTOMER"|"INVALID_QUANTITY"|"BAD_JSON"|"IDEMPOTENCY_REQUIRED") |
-        (401,"UNAUTHORIZED") | (409,"NOT_AVAILABLE"|"HOLD_EXPIRED"|"HOLD_RELEASED"|"HOLD_NOT_ACTIVE"|"IDEMPOTENCY_CONFLICT"|"ALREADY_CONFIRMED") |
+        (401,"UNAUTHORIZED") | (409,"NOT_AVAILABLE"|"HOLD_EXPIRED"|"HOLD_RELEASED"|"HOLD_NOT_ACTIVE"|"IDEMPOTENCY_CONFLICT"|"ALREADY_CONFIRMED"|"CANCEL_NOT_ALLOWED") |
         (415,"UNSUPPORTED_MEDIA_TYPE") | (422,"INVALID_OFFER") | (503,"INTEROP_NOT_CONFIGURED"));
     if known { Err(Failure::Rejected(status,code.into())) } else { Err(Failure::Unknown) }
 }

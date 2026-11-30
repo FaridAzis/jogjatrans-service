@@ -303,3 +303,12 @@ WHEN OLD.payment_status IS NOT NEW.payment_status BEGIN
  SELECT 'booking.changed',b.vehicle_id,b.start_date,b.end_date,1,CASE WHEN b.status='cancelled' THEN 'cancelled' ELSE 'reserved' END,CASE WHEN b.status='cancelled' THEN 'cancelled' ELSE 'reserved' END,CASE WHEN NEW.payment_status IN ('unpaid','paid','failed','refunded','partially_refunded','not_applicable') THEN NEW.payment_status ELSE NULL END,strftime('%Y-%m-%dT%H:%M:%fZ','now')
  FROM rental_bookings b WHERE b.booking_id=NEW.booking_id;
 END;
+
+CREATE TABLE IF NOT EXISTS rental_origin_cancellations (
+ booking_id TEXT NOT NULL,item_id TEXT NOT NULL,
+ cancel_key TEXT NOT NULL UNIQUE,reference TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('requested','pending_confirmation','done','rejected','manual_required')),
+ armed INTEGER NOT NULL DEFAULT 0,owner TEXT,lease_until INTEGER NOT NULL DEFAULT 0,
+ refund_amount INTEGER CHECK(refund_amount IS NULL OR refund_amount>=0),payment_state TEXT,error_code TEXT,
+ PRIMARY KEY(booking_id,item_id),FOREIGN KEY(booking_id,item_id) REFERENCES rental_origin_items(booking_id,item_id)
+);
