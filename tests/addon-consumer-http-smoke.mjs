@@ -185,7 +185,16 @@ try{
  assert.deepEqual((await refund(request)).data,refunded.data);
  assert.equal(w.count.getHold,replayGets,'Refund replay must not read or write providers');
  const lookup3=await call('/api/v1/rentals/lookup',{bookingId:b3.bookingId,customerPhone:'080000000000'});
- assert.equal(lookup3.status,200);assert.deepEqual(lookup3.data.originBasket,refunded.data);
+ assert.equal(lookup3.status,200);
+ // Phone lookup is intentionally read-only; compare all durable receipt data
+ // after removing only the authenticated cancellation action hints.
+ const privateReceipt=structuredClone(refunded.data);
+ assert.equal(privateReceipt.order.cancelAllEligible,true);
+ assert.ok(Number.isSafeInteger(privateReceipt.order.primaryRefundEstimate));
+ assert.ok(privateReceipt.addons.some(i=>i.cancelEligible===true));
+ delete privateReceipt.order.cancelAllEligible;delete privateReceipt.order.primaryRefundEstimate;
+ for(const item of privateReceipt.addons)delete item.cancelEligible;
+ assert.deepEqual(lookup3.data.originBasket,privateReceipt);
  console.log('PASS Rust Worker/D1 partial refund: terminal fixture evidence, wrong amount rejected, exact refund, voucher preserved, owner guard and replay');
  const b4=await rental(98),room4=(await search(b4,'hotel')).data.offers[0],ticket4=(await search(b4,'wisata')).data.offers[0];
  h.expireConfirm();
