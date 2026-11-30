@@ -1,0 +1,33 @@
+name: Cloudflare isolated staging preflight (read-only)
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-staging-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: interop-staging
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Inspect staging Worker versions and isolated D1 configuration only
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node ops/staging-preflight.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloudflare-staging-preflight
+          path: cloudflare-staging-preflight.json
+          retention-days: 7
+          if-no-files-found: warn
