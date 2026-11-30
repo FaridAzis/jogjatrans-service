@@ -69,12 +69,15 @@ fn valid_event_state(s:&str)->bool{
 fn clean_booking_event(e:&Value,peer:&str,after:i64)->Option<Value>{
     let seq=e["sequence"].as_i64()?;
     if seq<=after||seq>9_007_199_254_740_991||e["provider"].as_str()!=Some(peer)||e["eventId"].as_str()?!=format!("{peer}:{seq}"){return None;}
+    let versioned=e.get("schemaVersion").is_some();
+    if versioned&&e["schemaVersion"].as_str()!=Some("1"){return None;}
     let kind=e["type"].as_str()?;
     if !matches!(kind,"booking.created"|"booking.changed"){return None;}
     let resource=e["resourceId"].as_str()?;
     let quantity=e["quantity"].as_i64()?;
-    if resource.is_empty()||resource.len()>128||!resource.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'|b':'))||!(1..=10000).contains(&quantity){return None;}
+    if resource.is_empty()||resource.len()>128||!resource.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'|b':'))||!(1..=if versioned{9_007_199_254_740_991}else{10000}).contains(&quantity){return None;}
     let mut clean=json!({"eventId":format!("{peer}:{seq}"),"sequence":seq,"provider":peer,"type":kind,"resourceId":resource,"quantity":quantity});
+    if versioned{clean["schemaVersion"]=json!("1");}
     for key in ["visitDate","endDate","previousDate"]{
         if e[key].is_null()&&key!="visitDate"{continue;}
         let value=e[key].as_str()?;
@@ -84,7 +87,8 @@ fn clean_booking_event(e:&Value,peer:&str,after:i64)->Option<Value>{
     for key in ["status","previousStatus","paymentState"]{
         if e[key].is_null()&&key!="status"{continue;}
         let value=e[key].as_str()?;
-        if !valid_event_state(value){return None;}
+        let valid=if versioned{if key=="paymentState"{matches!(value,"unpaid"|"paid"|"failed"|"refunded"|"partially_refunded"|"not_applicable")}else{matches!(value,"awaiting_payment"|"reserved"|"released"|"expired"|"cancelled")}}else{valid_event_state(value)};
+        if !valid{return None;}
         clean[key]=json!(value);
     }
     let stamp=e["occurredAt"].as_str()?;
@@ -187,6 +191,16 @@ async fn staff_booking_events(req:Request,env:Env,sync:bool,catalog:bool)->Resul
 #[cfg(test)]
 mod booking_event_tests{
     use super::*;
+    #[test]
+    fn canonical_event_schema_validates_separate_states(){
+        let e=json!({"eventId":"hotel:1","sequence":1,"provider":"hotel","type":"booking.changed","schemaVersion":"1","resourceId":"R1","visitDate":"2027-01-01","quantity":1,"status":"cancelled","previousStatus":"reserved","paymentState":"partially_refunded","occurredAt":"2026-11-29T06:00:00.000Z","private":"discard"});
+        let clean=clean_booking_event(&e,"hotel",0).unwrap();
+        assert_eq!(clean["schemaVersion"],"1");assert_eq!(clean["paymentState"],"partially_refunded");assert!(clean.get("private").is_none());
+        for (key,value) in [("schemaVersion","2"),("status","confirmed"),("paymentState","reserved")]{
+            let mut invalid=e.clone();invalid[key]=json!(value);
+            assert!(clean_booking_event(&invalid,"hotel",0).is_none());
+        }
+    }
     #[test]
     fn catalogue_page_has_separate_identity_and_strict_flags(){
         let e=json!({"eventId":"hotel:catalog:1","sequence":1,"provider":"hotel","type":"catalog.changed","resourceId":"R1","priceChanged":true,"capacityChanged":false,"occurredAt":"2026-11-29T06:00:00.000Z","private":"discard"});
