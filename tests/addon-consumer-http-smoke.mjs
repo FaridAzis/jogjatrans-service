@@ -58,7 +58,7 @@ async function fixture(p,port){
          }
          if(rejectNext){rejectNext=false;return send(409,{code:'NOT_AVAILABLE'});}
          const o=offers.get(b.offerId);if(!o)return send(422,{code:'INVALID_OFFER'});
-         assert.equal(b.quantity,o.quantity);assert.match(b.externalRef,originQA?/^JTB-[a-f0-9]{40}$/:/^JT-[a-f0-9]{32}$/);
+         assert.equal(b.quantity,o.quantity);assert.match(b.externalRef,originQA?/^TRN-[A-Za-z0-9-]{4,52}-L[1-9]$/:/^JT-[a-f0-9]{32}$/);
          const heldOffer=priceDrift?{...o,totalPrice:o.totalPrice+1}:o;priceDrift=false;
          const h={id:'hold-'+randomUUID(),offer:heldOffer,externalRef:b.externalRef,body:raw,state:'awaiting_payment',expiry:new Date(Date.now()+900000).toISOString()};
          keys.set(key,h);holds.set(h.id,h);count.created++;
@@ -201,6 +201,16 @@ try{
  assert.equal(priceResult.status,200,JSON.stringify(priceResult.data));
  assert.equal(priceResult.data.status,'REVIEW_REQUIRED');assert.equal(priceResult.data.order.paymentState,'unpaid');
  assert.equal(priceResult.data.addons[0].state,'RELEASED');assert.equal(priceResult.data.addons[0].errorCode,'OFFER_CHANGED');
+ assert.equal(h.count.confirm,beforePriceConfirm);
+ assert.equal(priceResult.data.addons[0].observedTotalPrice,priceOffer.totalPrice+1);
+ const retry={...payload,addons:[],retryFrom:priceResult.data.order.reviewToken,reviewConsent:true};
+ assert.ok(retry.retryFrom);
+ assert.equal((await submit(priceBooking,{...retry,reviewConsent:false})).status,400);
+ const reviewed=await submit(priceBooking,retry);
+ assert.equal(reviewed.status,200,JSON.stringify(reviewed.data));
+ assert.equal(reviewed.data.status,'CONFIRMED');assert.equal(reviewed.data.order.totalPrice,priceBooking.totalPrice);
+ assert.deepEqual(reviewed.data.addons,[]);assert.equal(reviewed.data.order.correlationId,'TRN-'+priceBooking.bookingId+'-R2');
+ assert.deepEqual((await submit(priceBooking,retry)).data,reviewed.data);
  assert.equal(h.count.confirm,beforePriceConfirm);
  console.log('PASS price change of one rupiah stops charge and releases exact unpaid hold');
  console.log('PASS actual Rust independent confirmation after failed paid line');
