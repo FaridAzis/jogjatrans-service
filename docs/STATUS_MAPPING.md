@@ -52,3 +52,6 @@ Feed lama mengekspor status mentah dari rental_bookings beserta paymentState. Pr
 ## Candidate runtime projection
 
 Origin responses preserve legacy fields and add orderStatus, order.canonical and addons[].canonical. Unknown reservation/payment evidence remains null; pending cancellation is not success. The revision endpoint exposes scoped syncState and timestamps when enabled; four-minute freshness is a conservative candidate threshold, not measured SLA. Approval and staging evidence remain mandatory. Primary and per-line cancellation journals now exist behind disabled-by-default flags.
+
+### Cancellation receipt wire compatibility
+Install `db/interop-cancel-wire.sql` before enabling cancellation. New unpaid legacy cancellations expose `unpaid` with zero refund; historical cancellation journal results remain unchanged. The canonical journal retains its no-payment classification `not_applicable`. Scoped GET after cancellation exposes the original simulated receipt with persisted timestamp and the journal refund amount; no voucher is exposed. Capability requires the wire migration and explicit approved refund policy. No production feature or version activation is implied.

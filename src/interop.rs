@@ -114,6 +114,7 @@ async fn interop_cancel_lookup(db:&D1Database,partner:&str,key:&str)->Result<Opt
     db.prepare("SELECT hold_id,fingerprint,refund_amount,payment_state FROM interop_cancellations WHERE partner_id=?1 AND idem_key=?2")
         .bind(&[d1val(partner),d1val(key)])?.first::<InteropCancellation>(None).await
 }
+async fn cancel_wire_ready(db:&D1Database)->bool{db.prepare("SELECT hold_id FROM interop_cancel_wire LIMIT 1").first::<Value>(None).await.is_ok()}
 async fn cancel_wire_state(db:&D1Database,row:&InteropCancellation)->String{
  if row.payment_state!="not_applicable"{return row.payment_state.clone();}
  match db.prepare("SELECT payment_state FROM interop_cancel_wire WHERE hold_id=?1").bind(&[d1val(&row.hold_id)]){
@@ -141,7 +142,7 @@ async fn interop_cancel(mut req:Request,env:&Env,db:&D1Database,partner:&str,old
     let id=&old.hold_id;
     let fp=staff_digest(&json!([input.reason,input.refund.method,input.refund.reference]).to_string());
     if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(db,row,id,&fp).await;}
-    if db.prepare("SELECT hold_id FROM interop_cancel_wire LIMIT 1").first::<Value>(None).await.is_err(){return error(503,"INTEROP_NOT_CONFIGURED","Cancellation wire migration missing.");}
+    if !cancel_wire_ready(db).await{return error(503,"INTEROP_NOT_CONFIGURED","Cancellation wire migration missing.");}
     if !interop_cancel_enabled(env){return error(503,"INTEROP_NOT_CONFIGURED","Cancellation is not enabled.");}
     if old.state!="reserved"{return error(409,"CANCEL_NOT_ALLOWED","Only confirmed reservations can be cancelled.");}
     let pct=interop_refund_percent(env).unwrap_or(-1);
@@ -186,7 +187,7 @@ async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
     db.prepare("SELECT hold_id FROM interop_holds LIMIT 1").first::<Value>(None).await?;
     let pay=interop_payment_enabled(&env)&&db.prepare("SELECT hold_id FROM interop_simulated_payments LIMIT 1").first::<Value>(None).await.is_ok();
     let mut result=json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"optionalCustomerFields":["email"],"maxQuantity":1,"paymentSupported":pay,"paymentMode":if pay{"simulated"}else{"none"}});
-    if interop_cancel_enabled(&env)&&interop_refund_percent(&env).is_some()&&interop_cancel_ready(&db).await{result["cancelSupported"]=json!(true);}
+    if interop_cancel_enabled(&env)&&interop_refund_percent(&env).is_some()&&interop_cancel_ready(&db).await&&cancel_wire_ready(&db).await{result["cancelSupported"]=json!(true);}
     Response::from_json(&result)
 }
 async fn interop_offers(req:Request,env:Env)->Result<Response>{
