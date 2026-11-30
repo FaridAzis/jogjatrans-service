@@ -28,7 +28,7 @@ const envs=async()=>{const j=await api('/v9/projects/'+PID+'/env?decrypt=false')
 const dep=async(id)=>api('/v13/deployments/'+encodeURIComponent(id));
 const did=d=>d.id??d.uid;
 async function probe(path,key){
- const r=await fetch(W+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Accept:'application/json','Cache-Control':'no-cache, no-store',Pragma:'no-cache',...(key?{Authorization:'Bearer '+key}:{})}});
+ const r=await fetch(W+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(45000),cache:'no-store',headers:{Accept:'application/json','Cache-Control':'no-cache, no-store',Pragma:'no-cache',Connection:'close',...(key?{Authorization:'Bearer '+key}:{})}});
  let body=null;try{body=await r.json()}catch{};return {status:r.status,body};
 }
 async function ready(){
@@ -70,9 +70,32 @@ try{
  }
  assert.equal(d.readyState,'READY');assert.equal(d.name,NAME);assert.equal(d.target,'production');assert.equal(d.meta?.githubCommitSha,SHA);
  evidence.deploymentRegions=d.regions??[];
+ assert.ok(evidence.deploymentRegions.includes('sin1'),'Candidate must run in Singapore');
  const current=did(await dep(HOST));assert.ok([OLD,created].includes(current),'Unrelated staging deployment changed; stop');
  if(current===OLD)await api('/v2/deployments/'+created+'/aliases','POST',{alias:HOST});
- await waitAlias(created);await ready();
+ await waitAlias(created);
+ // Management-plane alias assignment is not proof that the serving edge switched.
+ // The new candidate alone knows the freshly generated QA digest. Wait for
+ // three consecutive authenticated, durable responses before the checker.
+ evidence.ingress=[];
+ let consecutive=0;
+ const convergenceDeadline=Date.now()+7*60*1000;
+ for(let i=1;i<=20&&consecutive<3&&Date.now()<convergenceDeadline;i++){
+  assert.equal(did(await dep(HOST)),created,'Unexpected alias during convergence');
+  let r;
+  const startedAt=Date.now();
+  try{r=await probe('/api/v1/interop/capabilities',qa);}catch(e){if(e.name!=='TimeoutError')throw e;}
+  const valid=r?.status===200&&r.body?.provider==='wisata'&&r.body?.durableStorage===true&&r.body?.bookingEvents!==true;
+  const allowed=!r||r.status===401||(r.status===503&&r.body?.code==='INTEROP_NOT_CONFIGURED'&&r.body?.message==='Staging database unavailable.')||(r.status===200&&r.body?.provider==='wisata'&&r.body?.durableStorage===false);
+  evidence.ingress.push({attempt:i,status:r?.status??null,durable:r?.body?.durableStorage===true,elapsedMs:Date.now()-startedAt});
+  console.log(JSON.stringify({ingress:evidence.ingress.at(-1)}));
+  assert.ok(valid||allowed,'Unexpected response during candidate convergence');
+  consecutive=valid?consecutive+1:0;
+  if(consecutive<3)await sleep(r?.status===200&&!valid?65000:r?.status===503||!r?35000:5000);
+ }
+ assert.equal(consecutive,3,'Serving edge did not converge on authenticated durable candidate');
+ assert.equal((await probe('/api/v1/interop/capabilities')).status,401,'Anonymous request unexpectedly authorized');
+ await ready();
  // Readiness is per request/instance; a separate cold instance can still be
  // initializing Turso. Retry only the explicit staging initialization 503,
  // respecting the application's 30-second cooldown. Other errors fail closed.
