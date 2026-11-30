@@ -66,6 +66,7 @@ jobs:
           test "$(git -C hotel rev-parse HEAD)" = 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
           test "$(git -C transport rev-parse HEAD)" = d3e2d885ed80a44401ecabc7b5244a55c7152c7f
           node --check release-ops/ops/pm030-worker-deploy.mjs
+          python release-ops/ops/test-legacy-checker-drain.py
           python hotel/tools/verify-migration-local.py
           python transport/tools/verify-migration-local.py
           (cd hotel && npm ci --no-audit --no-fund && npm run check)

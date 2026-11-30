@@ -47,11 +47,22 @@ async function inspect(s,expectedVersion){
    if(!legacyChecker)throw Error('Existing activation gate not closed: '+b.name);
    assert.ok(!bindings.some(x=>['INTEROP_CHECKER_A_TOKEN','INTEROP_CHECKER_B_TOKEN'].includes(x.name)),
      'Legacy checker credentials still installed; operator must drain/revoke them first');
-   const result=await cf('/d1/database/'+id+'/query','POST',{
-     sql:"SELECT COUNT(*) AS n FROM interop_holds WHERE partner_id IN ('checker_a','checker_b') AND (state='reserved' OR (state='awaiting_payment' AND expires_at_ms>?))",
-     params:[Date.now()]
-   });
+   const sql=fs.readFileSync(new URL('./legacy-checker-outstanding.sql',import.meta.url),'utf8');
+   const result=await cf('/d1/database/'+id+'/query','POST',{sql,params:[Date.now()]});
    assert.equal(result[0]?.results?.[0]?.n,0,'Outstanding checker reservations; operator must reconcile first');
+   // Older schemas may not have this journal yet. If present, any checker
+   // simulated payment is a blocker even if the booking was cancelled.
+   const tables=await cf('/d1/database/'+id+'/query','POST',{
+     sql:"SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='interop_simulated_payments'",params:[]
+   });
+   const exists=tables[0]?.results?.[0]?.n;
+   assert.ok(exists===0||exists===1,'Unable to verify simulated payment journal');
+   if(exists===1){
+     const paid=await cf('/d1/database/'+id+'/query','POST',{
+       sql:"SELECT COUNT(*) AS n FROM interop_simulated_payments p JOIN interop_holds h ON h.hold_id=p.hold_id WHERE h.partner_id IN ('checker_a','checker_b')",params:[]
+     });
+     assert.equal(paid[0]?.results?.[0]?.n,0,'Checker payment history requires explicit reconciliation');
+   }
    console.log('PASS historical checker drained; candidate deployment will explicitly disable checker flag');
   }
  }
