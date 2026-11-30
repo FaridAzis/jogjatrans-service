@@ -193,6 +193,14 @@ try{
  assert.equal(allAttempted.status,200,JSON.stringify(allAttempted.data));
  assert.equal(allAttempted.data.status,'PARTIAL');assert.equal(allAttempted.data.addons.find(x=>x.provider==='hotel').state,'CONFIRM_FAILED');
  assert.equal(allAttempted.data.addons.find(x=>x.provider==='wisata').state,'CONFIRMED');
+ const partialHeaders={'X-Booking-Token':b4.accessToken};
+ const partialCancel=()=>call('/api/v1/rentals/bookings/'+b4.bookingId+'/origin-cancel-all',{consent:true,cancelAll:true},partialHeaders);
+ assert.equal((await partialCancel()).status,409);
+ const failed4=allAttempted.data.addons.find(x=>x.state==='CONFIRM_FAILED');
+ const refund4=await call('/api/v1/rentals/bookings/'+b4.bookingId+'/origin-refund',{consent:true,itemIds:[failed4.itemId]},partialHeaders);
+ assert.equal(refund4.status,200,JSON.stringify(refund4.data));
+ const partialDone=await partialCancel();assert.equal(partialDone.status,200,JSON.stringify(partialDone.data));assert.equal(partialDone.data.status,'CANCELLED');assert.equal(partialDone.data.order.pendingAllocation,0);
+ assert.deepEqual((await partialCancel()).data,partialDone.data);
  const priceBooking=await rental(102);
  const priceOffer=(await search(priceBooking,'hotel')).data.offers[0];
  h.priceDrift();

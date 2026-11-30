@@ -353,13 +353,17 @@ async fn save_origin_cancel(db:&D1Database,id:&str,iid:&str,owner:&str,state:&st
    .bind(&[d1val(state),error.map(d1val).unwrap_or(JsValue::NULL),proof.map(|p|d1num(p.0)).unwrap_or(JsValue::NULL),proof.map(|p|d1val(p.1)).unwrap_or(JsValue::NULL),d1num(if arm{1}else{0}),if arm{d1val(owner)}else{JsValue::NULL},d1num(if arm{origin_now()+120000}else{0}),d1val(id),d1val(iid),d1val(owner)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;
  if result.is_none(){return Err(Failure::Unknown);}Ok(())
 }
+async fn origin_cancellation_eligible(db:&D1Database,id:&str)->Outcome<bool>{
+ let v=db.prepare("SELECT booking_id FROM rental_origin_orders o WHERE booking_id=?1 AND state IN ('CONFIRMED','PARTIAL') AND payment_state='paid' AND owner IS NULL AND NOT EXISTS(SELECT 1 FROM rental_origin_items i WHERE i.booking_id=o.booking_id AND NOT ((i.state='CONFIRMED' AND i.hold_id IS NOT NULL) OR (i.state='CONFIRM_FAILED' AND EXISTS(SELECT 1 FROM rental_origin_refunds f WHERE f.booking_id=i.booking_id AND f.item_id=i.item_id AND f.amount=json_extract(i.offer_json,'$.total_price')))))").bind(&[d1val(id)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;
+ Ok(v.is_some())
+}
 async fn origin_cancel(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRefundInput)->Outcome<Value>{
  if !env.var("RENTAL_ORIGIN_CANCEL_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Err(Failure::Disabled);}
  let ids=input.item_ids;
  if !input.consent||ids.is_empty()||ids.len()>6||ids.iter().enumerate().any(|(n,x)|!valid_id(x,100)||ids[..n].contains(x)){return Err(Failure::InvalidInput);}
  let r=origin_load(db,id).await.map_err(origin_err)?.ok_or(Failure::NotReady)?;
  let items=origin_items(db,id).await.map_err(origin_err)?;
- if r.state!="CONFIRMED"||r.payment_state!="paid"||r.owner.is_some()||ids.iter().any(|x|!items.iter().any(|i|i.item_id==*x&&i.state=="CONFIRMED"&&i.hold_id.is_some())){return Err(Failure::Rejected(409,"CANCEL_NOT_READY".into()));}
+ if !origin_cancellation_eligible(db,id).await?||ids.iter().any(|x|!items.iter().any(|i|i.item_id==*x&&i.state=="CONFIRMED"&&i.hold_id.is_some())){return Err(Failure::Rejected(409,"CANCEL_NOT_READY".into()));}
  for iid in ids{
   let i=items.iter().find(|i|i.item_id==iid).ok_or(Failure::Unknown)?;
   let o=origin_offer(i)?;
@@ -369,11 +373,11 @@ async fn origin_cancel(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRef
   let reference=if canonical_line_id(&i.item_id){format!("REF-{}",&digest(&format!("cancel:{}",i.item_id))[..40])}else{format!("REF-{}",&i.item_id[..40])};
   let at=origin_now();
   db.prepare("INSERT INTO rental_origin_cancellations(booking_id,item_id,cancel_key,reference,state)
-   SELECT ?1,?2,?3,?4,'requested' WHERE EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1 AND state='CONFIRMED' AND payment_state='paid' AND owner IS NULL) ON CONFLICT(booking_id,item_id) DO NOTHING")
+   SELECT ?1,?2,?3,?4,'requested' WHERE EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1 AND state IN ('CONFIRMED','PARTIAL') AND payment_state='paid' AND owner IS NULL) ON CONFLICT(booking_id,item_id) DO NOTHING")
    .bind(&[d1val(id),d1val(&iid),d1val(&cancel_key),d1val(&reference)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
   let claim=db.prepare("UPDATE rental_origin_cancellations SET owner=?1,lease_until=?2 WHERE booking_id=?3 AND item_id=?4
    AND state IN ('requested','pending_confirmation','manual_required','rejected') AND (owner IS NULL OR lease_until<=?5)
-   AND EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?3 AND state='CONFIRMED' AND payment_state='paid' AND owner IS NULL) RETURNING *")
+   AND EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?3 AND state IN ('CONFIRMED','PARTIAL') AND payment_state='paid' AND owner IS NULL) RETURNING *")
    .bind(&[d1val(&owner),d1num(at+120000),d1val(id),d1val(&iid),d1num(at)]).map_err(origin_err)?.first::<OriginCancellation>(None).await.map_err(origin_err)?;
   let Some(j)=claim else{continue;};
   let c=match Client::new(env,o.partner,host){Ok(c)=>c.with_trace(origin_line_correlation(i)),Err(_)=>{save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",Some("PROVIDER_UNAVAILABLE"),None,false).await?;continue;}};
@@ -388,7 +392,7 @@ async fn origin_cancel(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRef
   let response=c.request(Method::Post,&format!("/holds/{h}/cancel"),&[],Some(&j.cancel_key),Some(json!({"reason":"customer_request","refund":{"method":"simulated","reference":j.reference}}))).await;
   let observed=c.status(h,&origin_ref(i),&o).await;
   let proof=response.as_ref().ok().and_then(|d|cancellation_proof(d,o.total_price));
-  let verified=observed.as_ref().ok().and_then(|d|cancellation_proof(d,o.total_price));
+  let verified=observed.as_ref().ok().filter(|d|d["payment"]["method"]=="simulated"&&d["payment"]["reference"]==r.reference&&d["payment"]["amount"].as_u64()==Some(o.total_price)).and_then(|d|cancellation_proof(d,o.total_price));
   if proof.is_some()&&proof==verified{save_origin_cancel(db,id,&iid,&owner,"done",None,proof,false).await?;}
   else{save_origin_cancel(db,id,&iid,&owner,"pending_confirmation",Some("OUTCOME_UNKNOWN"),None,false).await?;}
  }
@@ -417,7 +421,7 @@ async fn primary_cancel_eligible(db:&D1Database,id:&str)->Outcome<bool>{
  let r=db.prepare("SELECT b.booking_id FROM rental_bookings b JOIN rental_origin_orders o ON o.booking_id=b.booking_id
  JOIN rental_booking_options p ON p.booking_id=b.booking_id WHERE b.booking_id=?1
  AND b.status IN ('recorded','contacted','confirmed') AND b.start_date>date('now','+7 hours')
- AND b.total_price=o.rental_total AND o.payment_state='paid' AND o.state='CONFIRMED' AND o.owner IS NULL
+ AND b.total_price=o.rental_total AND o.payment_state='paid' AND o.state IN ('CONFIRMED','PARTIAL') AND o.owner IS NULL
  AND p.payment_status='paid' AND p.paid_at IS NOT NULL AND p.paid_by='origin:'||o.reference")
  .bind(&[d1val(id)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;
  Ok(r.is_some())
@@ -430,7 +434,7 @@ async fn origin_cancel_all(db:&D1Database,env:&Env,host:&str,id:&str,input:Origi
  let pct=super::interop_refund_percent(env).ok_or(Failure::NotReady)?;
  let r=origin_load(db,id).await.map_err(origin_err)?.ok_or(Failure::NotReady)?;
  let items=origin_items(db,id).await.map_err(origin_err)?;
- if items.is_empty()||items.iter().any(|i|i.state!="CONFIRMED"||i.hold_id.is_none())||!primary_cancel_eligible(db,id).await?{
+ if !origin_cancellation_eligible(db,id).await?||!primary_cancel_eligible(db,id).await?{
   return Err(Failure::Rejected(409,"PRIMARY_CANCEL_NOT_ALLOWED".into()));
  }
  let reference=format!("REF-PRIMARY-{id}");
@@ -439,9 +443,10 @@ async fn origin_cancel_all(db:&D1Database,env:&Env,host:&str,id:&str,input:Origi
  let journal=origin_primary_cancellation(db,id).await?.ok_or(Failure::Unknown)?;
  if journal.state=="done"{return origin_view(db,id).await;}
  if journal.refund_percent!=pct{return Err(Failure::Rejected(409,"PRIMARY_POLICY_CHANGED".into()));}
- origin_cancel(db,env,host,id,OriginRefundInput{consent:true,item_ids:items.iter().map(|i|i.item_id.clone()).collect()}).await?;
+ let confirmed:Vec<_>=items.iter().filter(|i|i.state=="CONFIRMED").map(|i|i.item_id.clone()).collect();
+ if !confirmed.is_empty(){origin_cancel(db,env,host,id,OriginRefundInput{consent:true,item_ids:confirmed.clone()}).await?;}
  let evidence=origin_cancellations(db,id).await?;
- if items.iter().any(|i|!evidence.iter().any(|c|c.item_id==i.item_id&&c.state=="done")){return origin_view(db,id).await;}
+ if confirmed.iter().any(|i|!evidence.iter().any(|c|c.item_id==*i&&c.state=="done")){return origin_view(db,id).await;}
  if !primary_cancel_eligible(db,id).await?{
   if origin_primary_cancellation(db,id).await?.is_some_and(|p|p.state=="done"){return origin_view(db,id).await;}
   db.prepare("UPDATE rental_origin_primary_cancellations SET state='manual_required',error_code='PRIMARY_POLICY_CHANGED' WHERE booking_id=?1 AND state<>'done'").bind(&[d1val(id)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
