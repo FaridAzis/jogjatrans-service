@@ -14,6 +14,8 @@ const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
 const tokenFor=p=>'local-fixture-only-'+p+'-consumer-token';
 async function fixture(p,port){
  const entity=p==='hotel'?'lodging':'tourist_attraction',resource=p==='hotel'?'room-fixture':'1001';
+ // Exercise a mixed-version rollout through the compiled Worker and local D1.
+ const contract = p === 'wisata' ? '0.3.0' : '0.2.0';
  const offers=new Map(),holds=new Map(),keys=new Map();
  const count={post:0,created:0,confirm:0,release:0,getHold:0};
  let failNextHold=!originQA&&p==='hotel',rejectNext=false,ready=true,loseConfirm=false,expireConfirm=false;
@@ -33,7 +35,7 @@ async function fixture(p,port){
    try{
      if(req.headers.authorization!=='Bearer '+tokenFor(p))return send(401,{code:'UNAUTHORIZED'});
      const u=new URL(req.url,'http://127.0.0.1'),path=u.pathname.replace('/api/v1/interop','');
-     if(req.method==='GET'&&path==='/capabilities')return send(200,{contract:'0.2.0',provider:p,entityTypes:[entity],holds:true,durableStorage:ready,holdTtlMinutes:15,endDateExclusive:p==='hotel',...(originQA?{paymentSupported:true,paymentMode:'simulated'}:{})});
+     if(req.method==='GET'&&path==='/capabilities')return send(200,{contract,provider:p,entityTypes:[entity],holds:true,durableStorage:ready,holdTtlMinutes:15,endDateExclusive:p==='hotel',...(originQA?{paymentSupported:true,paymentMode:'simulated'}:{})});
      if(req.method==='GET'&&path==='/offers'){
        const startDate=u.searchParams.get('startDate'),endDate=u.searchParams.get('endDate'),quantity=Number(u.searchParams.get('quantity'));
        const o={provider:p,entityType:entity,resourceId:resource,offerId:'offer-'+randomUUID(),name:p==='hotel'?'Kamar fixture':'Tiket fixture',

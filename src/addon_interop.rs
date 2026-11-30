@@ -11,6 +11,7 @@ use worker::{Env, Fetch, Headers, Method, Request, RequestInit, RequestRedirect,
 const PREFIX: &str = "/api/v1/interop";
 const HOTEL_PROD: &str = "https://jogjastay-hotel-service.jogjawisata.workers.dev";
 const HOTEL_STAGE: &str = "https://jogjastay-interop-02.jogjawisata.workers.dev";
+const WISATA_STAGE: &str = "https://jogjawisata-interop-staging.vercel.app";
 const WISATA_PROD: &str = "https://jogjawisata-service.vercel.app";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,14 +39,14 @@ fn selected_origin(partner: Partner, source_host: &str, configured: &str) -> Out
         (Partner::Hotel, "jogjatrans-service.jogjawisata.workers.dev") => HOTEL_PROD,
         (Partner::Hotel, "jogjatrans-interop-02.jogjawisata.workers.dev") => HOTEL_STAGE,
         (Partner::Wisata, "jogjatrans-service.jogjawisata.workers.dev") => WISATA_PROD,
-        // No approved Wisata staging origin was provided: never fall back to production.
+        (Partner::Wisata, "jogjatrans-interop-02.jogjawisata.workers.dev") => WISATA_STAGE,
         _ => return Err(Failure::Disabled),
     };
     if configured != expected { return Err(Failure::Disabled); }
     Ok(expected)
 }
 fn ready(p: Partner, data: &Value) -> Outcome<()> {
-    if data["contract"] != "0.2.0" || data["provider"] != p.name() ||
+    if !matches!(data["contract"].as_str(), Some("0.2.0" | "0.3.0")) || data["provider"] != p.name() ||
         data["holds"] != true || data["durableStorage"] != true ||
         data["holdTtlMinutes"].as_u64() != Some(15) ||
         !data["entityTypes"].as_array().is_some_and(|a| a.iter().any(|v| v == p.entity())) ||
@@ -557,13 +558,31 @@ mod tests {
         let stage="jogjatrans-interop-02.jogjawisata.workers.dev";
         assert_eq!(selected_origin(Partner::Hotel,stage,HOTEL_STAGE),Ok(HOTEL_STAGE));
         assert_eq!(selected_origin(Partner::Hotel,stage,HOTEL_PROD),Err(Failure::Disabled));
+        assert_eq!(selected_origin(Partner::Wisata,stage,WISATA_STAGE),Ok(WISATA_STAGE));
+        assert_eq!(selected_origin(Partner::Wisata,"jogjatrans-service.jogjawisata.workers.dev",WISATA_STAGE),Err(Failure::Disabled));
         assert_eq!(selected_origin(Partner::Wisata,stage,WISATA_PROD),Err(Failure::Disabled));
         assert_eq!(selected_origin(Partner::Hotel,"other.example",HOTEL_PROD),Err(Failure::Disabled));
     }
-    #[test] fn durable_capability_required() {
-        let mut d=json!({"contract":"0.2.0","provider":"hotel","holds":true,"durableStorage":true,"holdTtlMinutes":15,"entityTypes":["lodging"],"endDateExclusive":true});
-        assert_eq!(ready(Partner::Hotel,&d),Ok(()));
-        d["durableStorage"]=json!(false); assert_eq!(ready(Partner::Hotel,&d),Err(Failure::NotReady));
+    #[test]
+    fn consumer_accepts_supported_versions_only_with_durable_holds() {
+        for partner in [Partner::Hotel, Partner::Wisata] {
+            let mut cap = json!({
+                "provider": partner.name(), "entityTypes": [partner.entity()],
+                "holds": true, "holdTtlMinutes": 15, "endDateExclusive": true
+            });
+            for version in ["0.2.0", "0.3.0"] {
+                cap["contract"] = json!(version);
+                cap["durableStorage"] = json!(true);
+                assert_eq!(ready(partner, &cap), Ok(()));
+                cap["durableStorage"] = json!(false);
+                assert_eq!(ready(partner, &cap), Err(Failure::NotReady));
+            }
+            cap["durableStorage"] = json!(true);
+            for unsupported in [Value::Null, json!("0.3"), json!("0.4.0"), json!(3)] {
+                cap["contract"] = unsupported;
+                assert_eq!(ready(partner, &cap), Err(Failure::NotReady));
+            }
+        }
     }
     #[test] fn date_semantics_and_consent() {
         for p in [Partner::Hotel,Partner::Wisata] {

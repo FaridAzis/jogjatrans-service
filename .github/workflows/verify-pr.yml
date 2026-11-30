@@ -1,7 +1,7 @@
 name: Verify JogjaTrans pull requests
 on:
   pull_request:
-    branches: [main]
+    branches: [main, prep/pm-030-baseline]
   push:
     branches:
       - feat/crs-health-semantic
