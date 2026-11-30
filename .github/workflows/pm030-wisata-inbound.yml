@@ -1,0 +1,54 @@
+name: PM030 isolated Wisata inbound credential pairing
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-wisata-inbound.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  configure:
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require owner review and previous pairing proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/';
+          async function get(p){const r=await fetch(root+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          const a=await get(process.env.RUN_ID+'/approvals');
+          assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')),'Owner approval required');
+          const prior=await get('46420565903');assert.equal(prior.conclusion,'success');assert.equal(prior.head_sha,'4200fe00111f534c779c713353cea224b4663871');
+          for(const id of [46422670779,46422670497,46422670786,46422670467]){
+            const r=await fetch('https://api.github.com/repos/FaridAzis/jogjawisata-service/actions/runs/'+id,{redirect:'error',headers:{Accept:'application/vnd.github+json'}});
+            assert.equal(r.status,200);const j=await r.json();
+            assert.equal(j.head_sha,'e3bbb10defc5f5d85aa34cba6b8f709fcd6650a0');assert.equal(j.conclusion,'success');
+          }
+          JS
+      - name: Pair only missing inbound Wisata credentials without overwriting existing secrets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: |
+          node --check ops/pm030-wisata-inbound.mjs
+          node ops/pm030-wisata-inbound.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-wisata-inbound-evidence
+          path: pm030-stage-credential-evidence.json
+          if-no-files-found: warn
+          retention-days: 7
