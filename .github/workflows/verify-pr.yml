@@ -39,6 +39,8 @@ jobs:
           persist-credentials: false
       - name: Install isolated canonical checker dependencies
         run: npm ci --prefix qa-canonical/tools --no-audit --no-fund
+      - name: Verify additive schema replay on disposable SQLite
+        run: python3 tools/verify-migration-local.py
       - name: Check frontend and contracts
         run: |
           npm run test:frontend
