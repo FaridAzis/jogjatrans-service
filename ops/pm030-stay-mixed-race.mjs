@@ -129,10 +129,10 @@ try{
  evidence.race={attempts:2,statuses:results.map(x=>x.status),codes:results.map(x=>x.data?.code??null)};
  check('exactly one winner across website and partner',results.map(x=>x.status).sort().join(',')==='201,409');
  check('loser explicitly rejected for stock',results[0].status===409?results[0].data?.code==='NOT_AVAILABLE':results[1].data?.code==='ROOM_UNAVAILABLE');
- const d=await directRows(),h=await ownedRows(a);
- check('exactly one persisted last-unit winner',d.length+h.length===o.remaining&&d.length===(results[1].status===201?1:0)&&h.length===o.remaining-d.length);
+ const d=await directRows(),heldRows=await ownedRows(a);
+ check('exactly one persisted last-unit winner',d.length+heldRows.length===o.remaining&&d.length===(results[1].status===201?1:0)&&heldRows.length===o.remaining-d.length);
  check('no stock remaining',await remaining()===0);
- for(const row of h){const r=await request('/holds/'+row.id+'/release',a,{method:'POST',idem:key()});assert.equal(r.status,200);assert.equal(r.data?.reservationState,'cancelled');}
+ for(const row of heldRows){const r=await request('/holds/'+row.id+'/release',a,{method:'POST',idem:key()});assert.equal(r.status,200);assert.equal(r.data?.reservationState,'cancelled');}
  evidence.directCancelled=await cleanupDirect();
  check('initial stock restored',await remaining()===o.remaining);
  check('all partner QA holds scrubbed',(await ownedRows(a)).every(x=>x.state==='cancelled'&&x.scrubbed===1));
