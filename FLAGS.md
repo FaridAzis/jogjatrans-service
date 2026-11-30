@@ -27,4 +27,8 @@ Reconcile with the approved canonical template. Explicit opt-in gates for bookin
 
 ## Release gate
 
-Owner of each gate: repository/deployment operator; production activation requires owner and PM authorization. No production values changed. Keep 0.2 wire advertisement until all four consumers are compatible in production. Wrangler runtime cron is not declared in the candidate config; verify actual deployed schedule separately. Staging evidence and approval are open.
+Owner of each gate: repository/deployment operator; production activation requires owner and PM authorization. No production values changed. Keep 0.2 wire advertisement until all four consumers are compatible in production. Wrangler candidate config declares a two-minute cron; actual deployed schedule remains unverified. Staging evidence and approval are open.
+
+## Scheduler candidate
+
+Wrangler declares `*/2 * * * *` in this feature branch. No deployment has been performed. Booking-event sync and origin recovery remain independently opt-in and scope-gated. Verify isolated D1 bindings, scheduler invocation, cursor/backoff, recovery and actual lag in staging; existing production settings must not be changed until release gates pass. `bookingEvents` is advertised only with canonical projection explicitly enabled, separate valid reader credentials and readable canonical and legacy journals; contract advertisement remains 0.2.0.

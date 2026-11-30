@@ -159,12 +159,17 @@ print(json.dumps(statements))
   options.bindings.BOOKING_EVENT_CANONICAL_ENABLED='true';
   runtime=start();db=await runtime.getD1Database('DB');
   const feed=async after=>{const r=await fetch(new URL('/api/v1/interop/booking-events?after='+after,await runtime.ready),{headers:{Authorization:'Bearer '+eventToken}});return {status:r.status,data:await r.json()};};
+  assert.equal((await call('capabilities')).data.bookingEvents,true);
   const canonical=await feed(1);assert.equal(canonical.status,200);assert.ok(canonical.data.events.length>0);
   assert.ok(canonical.data.events.every(e=>e.schemaVersion==='1'&&e.sequence>1000000000000));
   assert.ok(canonical.data.events.some(e=>e.paymentState==='partially_refunded'));
   assert.deepEqual((await feed(canonical.data.nextCursor)).data.events,[]);
   await runtime.dispose();options.bindings.BOOKING_EVENT_CANONICAL_ENABLED='false';runtime=start();
   assert.equal((await feed(canonical.data.nextCursor)).status,503);
+  assert.equal((await call('capabilities')).data.bookingEvents,undefined);
+  await runtime.dispose();options.bindings.BOOKING_EVENT_CANONICAL_ENABLED='true';options.bindings.BOOKING_EVENT_FEED_KEYS='hotel:'+token;runtime=start();
+  assert.equal((await call('capabilities')).data.bookingEvents,undefined);
+  await runtime.dispose();options.bindings.BOOKING_EVENT_CANONICAL_ENABLED='false';options.bindings.BOOKING_EVENT_FEED_KEYS='hotel:'+eventToken;runtime=start();
 
   db=await runtime.getD1Database('DB');
   const getLogs=async(q='',auth=logToken,accept='application/json')=>{

@@ -188,6 +188,7 @@ async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
     let pay=interop_payment_enabled(&env)&&db.prepare("SELECT hold_id FROM interop_simulated_payments LIMIT 1").first::<Value>(None).await.is_ok();
     let mut result=json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"optionalCustomerFields":["email"],"maxQuantity":1,"paymentSupported":pay,"paymentMode":if pay{"simulated"}else{"none"}});
     if interop_cancel_enabled(&env)&&interop_refund_percent(&env).is_some()&&interop_cancel_ready(&db).await&&cancel_wire_ready(&db).await{result["cancelSupported"]=json!(true);}
+    if canonical_booking_feed_ready(&env,&db).await{result["bookingEvents"]=json!(true);}
     Response::from_json(&result)
 }
 async fn interop_offers(req:Request,env:Env)->Result<Response>{

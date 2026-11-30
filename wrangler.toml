@@ -18,3 +18,6 @@ service = "jogjastay-hotel-service"
 binding = "DB"
 database_name = "jogjatrans-db"
 database_id = "0f30817f-8752-4c67-8864-77565c5335c0"
+
+[triggers]
+crons = ["*/2 * * * *"]

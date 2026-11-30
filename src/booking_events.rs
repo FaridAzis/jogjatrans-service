@@ -1,18 +1,29 @@
 // Read-only durable rental event feed, separately scoped from reservation APIs.
+fn booking_event_keys(env:&Env)->Option<Vec<(String,String)>>{
+    let raw=env.secret("BOOKING_EVENT_FEED_KEYS").ok()?.to_string();
+    let mut keys:Vec<(String,String)>=Vec::new();
+    for item in raw.split(',').map(str::trim).filter(|s|!s.is_empty()){
+        let (peer,key)=item.split_once(':')?;
+        let key=key.trim();
+        if !matches!(peer,"hotel"|"wisata"|"itinerary")||!(32..=256).contains(&key.len())||key.bytes().any(|b|b.is_ascii_whitespace()||b.is_ascii_control())||keys.iter().any(|(p,v)|p==peer||interop_equal(v,key)){return None;}
+        for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN","INTEROP_LOG_READ_TOKEN","INTEROP_OFFER_SIGNING_KEY","HOTEL_INTEROP_TOKEN","WISATA_INTEROP_TOKEN","BOOKING_EVENT_HOTEL_TOKEN","BOOKING_EVENT_WISATA_TOKEN","BOOKING_EVENT_ITINERARY_TOKEN"]{
+            if env.secret(name).is_ok_and(|v|interop_equal(key,&v.to_string())){return None;}
+        }
+        keys.push((peer.to_owned(),key.to_owned()));
+    }
+    if keys.is_empty(){None}else{Some(keys)}
+}
 fn booking_event_authorized(req:&Request,env:&Env)->bool{
     let Ok(Some(header))=req.headers().get("Authorization") else{return false;};
     let Some(token)=header.strip_prefix("Bearer ") else{return false;};
     if !(32..=256).contains(&token.len()){return false;}
-    let Ok(secret)=env.secret("BOOKING_EVENT_FEED_KEYS") else{return false;};
-    let raw=secret.to_string();
-    let mut keys:std::collections::HashMap<&str,&str>=std::collections::HashMap::new();
-    for item in raw.split(',').map(str::trim).filter(|s|!s.is_empty()){
-        let Some((peer,key))=item.split_once(':') else{return false;};
-        let key=key.trim();
-        if !matches!(peer,"hotel"|"wisata"|"itinerary")||!(32..=256).contains(&key.len())||keys.values().any(|v|interop_equal(v,key)){return false;}
-        if keys.insert(peer,key).is_some(){return false;}
-    }
-    keys.values().fold(false,|found,key|found|interop_equal(key,token))
+    booking_event_keys(env).is_some_and(|keys|keys.iter().fold(false,|found,(_,key)|found|interop_equal(key,token)))
+}
+async fn canonical_booking_feed_ready(env:&Env,db:&D1Database)->bool{
+    if !env.var("BOOKING_EVENT_CANONICAL_ENABLED").ok().is_some_and(|v|v.to_string()=="true")||booking_event_keys(env).is_none(){return false;}
+    let old=db.prepare("SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_outbox").first::<EventCursor>(None).await;
+    let current=db.prepare("SELECT COALESCE(MAX(sequence),0) AS cursor FROM canonical_booking_event_outbox").first::<EventCursor>(None).await;
+    matches!(old,Ok(Some(r)) if r.cursor<1_000_000_000_000)&&matches!(current,Ok(Some(r)) if r.cursor<=9_007_199_254_740_991-1_000_000_000_000)
 }
 fn booking_event_peer(req:&Request,env:&Env)->Option<String>{
  if !booking_event_authorized(req,env){return None;}
