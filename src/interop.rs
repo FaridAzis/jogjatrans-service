@@ -91,6 +91,85 @@ fn interop_key(req:&Request)->Option<String>{
     let k=req.headers().get("Idempotency-Key").ok()??;
     if (16..=100).contains(&k.len())&&k.bytes().all(|x|x.is_ascii_alphanumeric()||x==b'-'||x==b'_'){Some(k)}else{None}
 }
+fn interop_cancel_enabled(env:&Env)->bool{
+    env.var("INTEROP_CANCEL_ENABLED").ok().is_some_and(|v|v.to_string()=="true")
+}
+// Explicit provider policy required. No default monetary refund is invented.
+fn interop_refund_percent(env:&Env)->Option<i64>{
+    let v=env.var("INTEROP_CANCEL_REFUND_PERCENT").ok()?.to_string().parse::<i64>().ok()?;
+    (0..=100).contains(&v).then_some(v)
+}
+async fn interop_cancel_ready(db:&D1Database)->bool{
+    db.prepare("SELECT hold_id FROM interop_cancellations LIMIT 1").first::<Value>(None).await.is_ok()
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InteropRefundRequest { method:String, reference:String }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InteropCancelRequest { reason:String, refund:InteropRefundRequest }
+#[derive(Deserialize)]
+struct InteropCancellation { hold_id:String, fingerprint:String, refund_amount:i64, payment_state:String }
+async fn interop_cancel_lookup(db:&D1Database,partner:&str,key:&str)->Result<Option<InteropCancellation>>{
+    db.prepare("SELECT hold_id,fingerprint,refund_amount,payment_state FROM interop_cancellations WHERE partner_id=?1 AND idem_key=?2")
+        .bind(&[d1val(partner),d1val(key)])?.first::<InteropCancellation>(None).await
+}
+fn interop_cancel_result(row:InteropCancellation,id:&str,fp:&str)->Result<Response>{
+    if row.hold_id!=id||row.fingerprint!=fp{return error(409,"IDEMPOTENCY_CONFLICT","Cancellation key already used.");}
+    Response::from_json(&json!({"reservationState":"cancelled","paymentState":row.payment_state,"refundAmount":row.refund_amount}))
+}
+async fn interop_cancel(mut req:Request,env:&Env,db:&D1Database,partner:&str,old:&InteropHoldRow)->Result<Response>{
+    let Some(key)=interop_key(&req) else{return error(400,"IDEMPOTENCY_REQUIRED","Valid Idempotency-Key required.");};
+    if !req.headers().get("Content-Type")?.is_some_and(|v|v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json")){
+        return error(415,"UNSUPPORTED_MEDIA_TYPE","Use application/json.");
+    }
+    let raw=req.bytes().await?;
+    if raw.len()>MAX_BODY{return error(413,"TOO_LARGE","Request too large.");}
+    let Ok(input)=serde_json::from_slice::<InteropCancelRequest>(&raw) else{return error(400,"BAD_JSON","Invalid cancellation.");};
+    if input.reason!="customer_request"||input.refund.method!="simulated"||!(1..=64).contains(&input.refund.reference.len())||
+       !input.refund.reference.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){
+        return error(400,"BAD_JSON","Invalid cancellation.");
+    }
+    if !interop_cancel_ready(db).await{return error(503,"INTEROP_NOT_CONFIGURED","Cancellation journal missing.");}
+    let id=&old.hold_id;
+    let fp=staff_digest(&json!([input.reason,input.refund.method,input.refund.reference]).to_string());
+    if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(row,id,&fp);}
+    if !interop_cancel_enabled(env){return error(503,"INTEROP_NOT_CONFIGURED","Cancellation is not enabled.");}
+    if old.state!="reserved"{return error(409,"CANCEL_NOT_ALLOWED","Only confirmed reservations can be cancelled.");}
+    let pct=interop_refund_percent(env).unwrap_or(-1);
+    let now=now_iso();
+    // Recheck reservation, local date, original receipt, staff payment channel and ownership
+    // inside the same D1 transaction. A legacy unpaid reservation has no refund.
+    let insert=db.prepare("INSERT INTO interop_cancellations(partner_id,idem_key,hold_id,fingerprint,refund_amount,payment_state,created_at)
+      SELECT h.partner_id,?1,h.hold_id,?2,
+        CASE WHEN o.payment_status='paid' THEN h.total_price*?3/100 ELSE 0 END,
+        CASE WHEN o.payment_status='unpaid' THEN 'not_applicable'
+          WHEN ?3=100 OR (h.total_price*?3/100=h.total_price) THEN 'refunded'
+          WHEN h.total_price*?3/100>0 THEN 'partially_refunded' ELSE 'paid' END,?4
+      FROM interop_holds h JOIN rental_bookings b ON b.booking_id=h.booking_id
+      JOIN rental_booking_options o ON o.booking_id=b.booking_id
+      LEFT JOIN interop_simulated_payments p ON p.hold_id=h.hold_id
+      WHERE h.hold_id=?5 AND h.partner_id=?6 AND h.state='reserved'
+        AND b.status IN ('recorded','contacted','confirmed') AND b.start_date=h.start_date
+        AND b.start_date>date('now','+7 hours') AND b.total_price=h.total_price
+        AND ((o.payment_status='unpaid' AND p.hold_id IS NULL AND o.paid_at IS NULL AND o.paid_by IS NULL)
+          OR (o.payment_status='paid' AND o.paid_by='interop:'||h.partner_id AND o.paid_at IS NOT NULL
+              AND p.amount=h.total_price AND ?3 BETWEEN 0 AND 100))
+      ON CONFLICT DO NOTHING")
+      .bind(&[d1val(&key),d1val(&fp),d1num(pct),d1val(&now),d1val(id),d1val(partner)])?;
+    let booking=db.prepare("UPDATE rental_bookings SET status='cancelled' WHERE booking_id=?1
+      AND status IN ('recorded','contacted','confirmed') AND EXISTS(SELECT 1 FROM interop_cancellations
+      WHERE partner_id=?2 AND idem_key=?3 AND hold_id=?4 AND fingerprint=?5)")
+      .bind(&[d1val(&old.booking_id),d1val(partner),d1val(&key),d1val(id),d1val(&fp)])?;
+    let hold=db.prepare("UPDATE interop_holds SET state='cancelled',customer_name=NULL,customer_phone=NULL,updated_at=?1
+      WHERE hold_id=?2 AND partner_id=?3 AND state='reserved' AND EXISTS(SELECT 1 FROM interop_cancellations
+      WHERE partner_id=?3 AND idem_key=?4 AND hold_id=?2 AND fingerprint=?5)
+      AND EXISTS(SELECT 1 FROM rental_bookings WHERE booking_id=interop_holds.booking_id AND status='cancelled')")
+      .bind(&[d1val(&now),d1val(id),d1val(partner),d1val(&key),d1val(&fp)])?;
+    db.batch(vec![insert,booking,hold]).await?;
+    if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(row,id,&fp);}
+    error(409,"CANCEL_NOT_ALLOWED","Reservation or payment evidence is not eligible for cancellation.")
+}
 async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
     if interop_auth(&req,&env).is_none(){return error(401,"UNAUTHORIZED","Partner token required.");}
     if interop_signing_key(&env).is_none(){return error(503,"INTEROP_NOT_CONFIGURED","Offer signing key missing.");}
@@ -98,7 +177,9 @@ async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
     // A missing schema must fail closed rather than advertise usable holds.
     db.prepare("SELECT hold_id FROM interop_holds LIMIT 1").first::<Value>(None).await?;
     let pay=interop_payment_enabled(&env)&&db.prepare("SELECT hold_id FROM interop_simulated_payments LIMIT 1").first::<Value>(None).await.is_ok();
-    Response::from_json(&json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"optionalCustomerFields":["email"],"maxQuantity":1,"paymentSupported":pay,"paymentMode":if pay{"simulated"}else{"none"}}))
+    let mut result=json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"optionalCustomerFields":["email"],"maxQuantity":1,"paymentSupported":pay,"paymentMode":if pay{"simulated"}else{"none"}});
+    if interop_cancel_enabled(&env)&&interop_refund_percent(&env).is_some()&&interop_cancel_ready(&db).await{result["cancelSupported"]=json!(true);}
+    Response::from_json(&result)
 }
 async fn interop_offers(req:Request,env:Env)->Result<Response>{
     let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
@@ -184,6 +265,12 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
         }else{return Err(Error::RustError("Reserved hold without linked booking".into()));}
     }
     let mut result=json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher});
+    if state=="cancelled"&&interop_cancel_ready(db).await{
+        if let Some(row)=db.prepare("SELECT hold_id,fingerprint,refund_amount,payment_state FROM interop_cancellations WHERE hold_id=?1").bind(&[d1val(&r.hold_id)])?.first::<InteropCancellation>(None).await?{
+            result["paymentState"]=json!(row.payment_state);result["refundAmount"]=json!(row.refund_amount);
+            result.as_object_mut().unwrap().remove("voucher");
+        }
+    }
     if voucher.is_null(){result.as_object_mut().unwrap().remove("voucher");}
     // The receipt is persisted atomically with partner payment, and the hold lookup
     // has already been scoped to its owning partner. Do not expose the confirm key
@@ -236,6 +323,7 @@ async fn interop_action(mut req:Request,env:Env,id:&str,action:&str)->Result<Res
     if action!="get"&&interop_key(&req).is_none(){return error(400,"IDEMPOTENCY_REQUIRED","Valid Idempotency-Key required.");}
     let db=env.d1("DB")?;
     let Some(old)=interop_read(&db,&partner,id).await? else{return error(404,"NOT_FOUND","Hold not found.");};
+    if action=="cancel"{return interop_cancel(req,&env,&db,&partner,&old).await;}
     let now=now_iso();
     if action=="confirm"{
         // Optional, capability-gated simulation extension matching Wisata's confirm shape.

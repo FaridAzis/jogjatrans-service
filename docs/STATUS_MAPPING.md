@@ -44,3 +44,7 @@ Hasil GET lama `cancelled` tanpa riwayat operasi mengikuti jawaban penyedia. Sta
 Nominal refund penuh per baris berarti `paymentState=refunded`. Bila induk yang dibayar mencakup baris lain yang tetap berlaku, nominal bersih membedakan refund penuh dan sebagian atas induk. Nominal 0 pada pembatalan baris berbayar mempertahankan paid. `paymentState=failed` perlu bukti kegagalan pembayaran, sedangkan `expired` pada wire lama perlu konteks operasinya.
 
 Feed lama mengekspor status mentah dari rental_bookings beserta paymentState. Proposal kanonik memerlukan riwayat operasi hold, konfirmasi, release, kedaluwarsa, cancel dan perubahan pembayaran. [Pembaca dan penerbit feed](../src/booking_events.rs) serta trigger D1 saat ini baru menutup sebagian transisi.
+
+### Candidate incoming cancellation (flag off)
+
+`db/interop-cancellations.sql` adds an immutable-by-API refund journal without rewriting legacy `rental_booking_options`. GET reads the journal for cancelled partner holds. Legacy unpaid returns `not_applicable` and zero; paid requires a matching simulated receipt and explicit `INTEROP_CANCEL_REFUND_PERCENT` (0–100). No percentage is presumed approved. Cancellation is restricted to dates before rental start in WIB. Do not enable until policy, canonical event projection, customer-facing status and staging acceptance are complete. Original payment receipt remains historical evidence, not net payment state.

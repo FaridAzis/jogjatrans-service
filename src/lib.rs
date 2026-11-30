@@ -983,6 +983,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/interop/holds/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"get").await})
         .post_async("/api/v1/interop/holds/:id/confirm",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"confirm").await})
         .post_async("/api/v1/interop/holds/:id/release",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"release").await})
+        .post_async("/api/v1/interop/holds/:id/cancel",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"cancel").await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
         .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
             let id=ctx.param("id").map(String::as_str).unwrap_or_default();
