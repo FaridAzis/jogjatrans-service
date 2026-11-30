@@ -294,7 +294,10 @@ async fn catalogue_revision_view(env:&Env,db:&D1Database,host:&str)->Result<Resp
             revisions[peer]=json!(row.map(|r|r.cursor).unwrap_or(0));
         }
     }
-    let mut response=Response::from_json(&json!({"enabled":enabled,"revisions":revisions,"sync":booking_sync_view(env,db).await}))?;
+    let mut value=json!({"enabled":enabled,"revisions":revisions});
+    let sync=booking_sync_view(env,db).await;
+    if sync.as_object().is_some_and(|o|!o.is_empty()){value["sync"]=sync;}
+    let mut response=Response::from_json(&value)?;
     response.headers_mut().set("Cache-Control","no-store")?;
     Ok(response)
 }
