@@ -57,3 +57,19 @@ test('booking inbox rejects conflicting immutable event and rolls back whole pag
   assert.equal(db.prepare('SELECT payload FROM booking_event_inbox').get().payload,'{"status":"reserved"}');
  }finally{db.close();}
 });
+
+test('scheduler lease is scoped, durable, and excludes simultaneous pulls',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec(readFileSync('db/schema.sql','utf8'));
+  const source=readFileSync('src/booking_events.rs','utf8');
+  const sql=source.match(/db.prepare\("(INSERT INTO booking_event_sync_state[\s\S]+?RETURNING failures)"\)/)?.[1];
+  assert.ok(sql);
+  const claim=db.prepare(sql);
+  assert.equal(claim.get('staging','hotel','lease-a',1000,121000).failures,0);
+  assert.equal(claim.get('staging','hotel','lease-b',1001,121001),undefined);
+  assert.equal(claim.get('production','hotel','lease-c',1001,121001).failures,0);
+  assert.equal(claim.get('staging','hotel','lease-d',121000,241000).failures,0);
+  assert.equal(db.prepare("SELECT lease_id FROM booking_event_sync_state WHERE scope='staging'").get().lease_id,'lease-d');
+ }finally{db.close();}
+});

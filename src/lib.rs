@@ -1033,3 +1033,8 @@ mod tests {
     #[test]fn dates_validate_gregorian(){assert!(parsed_day("2028-02-29").is_some());assert!(parsed_day("2027-02-29").is_none());assert!(parsed_day("2026-13-01").is_none());}
     #[test]fn three_vehicle_modes(){assert_eq!(VEHICLES.len(),3);assert_eq!(VEHICLES[0].quota,8);}
 }
+
+#[event(scheduled)]
+pub async fn scheduled(_event:ScheduledEvent,env:Env,_ctx:ScheduleContext){
+    if scheduled_booking_events(&env).await.is_err(){console_error!("Scheduled booking event sync failed");}
+}

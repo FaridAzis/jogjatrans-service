@@ -287,3 +287,43 @@ async fn catalogue_revision_view(env:&Env,db:&D1Database,host:&str)->Result<Resp
     response.headers_mut().set("Cache-Control","no-store")?;
     Ok(response)
 }
+
+fn event_sync_delay(failures:i64)->i64{(120000i64*2i64.pow(failures.clamp(0,3) as u32)).min(900000)}
+#[derive(Deserialize)]
+struct EventSyncClaim{failures:i64}
+async fn scheduled_booking_events(env:&Env)->Result<()>{
+    if !env.var("BOOKING_EVENT_SYNC_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Ok(());}
+    let scope=env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).unwrap_or_default();
+    if !matches!(scope.as_str(),"staging"|"production"){return Ok(());}
+    let db=env.d1("DB")?;
+    for peer in ["hotel","wisata"]{
+        let Ok(secret)=env.secret(&format!("BOOKING_EVENT_{}_TOKEN",peer.to_ascii_uppercase())) else{continue;};
+        let token=secret.to_string();
+        if !(32..=256).contains(&token.len())||token.bytes().any(|b|b.is_ascii_whitespace()||b.is_ascii_control()){continue;}
+        let at=interop_now();let lease=Uuid::new_v4().to_string();
+        let claim=db.prepare("INSERT INTO booking_event_sync_state(scope,provider,lease_id,last_attempt_ms,next_attempt_ms)
+          VALUES(?1,?2,?3,?4,?5) ON CONFLICT(scope,provider) DO UPDATE SET lease_id=excluded.lease_id,last_attempt_ms=excluded.last_attempt_ms,next_attempt_ms=excluded.next_attempt_ms
+          WHERE booking_event_sync_state.next_attempt_ms<=?4 RETURNING failures")
+          .bind(&[d1val(&scope),d1val(peer),d1val(&lease),d1num(at),d1num(at+120000)])?.first::<EventSyncClaim>(None).await?;
+        let Some(claim)=claim else{continue;};
+        let result=pull_peer_events(env,&db,&scope,peer,"",false).await.unwrap_or_else(|_|json!({"status":"unavailable"}));
+        let ok=result["status"].as_str()==Some("ok");
+        let failures=if ok{0}else{(claim.failures+1).min(30)};
+        let state=if ok{if result["hasMore"].as_bool()==Some(true){"lagging"}else{"current"}}else{"failed"};
+        let finished=interop_now();
+        db.prepare("UPDATE booking_event_sync_state SET failures=?1,next_attempt_ms=?2,lease_id=NULL,
+          last_success_ms=CASE WHEN ?3=1 THEN ?4 ELSE last_success_ms END,sync_state=?5
+          WHERE scope=?6 AND provider=?7 AND lease_id=?8")
+          .bind(&[d1num(failures),d1num(finished+event_sync_delay(failures)),d1num(if ok{1}else{0}),d1num(finished),d1val(state),d1val(&scope),d1val(peer),d1val(&lease)])?.run().await?;
+    }
+    Ok(())
+}
+#[cfg(test)]
+#[test]
+fn event_sync_delay_capped(){
+    assert_eq!(event_sync_delay(0),120000);
+    assert_eq!(event_sync_delay(1),240000);
+    assert_eq!(event_sync_delay(2),480000);
+    assert_eq!(event_sync_delay(3),900000);
+    assert_eq!(event_sync_delay(30),900000);
+}
