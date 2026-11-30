@@ -160,7 +160,8 @@ async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_h
     let mut statements=Vec::new();
     for e in &events{
         let seq=e["sequence"].as_i64().unwrap_or_default();
-        let conflict=if catalog{"DO UPDATE SET payload=excluded.payload"}else{"DO NOTHING"};
+        // A conflicting concurrent replay violates the NOT NULL constraint and rolls back the page.
+        let conflict="DO UPDATE SET payload=CASE WHEN payload=excluded.payload THEN payload ELSE NULL END";
         statements.push(db.prepare(&format!("INSERT INTO {table}(scope,provider,sequence,payload) VALUES(?1,?2,?3,?4) ON CONFLICT(scope,provider,sequence) {conflict}"))
             .bind(&[d1val(scope),d1val(peer),d1num(seq),d1val(&e.to_string())])?);
     }
