@@ -1,0 +1,96 @@
+name: PM030 isolated transport candidate and Wisata outbound pairing
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-wisata-outbound.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 151074b1c20a108dc64e42efc8cffe656ebdc832
+          path: transport
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build reviewed candidate without deployment credentials
+        run: |
+          set -euo pipefail
+          test "$(git -C transport rev-parse HEAD)" = 151074b1c20a108dc64e42efc8cffe656ebdc832
+          cargo install worker-build --version 0.8.7 --locked
+          (cd transport && npm install --no-audit --no-fund && worker-build --release)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-trans-build
+          path: transport/build
+          if-no-files-found: error
+          retention-days: 1
+  pair:
+    needs: build
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: release-ops
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 151074b1c20a108dc64e42efc8cffe656ebdc832
+          path: transport
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: reviewed-trans-build
+          path: transport/build
+      - name: Require owner review and pinned successful CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/';
+          async function get(p){const r=await fetch(root+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          const a=await get(process.env.RUN_ID+'/approvals');
+          assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')),'Owner approval required');
+          for(const id of [46425314985,46425304720]){const r=await get(id);assert.equal(r.head_sha,'151074b1c20a108dc64e42efc8cffe656ebdc832');assert.equal(r.conclusion,'success');}
+          const prior=await get('46423788899');assert.equal(prior.conclusion,'success');assert.equal(prior.head_sha,'14850222588d9a3c72db2e9a73f0109cb7550c6e');
+          JS
+      - name: Prepare pinned runtime before credentials are exposed
+        run: |
+          set -euo pipefail
+          test "$(git -C transport rev-parse HEAD)" = 151074b1c20a108dc64e42efc8cffe656ebdc832
+          test -f transport/build/worker/shim.mjs
+          (cd transport && npm install --no-audit --no-fund)
+          node --check release-ops/ops/pm030-wisata-outbound.mjs
+      - name: Deploy isolated candidate and create only absent Wisata pair
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: node release-ops/ops/pm030-wisata-outbound.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-wisata-outbound-evidence
+          path: pm030-wisata-outbound-evidence.json
+          if-no-files-found: warn
+          retention-days: 7
