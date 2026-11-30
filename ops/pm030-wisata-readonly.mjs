@@ -72,7 +72,27 @@ try{
  const current=did(await dep(HOST));assert.ok([OLD,created].includes(current),'Unrelated staging deployment changed; stop');
  if(current===OLD)await api('/v2/deployments/'+created+'/aliases','POST',{alias:HOST});
  await waitAlias(created);await ready();
- const cap=await probe('/api/v1/interop/capabilities',qa);assert.equal(cap.status,200);assert.equal(cap.body?.provider,'wisata');assert.equal(cap.body?.durableStorage,true);assert.notEqual(cap.body?.bookingEvents,true);
+ // Readiness is per request/instance; a separate cold instance can still be
+ // initializing Turso. Retry only the explicit staging initialization 503,
+ // respecting the application's 30-second cooldown. Other errors fail closed.
+ evidence.warmup=[];
+ async function warm(path,label){
+  for(let attempt=1;attempt<=5;attempt++){
+   assert.equal(did(await dep(HOST)),created,'Staging alias changed during warmup');
+   const result=await probe(path,qa);
+   const transient=result.status===503&&result.body?.code==='INTEROP_NOT_CONFIGURED'&&result.body?.message==='Staging database unavailable.';
+   evidence.warmup.push({label,attempt,status:result.status,transient});
+   console.log(JSON.stringify(evidence.warmup.at(-1)));
+   if(result.status===200)return result;
+   assert.ok(transient,'Unexpected '+label+' HTTP '+result.status);
+   if(attempt<5)await sleep(35000);
+  }
+  throw Error('Turso initialization remains unavailable: '+label);
+ }
+ const cap=await warm('/api/v1/interop/capabilities','capabilities');
+ assert.equal(cap.body?.provider,'wisata');assert.equal(cap.body?.durableStorage,true);assert.notEqual(cap.body?.bookingEvents,true);
+ const offers=await warm('/api/v1/interop/offers?startDate=2026-12-20&endDate=2026-12-22&entityType=tourist_attraction&quantity=1&limit=20','offers');
+ assert.ok(Array.isArray(offers.body?.offers)&&offers.body.offers.length>0,'No staging QA offers');
  const r=spawnSync(process.execPath,['contract/tools/interop-contract-check.mjs','--base',W,'--read-only','--entity','tourist_attraction','--start','2026-12-20'],{env:{PATH:process.env.PATH,HOME:process.env.HOME,INTEROP_PARTNER_TOKEN:qa},encoding:'utf8',timeout:150000,maxBuffer:1024*1024});
  evidence.checks=String(r.stdout??'').split('\n').filter(s=>/^(PASS|FAIL|SKIP)\s/.test(s)).map(s=>s.split(' - ')[0].trim());
  evidence.checks.forEach(s=>console.log(s));
