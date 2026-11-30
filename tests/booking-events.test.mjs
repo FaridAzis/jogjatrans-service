@@ -112,7 +112,13 @@ test('origin recovery journal is created atomically with paid transition and has
   db.exec("INSERT INTO rental_booking_options(booking_id,updated_at) VALUES('RECOVERY-QA','2026-11-30')");
   const at=Date.now();
   db.prepare("INSERT INTO rental_origin_orders(booking_id,fingerprint,reference,method,rental_total,total,state,payment_state,owner,updated_ms) VALUES('RECOVERY-QA','fp','PAY-QA','cash_on_pickup',100000,200000,'PREPARING','unpaid','owner',?)").run(at);
-  db.prepare("INSERT INTO rental_origin_items(booking_id,item_id,offer_json,state,hold_id,expires_ms) VALUES('RECOVERY-QA','line','{}','HELD','H-1',?)").run(at+900000);
+  db.prepare("INSERT INTO rental_origin_items(booking_id,item_id,offer_json,state,hold_id,expires_ms) VALUES('RECOVERY-QA','line','{\"total_price\":100000}','HELD','H-1',?)").run(at+900000);
+  db.exec("CREATE TRIGGER qa_reject_paid AFTER UPDATE OF payment_state ON rental_origin_orders WHEN NEW.payment_state='paid' BEGIN SELECT RAISE(ABORT,'fixture failure'); END;");
+  assert.throws(()=>db.exec("UPDATE rental_origin_orders SET state='PAID_CONFIRMING',payment_state='paid'"));
+  assert.equal(db.prepare("SELECT payment_state FROM rental_origin_orders").get().payment_state,'unpaid');
+  assert.equal(db.prepare("SELECT payment_status FROM rental_booking_options").get().payment_status,'unpaid');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM rental_origin_recovery").get().n,0);
+  db.exec("DROP TRIGGER qa_reject_paid");
   db.exec("BEGIN; UPDATE rental_origin_orders SET state='PAID_CONFIRMING',payment_state='paid'; ROLLBACK;");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM rental_origin_recovery").get().n,0);
   db.exec("UPDATE rental_origin_orders SET state='PAID_CONFIRMING',payment_state='paid'");

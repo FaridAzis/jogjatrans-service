@@ -146,6 +146,7 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
   }else{if r.fingerprint!=fingerprint{return Err(Failure::Rejected(409,"IDEMPOTENCY_CONFLICT".into()));}return origin_view(db,id).await;}
  }else if from.is_some(){return Err(Failure::Rejected(409,"REVIEW_NOT_ELIGIBLE".into()));}
  if origin_review_enabled(env)&&!origin_review_ready(db).await{return Err(Failure::NotReady);}
+ if db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name='rental_origin_pay_v3'").first::<Value>(None).await.map_err(origin_err)?.is_none(){return Err(Failure::NotReady);}
  // New baskets only: existing orders must still be recoverable and replayable.
  if [Partner::Hotel,Partner::Wisata].iter().any(|p|input.addons.iter().filter(|x|x.provider==*p).count()>3){return Err(Failure::InvalidInput);}
  if !origin_enabled(env)||!matches!(b.status.as_str(),"recorded"|"contacted"|"confirmed"){return Err(Failure::NotReady);}
@@ -212,7 +213,7 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
   }
  }
  let paid=db.prepare("UPDATE rental_origin_orders SET payment_state='paid',state='PAID_CONFIRMING',updated_ms=?1 WHERE booking_id=?2 AND owner=?3 AND payment_state='unpaid' RETURNING *").bind(&[d1num(origin_now()),d1val(id),d1val(&owner)]).map_err(origin_err)?.first::<OriginOrder>(None).await;
- let r=match paid{Ok(Some(r))=>r,Ok(None)=>return Err(Failure::Unknown),Err(_)=>{let current=origin_load(db,id).await.map_err(origin_err)?.ok_or(Failure::Unknown)?;if current.owner.as_deref()==Some(owner.as_str())&&current.payment_state=="unpaid"{return origin_abort(db,env,host,id,&owner).await;}return Err(Failure::Unknown);}};
+ let r=match paid{Ok(Some(r))=>r,Ok(None)=>return Err(Failure::Unknown),Err(_)=>{let current=origin_load(db,id).await.map_err(origin_err)?.ok_or(Failure::Unknown)?;if current.owner.as_deref()==Some(owner.as_str())&&current.payment_state=="unpaid"{let receipt=db.prepare("SELECT payment_status FROM rental_booking_options WHERE booking_id=?1").bind(&[d1val(id)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;if receipt.is_some_and(|v|v["payment_status"]=="unpaid"){return origin_abort(db,env,host,id,&owner).await;}}return Err(Failure::Unknown);}};
  for i in origin_items(db,id).await.map_err(origin_err)?{
   let o=origin_offer(&i)?;let h=i.hold_id.as_deref().ok_or(Failure::Unknown)?;
   let c=match Client::new(env,o.partner,host){Ok(c)=>c.with_trace(origin_line_correlation(&i)),Err(_)=>{origin_change(db,id,&owner,&i,"CONFIRM_UNKNOWN",None,None,None,Some("PROVIDER_UNAVAILABLE")).await?;continue;}};
