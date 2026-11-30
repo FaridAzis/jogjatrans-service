@@ -143,7 +143,7 @@ try{
  assert.ok(doneCancel.data.addons.filter(i=>i.provider==='wisata').every(i=>i.voucherCode));
  assert.deepEqual((await cancel(cancelBody)).data,doneCancel.data);assert.equal(h.count.cancel,1);
  const cancelAll=()=>call('/api/v1/rentals/bookings/'+b.bookingId+'/origin-cancel-all',{consent:true,cancelAll:true},{'X-Booking-Token':b.accessToken});
- const complete=await cancelAll();assert.equal(complete.status,200,JSON.stringify(complete.data));assert.equal(complete.data.status,'CANCELLED');
+ const complete=await cancelAll();assert.equal(complete.status,200,JSON.stringify(complete.data));assert.equal(complete.data.status,'CANCELLED');assert.equal(complete.data.orderStatus,'cancelled');assert.equal(complete.data.order.canonical.paymentState,'partially_refunded');assert.ok(complete.data.addons.every(i=>i.canonical.reservationState==='cancelled'&&i.canonical.refundState==='done'));
  assert.equal(complete.data.order.primaryCancellation.refundAmount,Math.floor(b.totalPrice/2));
  assert.equal(complete.data.order.pendingAllocation,0);assert.equal(complete.data.order.netPaid,complete.data.order.allocatedTotal);
  assert.ok(complete.data.addons.every(i=>i.state==='CANCELLED'&&!i.voucherCode));assert.equal(h.count.cancel,1);assert.equal(w.count.cancel,2);

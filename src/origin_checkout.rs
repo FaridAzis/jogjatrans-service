@@ -33,7 +33,7 @@ pub(crate) async fn origin_public(db:&D1Database,id:&str)->worker::Result<Value>
  origin_view(db,id).await.map_err(|_|worker::Error::RustError("Origin basket unavailable".into()))
 }
 async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
- let Some(r)=origin_load(db,id).await.map_err(origin_err)? else{return Ok(json!({"status":"NONE","order":null,"addons":[]}));};
+ let Some(r)=origin_load(db,id).await.map_err(origin_err)? else{return Ok(json!({"status":"NONE","orderStatus":"draft","order":null,"addons":[]}));};
  let mut allocated=if r.payment_state=="paid"{r.rental_total}else{0};
  let refunds=origin_refunds(db,id).await?;
  let cancellations=origin_cancellations(db,id).await?;
@@ -53,10 +53,14 @@ async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
    if c.state=="done"{let amount=c.refund_amount.ok_or(Failure::Unknown)?;allocated-=amount;line["state"]=json!("CANCELLED");line["reservationState"]=json!("cancelled");line["paymentState"]=json!(c.payment_state);line["refund"]=json!({"amount":amount,"reference":c.reference});line["refundState"]=json!(if amount>0{"done"}else{"none"});line["settlementState"]=json!(if amount>0{"reversed"}else{"allocated"});line["settlementReversedAmount"]=json!(amount);line["voucherCode"]=Value::Null;line["refundEligible"]=json!(false);}
    else if c.armed!=0&&c.state=="pending_confirmation"{line["voucherCode"]=Value::Null;}
   }
+  line["canonical"]=canonical_line(&line,cancellations.iter().find(|x|x.item_id==i.item_id));
   items.push(line);
  }
  let status=if primary.as_ref().is_some_and(|p|p.state=="done"){"CANCELLED"}else if primary.as_ref().is_some_and(|p|p.state=="requested"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.armed!=0&&x.state=="pending_confirmation"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.state=="done"){"PARTIALLY_FULFILLED"}else{r.state.as_str()};
- Ok(json!({"status":status,"order":{"id":r.booking_id,"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"primaryCancellation":primary.as_ref().map(|p|json!({"state":p.state,"reference":p.reference,"refundAmount":p.refund_amount,"paymentState":p.payment_state,"errorCode":p.error_code})),"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
+ let order_status=canonical_order_status(status,&items);
+ let canonical_payment=if refunded_total>0{if refunded_total==r.total{"refunded"}else{"partially_refunded"}}else{r.payment_state.as_str()};
+ let canonical_cancel=if primary.as_ref().is_some_and(|p|p.state=="done"){"done"}else if primary.is_some()||cancellations.iter().any(|c|!matches!(c.state.as_str(),"done"|"rejected")){"requested"}else if cancellations.iter().any(|c|c.state=="done"){"done"}else if !cancellations.is_empty(){"rejected"}else{"none"};
+ Ok(json!({"status":status,"orderStatus":order_status,"order":{"id":r.booking_id,"canonical":{"orderStatus":order_status,"paymentState":canonical_payment,"settlementState":if reversed>0{Some("reversed")}else if r.payment_state=="paid"&&r.total==allocated+refunded_total{Some("allocated")}else{None},"cancellationState":canonical_cancel,"refundState":if status=="CANCEL_PENDING"{"pending"}else if refunded_total>0{"done"}else{"none"}},"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"primaryCancellation":primary.as_ref().map(|p|json!({"state":p.state,"reference":p.reference,"refundAmount":p.refund_amount,"paymentState":p.payment_state,"errorCode":p.error_code})),"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
 }
 async fn origin_change(db:&D1Database,id:&str,owner:&str,i:&OriginItem,state:&str,hold:Option<&str>,expiry:Option<i64>,voucher:Option<&str>,code:Option<&str>)->Outcome<()>{
  let opt=|x:Option<&str>|x.map(d1val).unwrap_or(JsValue::NULL);
@@ -364,4 +368,20 @@ async fn origin_cancel_all(db:&D1Database,env:&Env,host:&str,id:&str,input:Origi
  db.prepare("UPDATE rental_origin_primary_cancellations SET state='done',refund_amount=?1,payment_state=?2,error_code=NULL WHERE booking_id=?3 AND state='requested'")
  .bind(&[d1num(amount),d1val(state),d1val(id)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
  origin_view(db,id).await
+}
+
+fn canonical_order_status(state:&str,items:&[Value])->&'static str{
+ if state=="CANCELLED"{return "cancelled";}
+ if state=="CANCEL_PENDING"||(state!="PREPARING"&&items.iter().any(|i|matches!(i["state"].as_str(),Some("HOLD_UNKNOWN"|"HOLD_IN_FLIGHT"|"CONFIRM_UNKNOWN"|"CONFIRM_PENDING"|"RELEASE_UNKNOWN"|"RELEASE_PENDING"|"HELD")))){return "pending_confirmation";}
+ match state{"PARTIAL"|"PARTIALLY_FULFILLED"=>"partially_fulfilled","CONFIRMED"=>"paid","NONE"|"REVIEW_REQUIRED"=>"draft","PREPARING"=>"awaiting_payment",_=>"pending_confirmation"}
+}
+fn canonical_line(line:&Value,c:Option<&OriginCancellation>)->Value{
+ let requested=c.is_some_and(|c|!matches!(c.state.as_str(),"done"|"rejected"));
+ let unresolved=requested&&c.is_some_and(|c|c.armed!=0);
+ let reservation=if unresolved{None}else{match line["state"].as_str(){Some("CONFIRMED")=>Some("reserved"),Some("CANCELLED")=>Some("cancelled"),Some("HELD")=>Some("awaiting_payment"),_=>None}};
+ let pay=line["paymentState"].as_str().filter(|p|matches!(*p,"unpaid"|"paid"|"failed"|"refunded"|"partially_refunded"|"not_applicable"));
+ let settlement=line["settlementState"].as_str().or(if !unresolved&&line["state"]=="CONFIRMED"{Some("allocated")}else{None});
+ json!({"reservationState":reservation,"paymentState":pay,"settlementState":settlement,
+ "cancellationState":if c.is_some_and(|c|c.state=="done"){"done"}else if c.is_some_and(|c|c.state=="rejected"){"rejected"}else if requested{"requested"}else{"none"},
+ "refundState":if line["refund"]["amount"].as_i64().is_some_and(|n|n>0){"done"}else if unresolved{"pending"}else{"none"}})
 }

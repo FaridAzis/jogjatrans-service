@@ -48,3 +48,7 @@ Feed lama mengekspor status mentah dari rental_bookings beserta paymentState. Pr
 ### Candidate incoming cancellation (flag off)
 
 `db/interop-cancellations.sql` adds an immutable-by-API refund journal without rewriting legacy `rental_booking_options`. GET reads the journal for cancelled partner holds. Legacy unpaid returns `not_applicable` and zero; paid requires a matching simulated receipt and explicit `INTEROP_CANCEL_REFUND_PERCENT` (0–100). No percentage is presumed approved. Cancellation is restricted to dates before rental start in WIB. Do not enable until policy, canonical event projection, customer-facing status and staging acceptance are complete. Original payment receipt remains historical evidence, not net payment state.
+
+## Candidate runtime projection
+
+Origin responses preserve legacy fields and add orderStatus, order.canonical and addons[].canonical. Unknown reservation/payment evidence remains null; pending cancellation is not success. The revision endpoint exposes scoped syncState and timestamps when enabled; four-minute freshness is a conservative candidate threshold, not measured SLA. Approval and staging evidence remain mandatory. Primary and per-line cancellation journals now exist behind disabled-by-default flags.

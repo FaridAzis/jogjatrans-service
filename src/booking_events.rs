@@ -294,7 +294,7 @@ async fn catalogue_revision_view(env:&Env,db:&D1Database,host:&str)->Result<Resp
             revisions[peer]=json!(row.map(|r|r.cursor).unwrap_or(0));
         }
     }
-    let mut response=Response::from_json(&json!({"enabled":enabled,"revisions":revisions}))?;
+    let mut response=Response::from_json(&json!({"enabled":enabled,"revisions":revisions,"sync":booking_sync_view(env,db).await}))?;
     response.headers_mut().set("Cache-Control","no-store")?;
     Ok(response)
 }
@@ -337,4 +337,18 @@ fn event_sync_delay_capped(){
     assert_eq!(event_sync_delay(2),480000);
     assert_eq!(event_sync_delay(3),900000);
     assert_eq!(event_sync_delay(30),900000);
+}
+
+async fn booking_sync_view(env:&Env,db:&D1Database)->Value{
+ let scope=env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).unwrap_or_default();
+ if !matches!(scope.as_str(),"staging"|"production")||!env.var("BOOKING_EVENT_SYNC_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return json!({});}
+ let Ok(stmt)=db.prepare("SELECT provider,sync_state,last_attempt_ms,last_success_ms,next_attempt_ms FROM booking_event_sync_state WHERE scope=?1").bind(&[d1val(&scope)])else{return json!({});};
+ let Ok(result)=stmt.all().await else{return json!({});};
+ let Ok(rows)=result.results::<Value>()else{return json!({});};
+ let mut out=json!({});
+ for row in rows{
+  let Some(peer)=row["provider"].as_str()else{continue;};
+  let state=if row["sync_state"]=="current"&&interop_now()-row["last_success_ms"].as_i64().unwrap_or(0)>240000{"lagging"}else{row["sync_state"].as_str().unwrap_or("lagging")};
+  out[peer]=json!({"syncState":state,"lastAttemptMs":row["last_attempt_ms"],"lastSuccessMs":row["last_success_ms"],"nextAttemptMs":row["next_attempt_ms"]});
+ }out
 }
