@@ -17,8 +17,8 @@ async function fixture(p,port){
  // Exercise a mixed-version rollout through the compiled Worker and local D1.
  const contract = p === 'wisata' ? '0.3.0' : '0.2.0';
  const offers=new Map(),holds=new Map(),keys=new Map();
- const count={post:0,created:0,confirm:0,release:0,getHold:0};
- let failNextHold=!originQA&&p==='hotel',rejectNext=false,ready=true,loseConfirm=false,expireConfirm=false;
+ const count={post:0,created:0,confirm:0,release:0,getHold:0,cancel:0};
+ let failNextHold=!originQA&&p==='hotel',rejectNext=false,ready=true,loseConfirm=false,expireConfirm=false,loseCancel=false;
  function snapshot(h){
    const {offer:o}=h;
    const reserved=h.state==='reserved';
@@ -27,7 +27,7 @@ async function fixture(p,port){
    return {provider:p,entityType:entity,holdId:h.id,externalRef:h.externalRef,offerId:o.offerId,
      resourceId:o.resourceId,startDate:o.startDate,endDate:o.endDate,quantity:o.quantity,
      totalPrice:o.totalPrice,currency:'IDR',priceType:'SIMULATED',simulation:true,
-     reservationState:h.state,paymentState:reserved&&(p==='wisata'||!!h.payment)?'paid':'unpaid',...(h.payment?{payment:h.payment}:{}),
+     reservationState:h.state,paymentState:h.refund?'partially_refunded':reserved&&(p==='wisata'||!!h.payment)?'paid':'unpaid',...(h.refund?{refundAmount:h.refund.amount}:{}),...(h.payment?{payment:h.payment}:{}),
      expiresAt:p==='wisata'&&h.state!=='awaiting_payment'?null:h.expiry,voucher};
  }
  const server=createServer(async(req,res)=>{
@@ -35,7 +35,7 @@ async function fixture(p,port){
    try{
      if(req.headers.authorization!=='Bearer '+tokenFor(p))return send(401,{code:'UNAUTHORIZED'});
      const u=new URL(req.url,'http://127.0.0.1'),path=u.pathname.replace('/api/v1/interop','');
-     if(req.method==='GET'&&path==='/capabilities')return send(200,{contract,provider:p,entityTypes:[entity],holds:true,durableStorage:ready,holdTtlMinutes:15,endDateExclusive:p==='hotel',...(originQA?{paymentSupported:true,paymentMode:'simulated'}:{})});
+     if(req.method==='GET'&&path==='/capabilities')return send(200,{contract,provider:p,entityTypes:[entity],holds:true,durableStorage:ready,holdTtlMinutes:15,endDateExclusive:p==='hotel',...(originQA?{paymentSupported:true,paymentMode:'simulated',cancelSupported:true}:{})});
      if(req.method==='GET'&&path==='/offers'){
        const startDate=u.searchParams.get('startDate'),endDate=u.searchParams.get('endDate'),quantity=Number(u.searchParams.get('quantity'));
        const o={provider:p,entityType:entity,resourceId:resource,offerId:'offer-'+randomUUID(),name:p==='hotel'?'Kamar fixture':'Tiket fixture',
@@ -64,8 +64,15 @@ async function fixture(p,port){
          if(failNextHold){failNextHold=false;return send(503,{code:'UNKNOWN_FIXTURE_OUTCOME'});}
          return send(201,snapshot(h));
        }
-       const [,id,action]=path.match(/^\/holds\/([^/]+)\/(confirm|release)$/)||[];
+       const [,id,action]=path.match(/^\/holds\/([^/]+)\/(confirm|release|cancel)$/)||[];
        const h=holds.get(id);if(!h)return send(404,{code:'NOT_FOUND'});
+       if(action==='cancel'){
+         let raw='';for await(const chunk of req)raw+=chunk;
+         const body=JSON.parse(raw);assert.equal(body.reason,'customer_request');assert.equal(body.refund.method,'simulated');
+         if(h.refund){assert.equal(h.refund.key,key);assert.equal(h.refund.raw,raw);}
+         else{assert.equal(h.state,'reserved');assert.ok(h.payment);h.refund={key,raw,amount:Math.floor(h.offer.totalPrice/2)};h.state='cancelled';count.cancel++;if(loseCancel){loseCancel=false;return send(503,{code:'UNKNOWN_FIXTURE_OUTCOME'});}}
+         return send(200,{reservationState:'cancelled',paymentState:'partially_refunded',refundAmount:h.refund.amount});
+       }
        if(action==='confirm'){
          if(expireConfirm&&h.state==='awaiting_payment'){expireConfirm=false;h.state='expired';return send(409,{code:'HOLD_EXPIRED'});}
          if(h.state==='cancelled')return send(409,{code:'HOLD_RELEASED'});
@@ -82,7 +89,7 @@ async function fixture(p,port){
    }catch(e){console.error('Fixture assertion failed:',e.message);send(500,{code:'FIXTURE_FAILURE'});}
  });
  await new Promise((resolve,reject)=>server.listen(port,'127.0.0.1',resolve).on('error',reject));
- return {server,count,disable(){ready=false;},enable(){ready=true;},rejectNext(){rejectNext=true;},loseConfirm(){loseConfirm=true;},expireConfirm(){expireConfirm=true;},holds};
+ return {server,count,disable(){ready=false;},enable(){ready=true;},rejectNext(){rejectNext=true;},loseConfirm(){loseConfirm=true;},expireConfirm(){expireConfirm=true;},loseCancel(){loseCancel=true;},holds};
 }
 const h=await fixture('hotel',8790),w=await fixture('wisata',8791);
 async function call(path,body,headers={}){
@@ -122,6 +129,20 @@ try{
  const before=h.count.post+w.count.post;assert.deepEqual((await submit(b,{...payload,addons:[...payload.addons].reverse()})).data,first.data);assert.equal(h.count.post+w.count.post,before);
  assert.equal((await submit(b,{...payload,addons:payload.addons.slice(0,1)})).status,409);
  const lookup=await fetch(new URL('/api/v1/rentals/bookings/'+b.bookingId,base),{headers:{'X-Booking-Token':b.accessToken}}).then(r=>r.json());assert.equal(lookup.paymentState,'paid');assert.equal(lookup.paymentChannel,'origin_simulated');
+ const cancelledLine=first.data.addons.find(i=>i.provider==='hotel');
+ const cancel=(body,headers={})=>call('/api/v1/rentals/bookings/'+b.bookingId+'/origin-cancel',body,{'X-Booking-Token':b.accessToken,...headers});
+ const cancelBody={consent:true,itemIds:[cancelledLine.itemId]};
+ assert.equal((await cancel(cancelBody,{'X-Booking-Token':'wrong-token-long-enough'})).status,404);
+ assert.equal((await cancel({...cancelBody,consent:false})).status,400);
+ h.loseCancel();const pendingCancel=await cancel(cancelBody);
+ assert.equal(pendingCancel.status,200,JSON.stringify(pendingCancel.data));assert.equal(pendingCancel.data.status,'CANCEL_PENDING');assert.equal(pendingCancel.data.order.refundedTotal,0);
+ assert.equal(pendingCancel.data.addons.find(i=>i.itemId===cancelledLine.itemId).voucherCode,null);
+ const doneCancel=await cancel(cancelBody);assert.equal(doneCancel.status,200,JSON.stringify(doneCancel.data));assert.equal(doneCancel.data.status,'PARTIALLY_FULFILLED');
+ assert.equal(doneCancel.data.order.refundedTotal,Math.floor(cancelledLine.totalPrice/2));assert.equal(doneCancel.data.order.netPaid,doneCancel.data.order.allocatedTotal);assert.equal(doneCancel.data.order.pendingAllocation,0);
+ assert.equal(doneCancel.data.addons.find(i=>i.itemId===cancelledLine.itemId).paymentState,'partially_refunded');
+ assert.ok(doneCancel.data.addons.filter(i=>i.provider==='wisata').every(i=>i.voucherCode));
+ assert.deepEqual((await cancel(cancelBody)).data,doneCancel.data);assert.equal(h.count.cancel,1);
+ console.log('PASS actual Rust origin cancellation: lost response, same key replay, verified partial settlement, owner guard, other vouchers preserved');
  const b2=await rental(),room2=(await search(b2,'hotel')).data.offers[0],w2=(await search(b2,'wisata')).data.offers[0];w.rejectNext();
  const second=await submit(b2,{...payload,addons:[{provider:'hotel',offerKey:room2.offerKey,expectedTotalPrice:room2.totalPrice},{provider:'wisata',offerKey:w2.offerKey,expectedTotalPrice:w2.totalPrice}]});
  assert.equal(second.status,200,JSON.stringify(second.data));assert.equal(second.data.status,'REVIEW_REQUIRED');assert.equal(second.data.order.paymentState,'unpaid');assert.equal(h.count.release,1);
