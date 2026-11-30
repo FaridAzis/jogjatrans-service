@@ -153,6 +153,18 @@ print(json.dumps(statements))
   assert.deepEqual((await call(cancelPath,'POST',cancelBody,cancelKey)).data,expected);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_cancellations').first()).n,2);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,2);
+  await runtime.dispose();
+  const eventToken='local-canonical-event-test-credential-123456789';
+  options.bindings.BOOKING_EVENT_FEED_KEYS='hotel:'+eventToken;
+  options.bindings.BOOKING_EVENT_CANONICAL_ENABLED='true';
+  runtime=start();db=await runtime.getD1Database('DB');
+  const feed=async after=>{const r=await fetch(new URL('/api/v1/interop/booking-events?after='+after,await runtime.ready),{headers:{Authorization:'Bearer '+eventToken}});return {status:r.status,data:await r.json()};};
+  const canonical=await feed(1);assert.equal(canonical.status,200);assert.ok(canonical.data.events.length>0);
+  assert.ok(canonical.data.events.every(e=>e.schemaVersion==='1'&&e.sequence>1000000000000));
+  assert.ok(canonical.data.events.some(e=>e.paymentState==='partially_refunded'));
+  assert.deepEqual((await feed(canonical.data.nextCursor)).data.events,[]);
+  await runtime.dispose();options.bindings.BOOKING_EVENT_CANONICAL_ENABLED='false';runtime=start();
+  assert.equal((await feed(canonical.data.nextCursor)).status,503);
   console.log('PASS opt-in provider cancellation, explicit refund policy, legacy unpaid, stock restoration and durable replay.');
   console.log('PASS payment after reservation with same booking ID and no duplicate.');
   console.log('PASS partner simulated payment, persisted reference/amount proof on CONFIRM and GET after restart, durable replay and conflict.');

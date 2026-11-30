@@ -16,8 +16,8 @@ fn booking_event_authorized(req:&Request,env:&Env)->bool{
 }
 #[derive(Deserialize)]
 struct RentalEventRow{
-    sequence:i64,event_type:String,resource_id:String,visit_date:String,end_date:String,quantity:i64,status:String,
-    previous_date:Option<String>,previous_status:Option<String>,payment_state:String,occurred_at:String,
+    sequence:i64,event_type:String,resource_id:String,visit_date:String,end_date:Option<String>,quantity:i64,status:String,
+    previous_date:Option<String>,previous_status:Option<String>,payment_state:Option<String>,occurred_at:String,
 }
 async fn rental_booking_events(req:Request,env:Env)->Result<Response>{
     if !booking_event_authorized(&req,&env){return error(401,"UNAUTHORIZED","Booking event credential required");}
@@ -31,14 +31,25 @@ async fn rental_booking_events(req:Request,env:Env)->Result<Response>{
     }
     if !(0..=9_007_199_254_740_991).contains(&after)||!(1..=100).contains(&limit){return error(400,"INVALID_CURSOR","Invalid event cursor or page size");}
     let db=env.d1("DB")?;
-    let rows=db.prepare("SELECT * FROM booking_event_outbox WHERE sequence>?1 ORDER BY sequence LIMIT ?2")
-        .bind(&[d1num(after),d1num(limit+1)])?.all().await?.results::<RentalEventRow>()?;
-    let events:Vec<Value>=rows.iter().take(limit as usize).map(|r|json!({
-        "eventId":format!("transport:{}",r.sequence),"sequence":r.sequence,"provider":"transport","type":r.event_type,
+    const CANONICAL_BASE:i64=1_000_000_000_000;
+    let canonical=env.var("BOOKING_EVENT_CANONICAL_ENABLED").ok().is_some_and(|v|v.to_string()=="true");
+    if !canonical&&after>=CANONICAL_BASE{return error(503,"INTEROP_NOT_CONFIGURED","Canonical feed is disabled.");}
+    let rows=if canonical{
+        let old=db.prepare("SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_outbox").first::<EventCursor>(None).await?;
+        if old.is_some_and(|r|r.cursor>=CANONICAL_BASE){return error(503,"INTEROP_NOT_CONFIGURED","Legacy cursor band exhausted.");}
+        let result=db.prepare("SELECT * FROM canonical_booking_event_outbox WHERE sequence>?1 ORDER BY sequence LIMIT ?2")
+          .bind(&[d1num((after-CANONICAL_BASE).max(0)),d1num(limit+1)])?.all().await;
+        let Ok(result)=result else{return error(503,"INTEROP_NOT_CONFIGURED","Canonical event journal unavailable.");};
+        result.results::<RentalEventRow>()?
+    }else{db.prepare("SELECT * FROM booking_event_outbox WHERE sequence>?1 ORDER BY sequence LIMIT ?2")
+        .bind(&[d1num(after),d1num(limit+1)])?.all().await?.results::<RentalEventRow>()?};
+    if canonical&&rows.iter().any(|r|r.sequence>9_007_199_254_740_991-CANONICAL_BASE){return error(503,"INTEROP_NOT_CONFIGURED","Canonical cursor exhausted.");}
+    let events:Vec<Value>=rows.iter().take(limit as usize).map(|r|{let sequence=r.sequence+if canonical{CANONICAL_BASE}else{0};let mut event=json!({
+        "eventId":format!("transport:{}",sequence),"sequence":sequence,"provider":"transport","type":r.event_type,
         "resourceId":r.resource_id,"visitDate":r.visit_date,"endDate":r.end_date,"quantity":r.quantity,"status":r.status,
         "previousDate":r.previous_date,"previousStatus":r.previous_status,"paymentState":r.payment_state,"occurredAt":r.occurred_at
-    })).collect();
-    let next=rows.iter().take(limit as usize).last().map(|r|r.sequence).unwrap_or(after);
+    });if canonical{event["schemaVersion"]=json!("1");}event}).collect();
+    let next=events.last().and_then(|r|r["sequence"].as_i64()).unwrap_or(after);
     Response::from_json(&json!({"events":events,"nextCursor":next,"hasMore":rows.len()>limit as usize}))
 }
 
