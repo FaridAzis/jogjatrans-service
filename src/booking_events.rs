@@ -9,7 +9,7 @@ fn booking_event_authorized(req:&Request,env:&Env)->bool{
     for item in raw.split(',').map(str::trim).filter(|s|!s.is_empty()){
         let Some((peer,key))=item.split_once(':') else{return false;};
         let key=key.trim();
-        if !matches!(peer,"hotel"|"wisata")||!(32..=256).contains(&key.len())||keys.values().any(|v|interop_equal(v,key)){return false;}
+        if !matches!(peer,"hotel"|"wisata"|"itinerary")||!(32..=256).contains(&key.len())||keys.values().any(|v|interop_equal(v,key)){return false;}
         if keys.insert(peer,key).is_some(){return false;}
     }
     keys.values().fold(false,|found,key|found|interop_equal(key,token))
@@ -314,7 +314,7 @@ async fn scheduled_booking_events(env:&Env)->Result<()>{
         db.prepare("UPDATE booking_event_sync_state SET failures=?1,next_attempt_ms=?2,lease_id=NULL,
           last_success_ms=CASE WHEN ?3=1 THEN ?4 ELSE last_success_ms END,sync_state=?5
           WHERE scope=?6 AND provider=?7 AND lease_id=?8")
-          .bind(&[d1num(failures),d1num(finished+event_sync_delay(failures)),d1num(if ok{1}else{0}),d1num(finished),d1val(state),d1val(&scope),d1val(peer),d1val(&lease)])?.run().await?;
+          .bind(&[d1num(failures),d1num(if ok{(at/120000+1)*120000}else{finished+event_sync_delay(failures)}),d1num(if ok{1}else{0}),d1num(finished),d1val(state),d1val(&scope),d1val(peer),d1val(&lease)])?.run().await?;
     }
     Ok(())
 }
