@@ -388,3 +388,36 @@ fn canonical_line(line:&Value,c:Option<&OriginCancellation>)->Value{
  "cancellationState":if c.is_some_and(|c|c.state=="done"){"done"}else if c.is_some_and(|c|c.state=="rejected"){"rejected"}else if requested{"requested"}else{"none"},
  "refundState":if line["refund"]["amount"].as_i64().is_some_and(|n|n>0){"done"}else if unresolved{"pending"}else{"none"}})
 }
+
+
+#[derive(Deserialize)]
+struct OriginRecoveryJob { booking_id:String, deadline_ms:i64 }
+// PM: do not dispatch another hold, confirm or charge from automatic recovery.
+pub(crate) async fn scheduled_origin_recovery(env:&Env)->Outcome<()>{
+ if !env.var("RENTAL_ORIGIN_RECOVERY_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Ok(());}
+ let host=match env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).as_deref(){
+  Some("staging")=>"jogjatrans-interop-02.jogjawisata.workers.dev",
+  Some("production")=>"jogjatrans-service.jogjawisata.workers.dev",_=>return Ok(())};
+ let db=env.d1("DB").map_err(origin_err)?;
+ let at=origin_now();
+ db.prepare("UPDATE rental_origin_recovery SET state='done',lease_id=NULL WHERE state='pending' AND lease_until_ms<=?1 AND EXISTS(SELECT 1 FROM rental_origin_orders o WHERE o.booking_id=rental_origin_recovery.booking_id AND o.state='CONFIRMED' AND o.owner IS NULL)").bind(&[d1num(at)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
+ db.prepare("UPDATE rental_origin_recovery SET state='manual_required',lease_id=NULL WHERE state='pending' AND deadline_ms<=?1 AND lease_until_ms<=?1").bind(&[d1num(at)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
+ let jobs=db.prepare("SELECT booking_id,deadline_ms FROM rental_origin_recovery WHERE state='pending' AND next_attempt_ms<=?1 AND deadline_ms>?1 AND lease_until_ms<=?1 ORDER BY next_attempt_ms LIMIT 3").bind(&[d1num(at)]).map_err(origin_err)?.all().await.map_err(origin_err)?.results::<OriginRecoveryJob>().map_err(origin_err)?;
+ for job in jobs{
+  let id=&job.booking_id;let now=origin_now();let lease=super::Uuid::new_v4().to_string();
+  let claim=db.prepare("UPDATE rental_origin_recovery SET lease_id=?1,lease_until_ms=?2,attempts=attempts+1 WHERE booking_id=?3 AND state='pending' AND next_attempt_ms<=?4 AND deadline_ms>?4 AND lease_until_ms<=?4 RETURNING booking_id,deadline_ms").bind(&[d1val(&lease),d1num(now+120000),d1val(id),d1num(now)]).map_err(origin_err)?.first::<OriginRecoveryJob>(None).await.map_err(origin_err)?;
+  let Some(claim)=claim else{continue;};
+  let attempt:Outcome<bool>=async{
+   let mut view=origin_reconcile(&db,env,host,id).await?;
+   let ids:Vec<String>=view["addons"].as_array().into_iter().flatten().filter(|v|v["refundEligible"]==true).filter_map(|v|v["itemId"].as_str().map(str::to_owned)).collect();
+   for item_id in ids{
+    if origin_now()>=claim.deadline_ms{break;}
+    if let Ok(updated)=origin_refund(&db,env,host,id,OriginRefundInput{consent:true,item_ids:vec![item_id]}).await{view=updated;}
+   }
+   Ok(view["order"].is_object()&&view["order"]["processing"]==false&&view["addons"].as_array().is_some_and(|items|items.iter().all(|i|i["state"]=="CONFIRMED"||(i["state"]=="CONFIRM_FAILED"&&i["refund"].is_object()))))
+  }.await;
+  let state=if attempt.unwrap_or(false){"done"}else if origin_now()>=claim.deadline_ms{"manual_required"}else{"pending"};
+  db.prepare("UPDATE rental_origin_recovery SET state=?1,next_attempt_ms=?2,lease_id=NULL,lease_until_ms=0 WHERE booking_id=?3 AND lease_id=?4").bind(&[d1val(state),d1num((now/120000+1)*120000),d1val(id),d1val(&lease)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
+ }
+ Ok(())
+}

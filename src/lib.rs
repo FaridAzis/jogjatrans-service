@@ -1039,4 +1039,5 @@ mod tests {
 #[event(scheduled)]
 pub async fn scheduled(_event:ScheduledEvent,env:Env,_ctx:ScheduleContext){
     if scheduled_booking_events(&env).await.is_err(){console_error!("Scheduled booking event sync failed");}
+    if addon_interop::scheduled_origin_recovery(&env).await.is_err(){console_error!("Scheduled origin recovery failed");}
 }
