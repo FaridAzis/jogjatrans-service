@@ -94,11 +94,11 @@ print(json.dumps(statements))
   assert.equal(h2.status,201);const p2='holds/'+h2.data.holdId+'/confirm',pk=randomUUID();
   const pay={payment:{method:'simulated',reference:'PAY-'+randomUUID(),amount:h2.data.totalPrice}};
   assert.equal((await call(p2,'POST',{payment:{...pay.payment,amount:pay.payment.amount+1}},pk)).data.code,'INVALID_PAYMENT');
-  const result=await call(p2,'POST',pay,pk);assert.equal(result.status,200);assert.equal(result.data.reservationState,'reserved');assert.equal(result.data.paymentState,'paid');assert.deepEqual(result.data.payment,pay.payment);
+  const result=await call(p2,'POST',pay,pk);assert.equal(result.status,200);assert.equal(result.data.reservationState,'reserved');assert.equal(result.data.paymentState,'paid');assert.deepEqual({...result.data.payment,paidAt:undefined},{...pay.payment,paidAt:undefined});assert.ok(Number.isFinite(Date.parse(result.data.payment.paidAt)));
   await runtime.dispose();runtime=start();db=await runtime.getD1Database('DB');
   const restarted=await call('holds/'+h2.data.holdId);
-  assert.equal(restarted.status,200);assert.deepEqual(restarted.data.payment,pay.payment);
-  const replayPaid=await call(p2,'POST',pay,pk);assert.equal(replayPaid.data.paymentState,'paid');assert.deepEqual(replayPaid.data.payment,pay.payment);
+  assert.equal(restarted.status,200);assert.deepEqual(restarted.data.payment,result.data.payment);
+  const replayPaid=await call(p2,'POST',pay,pk);assert.equal(replayPaid.data.paymentState,'paid');assert.deepEqual(replayPaid.data.payment,result.data.payment);
   assert.equal((await call(p2,'POST',{payment:{...pay.payment,reference:'PAY-'+randomUUID()}},pk)).data.code,'IDEMPOTENCY_CONFLICT');
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,1);
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,1);
@@ -112,8 +112,8 @@ print(json.dumps(statements))
   assert.equal(paidLater.status,200);assert.equal(paidLater.data.paymentState,'paid');
   assert.equal(paidLater.data.voucher.bookingId,booked.data.voucher.bookingId);
   assert.equal(paidLater.data.voucher.paymentChannel,'partner_simulated');
-  assert.deepEqual(paidLater.data.payment,later.payment);
-  assert.deepEqual((await call('holds/'+h3.data.holdId)).data.payment,later.payment);
+  assert.deepEqual({...paidLater.data.payment,paidAt:undefined},{...later.payment,paidAt:undefined});assert.ok(Number.isFinite(Date.parse(paidLater.data.payment.paidAt)));
+  assert.deepEqual((await call('holds/'+h3.data.holdId)).data.payment,paidLater.data.payment);
   assert.equal(Object.hasOwn(paidLater.data.payment,'confirm_key'),false);
   assert.equal((await call(p3,'POST',later,lk)).data.paymentState,'paid');
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM interop_simulated_payments').first()).n,2);
@@ -139,7 +139,7 @@ print(json.dumps(statements))
   assert.equal((await call(cancelPath,'POST',cancelBody,randomUUID())).data.code,'CANCEL_NOT_ALLOWED');
   const afterCancel=await call('holds/'+h2.data.holdId);
   assert.equal(afterCancel.data.paymentState,expected.paymentState);
-  assert.equal(afterCancel.data.refundAmount,expected.refundAmount);
+  assert.equal(afterCancel.data.refundAmount,expected.refundAmount);assert.deepEqual(afterCancel.data.payment,result.data.payment);
   assert.equal(afterCancel.data.voucher,undefined);
   assert.equal((await call(query)).data.offers.find(v=>v.resourceId===offer2.resourceId).remaining,beforeCancel+1);
   const legacyOffer=(await call(query)).data.offers[0];
@@ -147,7 +147,7 @@ print(json.dumps(statements))
   assert.equal(h4.status,201);
   assert.equal((await call('holds/'+h4.data.holdId+'/confirm','POST',null,randomUUID())).data.paymentState,'unpaid');
   const legacyCancel='holds/'+h4.data.holdId+'/cancel',legacyKey=randomUUID();
-  assert.deepEqual((await call(legacyCancel,'POST',cancelBody,legacyKey)).data,{reservationState:'cancelled',paymentState:'not_applicable',refundAmount:0});
+  assert.deepEqual((await call(legacyCancel,'POST',cancelBody,legacyKey)).data,{reservationState:'cancelled',paymentState:'unpaid',refundAmount:0});
   assert.equal((await call(cancelPath,'POST',cancelBody,legacyKey)).data.code,'IDEMPOTENCY_CONFLICT');
   await runtime.dispose();runtime=start();db=await runtime.getD1Database('DB');
   assert.deepEqual((await call(cancelPath,'POST',cancelBody,cancelKey)).data,expected);

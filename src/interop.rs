@@ -83,9 +83,9 @@ struct InteropPayment { method:String, reference:String, amount:i64 }
 #[serde(deny_unknown_fields)]
 struct InteropConfirmPayment { payment:InteropPayment }
 #[derive(Deserialize)]
-struct InteropPaymentReceipt { reference:String, amount:i64, confirm_key:String }
+struct InteropPaymentReceipt { reference:String, amount:i64, confirm_key:String, created_at:String }
 async fn interop_payment_receipt(db:&D1Database,id:&str)->Result<Option<InteropPaymentReceipt>>{
-    db.prepare("SELECT reference,amount,confirm_key FROM interop_simulated_payments WHERE hold_id=?1").bind(&[d1val(id)])?.first::<InteropPaymentReceipt>(None).await
+    db.prepare("SELECT reference,amount,confirm_key,created_at FROM interop_simulated_payments WHERE hold_id=?1").bind(&[d1val(id)])?.first::<InteropPaymentReceipt>(None).await
 }
 fn interop_key(req:&Request)->Option<String>{
     let k=req.headers().get("Idempotency-Key").ok()??;
@@ -114,9 +114,16 @@ async fn interop_cancel_lookup(db:&D1Database,partner:&str,key:&str)->Result<Opt
     db.prepare("SELECT hold_id,fingerprint,refund_amount,payment_state FROM interop_cancellations WHERE partner_id=?1 AND idem_key=?2")
         .bind(&[d1val(partner),d1val(key)])?.first::<InteropCancellation>(None).await
 }
-fn interop_cancel_result(row:InteropCancellation,id:&str,fp:&str)->Result<Response>{
+async fn cancel_wire_state(db:&D1Database,row:&InteropCancellation)->String{
+ if row.payment_state!="not_applicable"{return row.payment_state.clone();}
+ match db.prepare("SELECT payment_state FROM interop_cancel_wire WHERE hold_id=?1").bind(&[d1val(&row.hold_id)]){
+  Ok(stmt)=>stmt.first::<Value>(None).await.ok().flatten().and_then(|v|v["payment_state"].as_str().map(str::to_owned)).unwrap_or_else(||row.payment_state.clone()),
+  Err(_)=>row.payment_state.clone(),
+ }
+}
+async fn interop_cancel_result(db:&D1Database,row:InteropCancellation,id:&str,fp:&str)->Result<Response>{
     if row.hold_id!=id||row.fingerprint!=fp{return error(409,"IDEMPOTENCY_CONFLICT","Cancellation key already used.");}
-    Response::from_json(&json!({"reservationState":"cancelled","paymentState":row.payment_state,"refundAmount":row.refund_amount}))
+    Response::from_json(&json!({"reservationState":"cancelled","paymentState":cancel_wire_state(db,&row).await,"refundAmount":row.refund_amount}))
 }
 async fn interop_cancel(mut req:Request,env:&Env,db:&D1Database,partner:&str,old:&InteropHoldRow)->Result<Response>{
     let Some(key)=interop_key(&req) else{return error(400,"IDEMPOTENCY_REQUIRED","Valid Idempotency-Key required.");};
@@ -133,7 +140,8 @@ async fn interop_cancel(mut req:Request,env:&Env,db:&D1Database,partner:&str,old
     if !interop_cancel_ready(db).await{return error(503,"INTEROP_NOT_CONFIGURED","Cancellation journal missing.");}
     let id=&old.hold_id;
     let fp=staff_digest(&json!([input.reason,input.refund.method,input.refund.reference]).to_string());
-    if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(row,id,&fp);}
+    if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(db,row,id,&fp).await;}
+    if db.prepare("SELECT hold_id FROM interop_cancel_wire LIMIT 1").first::<Value>(None).await.is_err(){return error(503,"INTEROP_NOT_CONFIGURED","Cancellation wire migration missing.");}
     if !interop_cancel_enabled(env){return error(503,"INTEROP_NOT_CONFIGURED","Cancellation is not enabled.");}
     if old.state!="reserved"{return error(409,"CANCEL_NOT_ALLOWED","Only confirmed reservations can be cancelled.");}
     let pct=interop_refund_percent(env).unwrap_or(-1);
@@ -167,7 +175,7 @@ async fn interop_cancel(mut req:Request,env:&Env,db:&D1Database,partner:&str,old
       AND EXISTS(SELECT 1 FROM rental_bookings WHERE booking_id=interop_holds.booking_id AND status='cancelled')")
       .bind(&[d1val(&now),d1val(id),d1val(partner),d1val(&key),d1val(&fp)])?;
     db.batch(vec![insert,booking,hold]).await?;
-    if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(row,id,&fp);}
+    if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(db,row,id,&fp).await;}
     error(409,"CANCEL_NOT_ALLOWED","Reservation or payment evidence is not eligible for cancellation.")
 }
 async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
@@ -265,9 +273,11 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
         }else{return Err(Error::RustError("Reserved hold without linked booking".into()));}
     }
     let mut result=json!({"holdId":r.hold_id,"externalRef":r.external_ref,"offerId":r.offer_id,"provider":"transport","resourceId":r.vehicle_id,"startDate":r.start_date,"endDate":r.end_date,"withDriver":r.with_driver==1,"totalPrice":r.total_price,"currency":"IDR","priceType":"SIMULATED","simulation":true,"reservationState":state,"paymentState":payment,"fulfillmentState":fulfillment,"expiresAt":interop_iso(r.expires_at_ms),"voucher":voucher});
+    let mut cancelled_paid=false;
     if state=="cancelled"&&interop_cancel_ready(db).await{
         if let Some(row)=db.prepare("SELECT hold_id,fingerprint,refund_amount,payment_state FROM interop_cancellations WHERE hold_id=?1").bind(&[d1val(&r.hold_id)])?.first::<InteropCancellation>(None).await?{
-            result["paymentState"]=json!(row.payment_state);result["refundAmount"]=json!(row.refund_amount);
+            cancelled_paid=matches!(row.payment_state.as_str(),"paid"|"refunded"|"partially_refunded");
+            result["paymentState"]=json!(cancel_wire_state(db,&row).await);result["refundAmount"]=json!(row.refund_amount);
             result.as_object_mut().unwrap().remove("voucher");
         }
     }
@@ -275,11 +285,11 @@ async fn interop_value(db:&D1Database,r:&InteropHoldRow)->Result<Value>{
     // The receipt is persisted atomically with partner payment, and the hold lookup
     // has already been scoped to its owning partner. Do not expose the confirm key
     // or invent a receipt for staff payments / unpaid reservations.
-    if state=="reserved"&&payment=="paid"{
+    if state=="reserved"&&payment=="paid"||cancelled_paid{
         if let Some(receipt)=interop_payment_receipt(db,&r.hold_id).await?{
             if receipt.amount!=r.total_price{return Err(Error::RustError("Payment receipt amount mismatch".into()));}
-            result["payment"]=json!({"method":"simulated","reference":receipt.reference,"amount":receipt.amount});
-        }
+            result["payment"]=json!({"method":"simulated","reference":receipt.reference,"amount":receipt.amount,"paidAt":receipt.created_at});
+        }else if cancelled_paid{return Err(Error::RustError("Cancelled paid reservation without receipt".into()));}
     }
     Ok(result)
 }
