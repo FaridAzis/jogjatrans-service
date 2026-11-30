@@ -88,6 +88,21 @@ print(json.dumps(statements))
   const stored=await db.prepare('SELECT customer_name,customer_phone FROM interop_holds WHERE hold_id=?').bind(held.data.holdId).first();
   assert.deepEqual(stored,{customer_name:null,customer_phone:null});
   assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM rental_bookings').first()).n,0);
+  // Last-unit race on a different date; disposable D1 only.
+  const raceDay=new Date(Date.now()+60*86400000).toISOString().slice(0,10);
+  const raceQuery='offers?startDate='+raceDay+'&endDate='+raceDay+'&quantity=1';
+  const raceResource=(await call(raceQuery)).data.offers[0].resourceId;
+  await db.prepare('INSERT INTO rental_stock_overrides(vehicle_id,stock,updated_at) VALUES(?,1,?)').bind(raceResource,new Date().toISOString()).run();
+  const raceOffer=(await call(raceQuery)).data.offers.find(x=>x.resourceId===raceResource);
+  assert.equal(raceOffer.remaining,1);
+  const race=await Promise.all(Array.from({length:30},()=>call('holds','POST',{offerId:raceOffer.offerId,externalRef:'race-'+randomUUID(),consent:true,customer},randomUUID())));
+  const winners=race.filter(x=>x.status===201);
+  assert.equal(winners.length,1);
+  assert.equal(race.filter(x=>x.status===409&&x.data.code==='NOT_AVAILABLE').length,29);
+  assert.ok(!(await call(raceQuery)).data.offers.some(x=>x.resourceId===raceResource));
+  assert.equal((await call('holds/'+winners[0].data.holdId+'/release','POST',null,randomUUID())).status,200);
+  assert.equal((await call(raceQuery)).data.offers.find(x=>x.resourceId===raceResource).remaining,1);
+  await db.prepare('DELETE FROM rental_stock_overrides WHERE vehicle_id=?').bind(raceResource).run();
   const cap=await call('capabilities');assert.equal(cap.data.paymentSupported,true);
   const offer2=(await call(query)).data.offers[0];
   const h2=await call('holds','POST',{offerId:offer2.offerId,externalRef:'paid-'+randomUUID(),consent:true,customer},randomUUID());
