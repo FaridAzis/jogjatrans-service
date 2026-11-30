@@ -199,7 +199,7 @@ try{
  const failed4=allAttempted.data.addons.find(x=>x.state==='CONFIRM_FAILED');
  const refund4=await call('/api/v1/rentals/bookings/'+b4.bookingId+'/origin-refund',{consent:true,itemIds:[failed4.itemId]},partialHeaders);
  assert.equal(refund4.status,200,JSON.stringify(refund4.data));
- const partialDone=await partialCancel();assert.equal(partialDone.status,200,JSON.stringify(partialDone.data));assert.equal(partialDone.data.status,'CANCELLED');assert.equal(partialDone.data.order.pendingAllocation,0);
+ const partialDone=await partialCancel();assert.equal(partialDone.status,200,JSON.stringify(partialDone.data));assert.equal(partialDone.data.status,'CANCELLED');assert.ok(!partialDone.data.order.cancelAllEligible);assert.equal(partialDone.data.order.pendingAllocation,0);
  assert.deepEqual((await partialCancel()).data,partialDone.data);
  const priceBooking=await rental(102);
  const priceOffer=(await search(priceBooking,'hotel')).data.offers[0];

@@ -90,12 +90,12 @@ async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
   if let Some(c)=cancellations.iter().find(|x|x.item_id==i.item_id){
    line["cancellationState"]=json!(c.state);line["cancellationError"]=json!(c.error_code);
    if c.state=="done"{let amount=c.refund_amount.ok_or(Failure::Unknown)?;allocated-=amount;line["state"]=json!("CANCELLED");line["reservationState"]=json!("cancelled");line["paymentState"]=json!(c.payment_state);line["refund"]=json!({"amount":amount,"reference":c.reference});line["refundState"]=json!(if amount>0{"done"}else{"none"});line["settlementState"]=json!(if amount>0{"reversed"}else{"allocated"});line["settlementReversedAmount"]=json!(amount);line["voucherCode"]=Value::Null;line["refundEligible"]=json!(false);}
-   else if c.armed!=0&&c.state=="pending_confirmation"{line["voucherCode"]=Value::Null;}
+   else if c.armed!=0&&c.state!="done"{line["voucherCode"]=Value::Null;}
   }
   line["canonical"]=canonical_line(&line,cancellations.iter().find(|x|x.item_id==i.item_id));
   items.push(line);
  }
- let status=if primary.as_ref().is_some_and(|p|p.state=="done"){"CANCELLED"}else if primary.as_ref().is_some_and(|p|p.state=="requested"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.armed!=0&&x.state=="pending_confirmation"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.state=="done"){"PARTIALLY_FULFILLED"}else{r.state.as_str()};
+ let status=if primary.as_ref().is_some_and(|p|p.state=="done"){"CANCELLED"}else if primary.as_ref().is_some_and(|p|p.state!="done"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.armed!=0&&x.state!="done"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.state=="done"){"PARTIALLY_FULFILLED"}else{r.state.as_str()};
  let order_status=canonical_order_status(status,&items);
  let canonical_payment=if refunded_total>0{if refunded_total==r.total{"refunded"}else{"partially_refunded"}}else{r.payment_state.as_str()};
  let canonical_cancel=if primary.as_ref().is_some_and(|p|p.state=="done"){"done"}else if primary.is_some()||cancellations.iter().any(|c|!matches!(c.state.as_str(),"done"|"rejected")){"requested"}else if cancellations.iter().any(|c|c.state=="done"){"done"}else if !cancellations.is_empty(){"rejected"}else{"none"};
@@ -329,6 +329,12 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
  match result{Ok(mut v)=>{
   if origin_review_enabled(&env)&&v["status"]=="REVIEW_REQUIRED"&&origin_review_ready(&db).await{
    if let Some(r)=origin_load(&db,id).await?{if origin_review_safe(&r,&origin_items(&db,id).await?){v["order"]["reviewToken"]=json!(r.reference);}}
+  }
+  if env.var("RENTAL_ORIGIN_CANCEL_ENABLED").ok().is_some_and(|x|x.to_string()=="true")&&v["status"]!="CANCELLED"&&origin_cancellation_eligible(&db,id).await.unwrap_or(false){
+   let amount=if primary_cancel_eligible(&db,id).await.unwrap_or(false){super::interop_refund_percent(&env).map(|pct|b.total_price*pct/100)}else{None};
+   v["order"]["cancelAllEligible"]=json!(amount.is_some());
+   v["order"]["primaryRefundEstimate"]=json!(amount);
+   if let Some(items)=v["addons"].as_array_mut(){for i in items{if i["state"]=="CONFIRMED"{i["cancelEligible"]=json!(true);}}}
   }
   worker::Response::from_json(&v)
  },Err(e)=>reply_error(e)}
