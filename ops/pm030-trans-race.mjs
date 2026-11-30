@@ -175,7 +175,13 @@ finally{
     for(const k of [binding,bindingB])if(b.some(x=>x.name===k))await cf(base+'/secrets/'+k,'DELETE');
     const after=await inspect('false');
     assert.deepEqual(after.filter(x=>x.type==='secret_text').map(x=>x.name).sort(),secretNames);
-    assert.equal(await probe(token),401);assert.equal(await probe(tokenB),401);
+    let stable=0;evidence.closureBatches=[];
+    for(let i=0;i<10&&stable<3;i++){
+     const r=await Promise.allSettled(Array.from({length:30},(_,n)=>probe(n%2?tokenB:token)));
+     const rejected=r.filter(x=>x.status==='fulfilled'&&x.value===401).length;
+     evidence.closureBatches.push({attempt:i+1,rejected});stable=rejected===30?stable+1:0;if(stable<3)await sleep(5000);
+    }
+    assert.equal(stable,3,'QA revocation has not converged');
     evidence.finalVersion=await active();evidence.restored=true;
    }catch(e){cleanupError??=e;}
    if(cleanupError)throw cleanupError;
