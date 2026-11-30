@@ -1,0 +1,26 @@
+name: PM030 public staging catalog six directions
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-live-catalog.yml','ops/pm030-live-catalog.mjs']
+permissions:
+  contents: read
+jobs:
+  public-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Probe only public staging catalog and readiness
+        run: |
+          node --check ops/pm030-live-catalog.mjs
+          node ops/pm030-live-catalog.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-live-catalog-evidence
+          path: pm030-live-catalog-evidence.json
+          if-no-files-found: error
+          retention-days: 7
