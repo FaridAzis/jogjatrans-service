@@ -138,7 +138,8 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
  let paid=db.prepare("UPDATE rental_origin_orders SET payment_state='paid',state='PAID_CONFIRMING',updated_ms=?1 WHERE booking_id=?2 AND owner=?3 AND payment_state='unpaid' RETURNING *").bind(&[d1num(origin_now()),d1val(id),d1val(&owner)]).map_err(origin_err)?.first::<OriginOrder>(None).await;
  let r=match paid{Ok(Some(r))=>r,Ok(None)=>return Err(Failure::Unknown),Err(_)=>{let current=origin_load(db,id).await.map_err(origin_err)?.ok_or(Failure::Unknown)?;if current.owner.as_deref()==Some(owner.as_str())&&current.payment_state=="unpaid"{return origin_abort(db,env,host,id,&owner).await;}return Err(Failure::Unknown);}};
  for i in origin_items(db,id).await.map_err(origin_err)?{
-  let o=origin_offer(&i)?;let h=i.hold_id.as_deref().ok_or(Failure::Unknown)?;let c=Client::new(env,o.partner,host)?;
+  let o=origin_offer(&i)?;let h=i.hold_id.as_deref().ok_or(Failure::Unknown)?;
+  let c=match Client::new(env,o.partner,host){Ok(c)=>c,Err(_)=>{origin_change(db,id,&owner,&i,"CONFIRM_UNKNOWN",None,None,None,Some("PROVIDER_UNAVAILABLE")).await?;continue;}};
   origin_change(db,id,&owner,&i,"CONFIRM_PENDING",None,None,None,None).await?;
   let path=format!("/holds/{h}/confirm");let body=json!({"payment":{"method":"simulated","reference":r.reference,"amount":o.total_price}});
   let mut d=c.request(Method::Post,&path,&[],Some(&origin_key(&i,"confirm")),Some(body)).await.and_then(|v|snapshot(o.partner,v,Some(h),&origin_ref(&i),&o));
@@ -146,9 +147,11 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
   if let Ok(v)=&d{if origin_paid(v,&r,&o){origin_change(db,id,&owner,&i,"CONFIRMED",None,None,v["voucher"]["code"].as_str(),None).await?;continue;}}
   let failed=d.as_ref().is_ok_and(|v|matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid");
   origin_change(db,id,&owner,&i,if failed{"CONFIRM_FAILED"}else{"CONFIRM_UNKNOWN"},None,None,None,Some("OUTCOME_UNKNOWN")).await?;
-  return origin_finish(db,id,&owner,if failed{"PARTIAL"}else{"UNKNOWN"}).await;
+  // Continue confirming remaining independent paid holds.
  }
- origin_finish(db,id,&owner,"CONFIRMED").await
+ let outcomes=origin_items(db,id).await.map_err(origin_err)?;
+ let final_state=if outcomes.iter().all(|i|i.state=="CONFIRMED"){"CONFIRMED"}else if outcomes.iter().any(|i|i.state=="CONFIRM_UNKNOWN"){"UNKNOWN"}else{"PARTIAL"};
+ origin_finish(db,id,&owner,final_state).await
 }
 async fn origin_reconcile(db:&D1Database,env:&Env,host:&str,id:&str)->Outcome<Value>{
  let Some(r)=origin_load(db,id).await.map_err(origin_err)? else{return origin_view(db,id).await;};

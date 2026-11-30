@@ -186,6 +186,13 @@ try{
  const lookup3=await call('/api/v1/rentals/lookup',{bookingId:b3.bookingId,customerPhone:'080000000000'});
  assert.equal(lookup3.status,200);assert.deepEqual(lookup3.data.originBasket,refunded.data);
  console.log('PASS Rust Worker/D1 partial refund: terminal fixture evidence, wrong amount rejected, exact refund, voucher preserved, owner guard and replay');
+ const b4=await rental(98),room4=(await search(b4,'hotel')).data.offers[0],ticket4=(await search(b4,'wisata')).data.offers[0];
+ h.expireConfirm();
+ const allAttempted=await submit(b4,{...payload,addons:[{provider:'hotel',offerKey:room4.offerKey,expectedTotalPrice:room4.totalPrice},{provider:'wisata',offerKey:ticket4.offerKey,expectedTotalPrice:ticket4.totalPrice}]});
+ assert.equal(allAttempted.status,200,JSON.stringify(allAttempted.data));
+ assert.equal(allAttempted.data.status,'PARTIAL');assert.equal(allAttempted.data.addons.find(x=>x.provider==='hotel').state,'CONFIRM_FAILED');
+ assert.equal(allAttempted.data.addons.find(x=>x.provider==='wisata').state,'CONFIRMED');
+ console.log('PASS actual Rust independent confirmation after failed paid line');
  console.log('PASS actual Rust Worker/D1 origin checkout with provider fixtures: multiple offers, one receipt, lost response GET, replay, owner guard and reverse release');
  }else{
  const b=await rental();
