@@ -25,6 +25,21 @@ function start(){
     ? {...miniflare.convertV4MiniflareOptions(options),resourcePersistencePath:state}
     : {...options,d1Persist:state});
 }
+async function runCanonical(checker,base,tokenA,tokenB,eventToken,entity){
+ const {spawn}=await import('node:child_process');
+ const origin=new URL(base);
+ assert.equal(origin.protocol,'http:');assert.equal(origin.hostname,'127.0.0.1');
+ for(const readOnly of [true,false]){
+  const args=[checker,'--base',origin.origin,'--fixture','--token',tokenA,'--token2',tokenB,'--event-token',eventToken,'--entity',entity,'--region','diy:kabupaten-sleman','--start',new Date(Date.now()+95*86400000).toISOString().slice(0,10),...(readOnly?['--read-only']:['--staging-ack',origin.origin,'--confirm'])];
+  const out=await new Promise((resolve,reject)=>{
+   const child=spawn(process.execPath,args,{stdio:['ignore','pipe','pipe']});let output='';
+   child.stdout.on('data',b=>output+=b);child.stderr.on('data',b=>output+=b);
+   child.on('error',reject);child.on('close',status=>resolve({status,output}));
+  });
+  console.log(out.output);assert.equal(out.status,0,out.output);
+  if(!readOnly)assert.match(out.output,/\b0 failed, 0 skipped\b/);
+ }
+}
 let runtime=start();
 async function call(path,method='GET',body,key){
   const res=await fetch(new URL('/api/v1/interop/'+path,await runtime.ready),{
@@ -226,6 +241,13 @@ print(json.dumps(statements))
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM rental_inventory_commitments WHERE vehicle_id=? AND start_date<=? AND end_date>=?').bind(mixedResource,mixedDay,mixedDay).first()).n,1);
   assert.ok(!(await call(mixedQuery)).data.offers.some(x=>x.resourceId===mixedResource));
   console.log('PASS direct booking versus partner hold for last unit on isolated D1.');
+  if(process.env.CANONICAL_CHECKER){
+    await runtime.dispose();
+    const second=randomSecret(),reader=randomSecret();
+    Object.assign(options.bindings,{INTEROP_PARTNER_WISATA_TOKEN:second,BOOKING_EVENT_CANONICAL_ENABLED:'true',BOOKING_EVENT_FEED_KEYS:'hotel:'+reader});
+    runtime=start();
+    await runCanonical(process.env.CANONICAL_CHECKER,String(await runtime.ready),token,second,reader,'vehicle_rental');
+  }
   console.log('PASS opt-in provider cancellation, explicit refund policy, legacy unpaid, stock restoration and durable replay.');
   console.log('PASS payment after reservation with same booking ID and no duplicate.');
   console.log('PASS partner simulated payment, persisted reference/amount proof on CONFIRM and GET after restart, durable replay and conflict.');

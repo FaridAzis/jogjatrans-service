@@ -30,6 +30,15 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Checkout exact final contract
+        uses: actions/checkout@v4
+        with:
+          repository: Sapexxx/jogjatrip-itinerary
+          ref: 2b6e8f2f830761bbcf41d06a920dc1f538a052c1
+          path: qa-canonical
+          persist-credentials: false
+      - name: Install isolated canonical checker dependencies
+        run: npm ci --prefix qa-canonical/tools --no-audit --no-fund
       - name: Check frontend and contracts
         run: |
           npm run test:frontend
@@ -55,7 +64,7 @@ jobs:
       - name: Build Cloudflare Worker (no deployment)
         run: |
           worker-build --release
-          node tests/interop-durable-smoke.mjs
+          CANONICAL_CHECKER="$PWD/qa-canonical/tools/interop-contract-check.mjs" node tests/interop-durable-smoke.mjs
       - name: Test real rental API on disposable local D1 (no production writes)
         shell: bash
         run: |
