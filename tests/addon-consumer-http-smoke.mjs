@@ -109,6 +109,12 @@ try{
  const submit=(b,body,headers={})=>call('/api/v1/rentals/bookings/'+b.bookingId+'/origin-checkout',body,{'X-Booking-Token':b.accessToken,...headers});
  assert.equal((await submit(b,payload,{'X-Booking-Token':'wrong-token-long-enough'})).status,404);
  assert.equal((await submit(b,{...payload,consent:false})).status,400);
+ const countBefore=h.count.post+w.count.post;
+ for(const provider of ['hotel','wisata']){
+   const picks=Array.from({length:4},(_,i)=>({provider,offerKey:'distinct-'+i,expectedTotalPrice:100}));
+   assert.equal((await submit(b,{...payload,addons:picks})).status,400,'four rows of one provider must be rejected');
+ }
+ assert.equal(h.count.post+w.count.post,countBefore,'oversize basket must not create holds');
  assert.equal((await direct(b,'hotel','hold',{offerKey:room.offerKey,consent:true})).status,409);
  w.loseConfirm();const first=await submit(b,payload);assert.equal(first.status,200,JSON.stringify(first.data));assert.equal(first.data.status,'CONFIRMED',JSON.stringify(first.data));
  assert.equal(first.data.order.totalPrice,b.totalPrice+room.totalPrice+ticket.totalPrice+ticket2.totalPrice);assert.equal(first.data.order.allocatedTotal,first.data.order.totalPrice);assert.equal(first.data.order.pendingAllocation,0);assert.ok(first.data.addons.every(i=>i.voucherCode&&i.paymentState==='paid'));

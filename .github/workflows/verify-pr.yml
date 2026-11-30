@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feat/crs-health-semantic
+      - feat/pm030-consumer-status
   workflow_dispatch:
 
 permissions:

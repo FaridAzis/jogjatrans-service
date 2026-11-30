@@ -80,6 +80,8 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
  if input.addons.windows(2).any(|w|w[0].provider==w[1].provider&&w[0].offer_key==w[1].offer_key){return Err(Failure::InvalidInput);}
  let fingerprint=digest(&format!("{}:{}:{}",input.method,serde_json::to_string(&input.addons).map_err(|_|Failure::InvalidInput)?,input.email.as_deref().unwrap_or("")));
  if let Some(r)=origin_load(db,id).await.map_err(origin_err)?{if r.fingerprint!=fingerprint{return Err(Failure::Rejected(409,"IDEMPOTENCY_CONFLICT".into()));}return origin_view(db,id).await;}
+ // New baskets only: existing orders must still be recoverable and replayable.
+ if [Partner::Hotel,Partner::Wisata].iter().any(|p|input.addons.iter().filter(|x|x.provider==*p).count()>3){return Err(Failure::InvalidInput);}
  if !origin_enabled(env)||!matches!(b.status.as_str(),"recorded"|"contacted"|"confirmed"){return Err(Failure::NotReady);}
  let journal=Journal::new(db);let mut offers=Vec::new();let mut total=b.total_price;
  for p in &input.addons{
