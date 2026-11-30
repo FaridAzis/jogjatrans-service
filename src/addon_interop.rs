@@ -161,6 +161,7 @@ pub(crate) struct Client<'a> {
     origin: String,
     local_fixture: bool,
     token: String,
+    trace_correlation: Option<String>,
 }
 impl<'a> Client<'a> {
     pub(crate) fn new(env: &'a Env, partner: Partner, source_host: &str) -> Outcome<Self> {
@@ -175,7 +176,10 @@ impl<'a> Client<'a> {
         }else{selected_origin(partner,source_host,&configured)?.to_string()};
         let token=env.secret(partner.token()).map_err(|_|Failure::Disabled)?.to_string();
         if token.len()<24 || token.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) { return Err(Failure::Disabled); }
-        Ok(Self{env,partner,origin,local_fixture,token})
+        Ok(Self{env,partner,origin,local_fixture,token,trace_correlation:None})
+    }
+    fn with_trace(mut self, correlation:Option<&str>)->Self{
+        self.trace_correlation=correlation.filter(|v|valid_trace_correlation(v)).map(str::to_owned);self
     }
     async fn request(&self, method: Method, suffix: &str, query: &[(&str,&str)], key: Option<&str>, body: Option<Value>) -> Outcome<Value> {
         let unknown = |_| Failure::Unknown;
@@ -184,6 +188,10 @@ impl<'a> Client<'a> {
         let mut headers=Headers::new();
         headers.set("Accept","application/json").map_err(unknown)?;
         headers.set("Authorization",&format!("Bearer {}",self.token)).map_err(unknown)?;
+        if let Some(c)=&self.trace_correlation{
+            headers.set("X-Correlation-ID",c).map_err(unknown)?;
+            headers.set("traceparent",&origin_traceparent(c,&super::Uuid::new_v4().simple().to_string()[..16])).map_err(unknown)?;
+        }
         if let Some(k)=key {
             if k.len()<16 || !valid_id(k,100) { return Err(Failure::InvalidInput); }
             headers.set("Idempotency-Key",k).map_err(unknown)?;
@@ -637,4 +645,18 @@ mod tests {
             assert_eq!(snapshot(p,d,Some("hold-1"),"JT-1",&o),Err(Failure::Unknown));
         }
     }
+}
+
+fn valid_trace_correlation(v:&str)->bool{v.starts_with("TRN-")&&(8..=56).contains(&v.len())&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')}
+fn origin_traceparent(c:&str,span:&str)->String{
+ let h=digest(&format!("interop-trace-v1:{c}"));let trace=&h[..32];
+ let trace=if trace.bytes().all(|b|b==b'0'){"00000000000000000000000000000001"}else{trace};
+ let span=if span.bytes().all(|b|b==b'0'){"0000000000000001"}else{span};
+ format!("00-{trace}-{span}-01")
+}
+#[cfg(test)]
+#[test]
+fn traceparent_uses_stable_root_and_distinct_spans(){
+ let a=origin_traceparent("TRN-RT-TEST","1234567890abcdef");let b=origin_traceparent("TRN-RT-TEST","abcdef1234567890");
+ assert_eq!(a.len(),55);assert_eq!(&a[3..35],&b[3..35]);assert_ne!(&a[36..52],&b[36..52]);assert!(valid_trace_correlation("TRN-RT-TEST"));assert!(!valid_trace_correlation("TRN-private_email@example.com"));
 }
