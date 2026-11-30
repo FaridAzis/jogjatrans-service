@@ -44,14 +44,21 @@ test('booking inbox rejects conflicting immutable event and rolls back whole pag
  try{
   db.exec(readFileSync('db/schema.sql','utf8'));
   const source=readFileSync('src/booking_events.rs','utf8');
-  const conflict=source.match(/let conflict="(DO UPDATE SET payload=CASE[^"]+)";/)?.[1];
-  assert.ok(conflict,'runtime must use atomic conflict guard');
-  const insert=db.prepare('INSERT INTO booking_event_inbox(scope,provider,sequence,payload) VALUES(?,?,?,?) ON CONFLICT(scope,provider,sequence) '+conflict);
-  const put=(seq,payload)=>insert.run('staging','hotel',seq,payload);
-  put(2,'{"status":"reserved"}');
-  put(2,'{"status":"reserved"}');
+  const insertSql=source.match(/"(INSERT INTO \{table\}[^"]+DO NOTHING RETURNING sequence)"/)?.[1];
+  const guardSql=source.match(/"(UPDATE \{table\} SET payload=CASE WHEN payload=\?4 THEN payload ELSE NULL END[^"]+)"/)?.[1];
+  assert.ok(insertSql&&guardSql,'runtime must use atomic insert and conflict guard');
+  const insert=db.prepare(insertSql.replace('{table}','booking_event_inbox'));
+  const guard=db.prepare(guardSql.replace('{table}','booking_event_inbox'));
+  const put=(seq,payload)=>{
+   const args={'1':'staging','2':'hotel','3':seq,'4':payload};
+   const stored=insert.get(args);
+   guard.run(args);
+   return stored?'stored':'duplicate_ignored';
+  };
+  assert.equal(put(2,'{"status":"reserved"}'),'stored');
+  assert.equal(put(2,'{"status":"reserved"}'),'duplicate_ignored');
   db.exec('BEGIN');
-  try{put(1,'{"status":"awaiting_payment"}');assert.throws(()=>put(2,'{"status":"cancelled"}'));db.exec('ROLLBACK');}
+  try{assert.equal(put(1,'{"status":"awaiting_payment"}'),'stored');assert.throws(()=>put(2,'{"status":"cancelled"}'));db.exec('ROLLBACK');}
   catch(e){db.exec('ROLLBACK');throw e;}
   assert.equal(db.prepare('SELECT COUNT(*) n FROM booking_event_inbox').get().n,1);
   assert.equal(db.prepare('SELECT payload FROM booking_event_inbox').get().payload,'{"status":"reserved"}');
