@@ -1,7 +1,9 @@
-# PM030 execution checkpoint — 21:55 WIB, 30 Nov 2026
+# PM030 execution checkpoint — 22:55 WIB, 30 Nov 2026
 
-- All three canonical HTTPS read-only checks: 7 PASS per provider, 4 skipped mutation/event groups per provider; no full acceptance claim.
-- Stay and Trans unpaid hold/release: run 46442229366, 14/14 each, cleaned, revoked/restored; Trans closed version 1d1872c1-10cc-4e78-a0e9-2dfa3969d605.
-- Wisata unpaid hold/release: run 46443213124, 14/14, cleaned and restored, candidate bd8bbcc2aeca30c207c98936a351c32949f9345d. Region sin1. The original stable deployment was restored, not upgraded permanently.
-- Next protected workflow: 30-way Trans last-unit race, fresh stock must equal 1, one success and 29 explicit 409 NOT_AVAILABLE, no bookings/payments, restore inventory and QA gate. No direct booking race or other provider race proven by this workflow.
-- Remaining: race tests for each provider and direct vs partner; legacy and full mutation checker; authenticated consumers/events, paid/cancel/refund and full E1–E6 (24 cells plus independence repeats), Trip operator evidence, staged release gates and 24h lag. Trans refund policy not yet established; no paid confirmation or production activation authorized.
+- All three canonical HTTPS read-only checks: 7 PASS per provider, 4 skipped groups each.
+- Unpaid hold/release: Stay and Trans 46442229366; Wisata 46443213124, 42/42 total.
+- Trans strict 30-way race 46447823243: one 201, 29 NOT_AVAILABLE; closure audit 46448762839: 12/12 PASS, both fixtures scrubbed, QA bindings/secrets absent, 90/90 invalid/anonymous requests rejected. Old ephemeral token not directly retested. Active Trans version 93ec2cf3-5fc5-443a-9393-3ad85a0aff03.
+- Stay 30-way last room race 46448762839: 11/11 PASS, one 201, 29 NOT_AVAILABLE; stock restored and QA revoked. Active Stay version 0a66c07c-67e0-48b1-a854-dfc41c5a80a1.
+- Wisata actual remote Turso loopback race 46453451737: one 201, 29 NOT_AVAILABLE, exactly one persisted hold. Restart/cleanup initially failed. Recovery run 46455359500: 10/10 PASS; scoped database release/scrub, restored quota, new process reads terminal hold, partner isolation, no local fallback. This is not HTTPS race acceptance or API release proof. Latest Wisata candidate a01d2488f3547a2e1c14f8f9b30fe8728d7f4d10; stable alias still previous version.
+- Local mixed direct/partner race evidence: Stay run 46378473554 subtest 71; Trans run 46425314985 isolated D1. Remote mixed race next; no direct booking in ordinary production. Stay staged direct unpaid fixture may leave a single terminal synthetic audit booking, no payment or actual email delivery.
+- Remaining: remote mixed races, final candidate HTTPS deployment and canonical mutations, consumer auth/events, simulated paid/cancel/refund, E1–E6 24 cells plus independence repeats, Trip operator evidence, 24h monitoring and staged release gates. Trans refund policy not established. No production activation.
