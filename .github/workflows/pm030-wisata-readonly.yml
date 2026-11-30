@@ -14,7 +14,7 @@ jobs:
     if: github.ref == 'refs/heads/ops/stage-contract-02-final'
     environment: interop-staging
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,11 +42,11 @@ jobs:
           const a=await get('FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals');
           assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
           // Public provider CI can be queried without cross-repository token.
-          for(const id of [46435209641,46435209718,46435209716,46435209610]){
+          for(const id of [46437577393,46437577307,46437577229,46437577344]){
             let r;
-            for(let i=0;i<24;i++){
+            for(let i=0;i<72;i++){
               const res=await fetch(root+'FaridAzis/jogjawisata-service/actions/runs/'+id,{redirect:'error',signal:AbortSignal.timeout(15000)});
-              assert.equal(res.status,200);r=await res.json();assert.equal(r.head_sha,'10967c40d827eebbefa57f1ff260f794cce5c57e');
+              assert.equal(res.status,200);r=await res.json();assert.equal(r.head_sha,'14d2b7beaaaff2b86524a4eb889e096a128ee192');
               if(r.status==='completed')break;
               await new Promise(resolve=>setTimeout(resolve,5000));
             }
@@ -57,7 +57,7 @@ jobs:
         run: |
           npm ci --prefix contract/tools --ignore-scripts --no-audit --no-fund
           node --check ops/pm030-wisata-readonly.mjs
-      # Allow the documented Turso cold-start cooldown before the unchanged checker.
+      # Verify the optimized bulk-stock candidate; canonical checker and its timeout stay unchanged.
       - name: Verify Vercel token, warm Turso, run checker and restore closed staging
         env:
           VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}

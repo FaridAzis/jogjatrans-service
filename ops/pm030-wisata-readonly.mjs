@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 const PID='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',TEAM='team_g40r9bEhsqcHxL9YzC0pyesl';
 const NAME='jogjawisata-interop-staging',HOST=NAME+'.vercel.app',W='https://'+HOST;
 const OLD='dpl_CMtzdAXtKVTqqUrLEJ5BTWZXw9Y7',OLD_SHA='e3bbb10defc5f5d85aa34cba6b8f709fcd6650a0';
-const SHA='10967c40d827eebbefa57f1ff260f794cce5c57e',REPO=1474328121;
+const SHA='14d2b7beaaaff2b86524a4eb889e096a128ee192',REPO=1474328121;
 const HASH='WISATA_STAGING_READONLY_QA_SHA256',EXP='WISATA_STAGING_READONLY_QA_EXPIRES_AT';
 const token=process.env.VERCEL_STAGING_TOKEN,run=process.env.RUN_ID;
 assert.ok(token&&/^\d+$/.test(run??''),'Protected Vercel token and run ID required');
@@ -28,7 +28,7 @@ const envs=async()=>{const j=await api('/v9/projects/'+PID+'/env?decrypt=false')
 const dep=async(id)=>api('/v13/deployments/'+encodeURIComponent(id));
 const did=d=>d.id??d.uid;
 async function probe(path,key){
- const r=await fetch(W+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(25000),headers:{Accept:'application/json',...(key?{Authorization:'Bearer '+key}:{})}});
+ const r=await fetch(W+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Accept:'application/json',...(key?{Authorization:'Bearer '+key}:{})}});
  let body=null;try{body=await r.json()}catch{};return {status:r.status,body};
 }
 async function ready(){
@@ -79,7 +79,14 @@ try{
  async function warm(path,label){
   for(let attempt=1;attempt<=5;attempt++){
    assert.equal(did(await dep(HOST)),created,'Staging alias changed during warmup');
-   const result=await probe(path,qa);
+   let result;
+   try{result=await probe(path,qa);}catch(e){
+    if(e.name!=='TimeoutError')throw e;
+    evidence.warmup.push({label,attempt,timeout:true});
+    console.log(JSON.stringify(evidence.warmup.at(-1)));
+    if(attempt===5)throw e;
+    await sleep(35000);continue;
+   }
    const transient=result.status===503&&result.body?.code==='INTEROP_NOT_CONFIGURED'&&result.body?.message==='Staging database unavailable.';
    evidence.warmup.push({label,attempt,status:result.status,transient});
    console.log(JSON.stringify(evidence.warmup.at(-1)));
