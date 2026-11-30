@@ -28,7 +28,7 @@ const envs=async()=>{const j=await api('/v9/projects/'+PID+'/env?decrypt=false')
 const dep=async(id)=>api('/v13/deployments/'+encodeURIComponent(id));
 const did=d=>d.id??d.uid;
 async function probe(path,key){
- const r=await fetch(W+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Accept:'application/json',...(key?{Authorization:'Bearer '+key}:{})}});
+ const r=await fetch(W+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(45000),headers:{Accept:'application/json','Cache-Control':'no-cache, no-store',Pragma:'no-cache',...(key?{Authorization:'Bearer '+key}:{})}});
  let body=null;try{body=await r.json()}catch{};return {status:r.status,body};
 }
 async function ready(){
@@ -88,10 +88,11 @@ try{
     await sleep(35000);continue;
    }
    const transient=result.status===503&&result.body?.code==='INTEROP_NOT_CONFIGURED'&&result.body?.message==='Staging database unavailable.';
-   evidence.warmup.push({label,attempt,status:result.status,transient});
+   const notDurable=label==='capabilities'&&result.status===200&&result.body?.provider==='wisata'&&result.body?.durableStorage===false;
+   evidence.warmup.push({label,attempt,status:result.status,transient,notDurable});
    console.log(JSON.stringify(evidence.warmup.at(-1)));
-   if(result.status===200)return result;
-   assert.ok(transient,'Unexpected '+label+' HTTP '+result.status);
+   if(result.status===200&&!notDurable)return result;
+   assert.ok(transient||notDurable,'Unexpected '+label+' HTTP '+result.status);
    if(attempt<5)await sleep(35000);
   }
   throw Error('Turso initialization remains unavailable: '+label);
@@ -105,6 +106,10 @@ try{
  evidence.checks.forEach(s=>console.log(s));
  assert.equal(r.status,0,'Canonical checker failed');assert.ok(evidence.checks.filter(s=>s.startsWith('PASS')).length>=7);assert.ok(!evidence.checks.some(s=>s.startsWith('FAIL')));
  evidence.result='PASS';
+}catch(e){
+ evidence.executionFailure={type:e.name??'Error',code:e.code??null,stage:e.stack?.match(/pm030-wisata-readonly\.mjs:(\d+):\d+/)?.[1]??null};
+ console.log(JSON.stringify({executionFailure:evidence.executionFailure}));
+ throw e;
 }finally{
  let cleanupError;
  try{
@@ -124,7 +129,19 @@ try{
    for(const x of found)await api('/v9/projects/'+PID+'/env/'+encodeURIComponent(x.id),'DELETE');
    assert.ok(!(await envs()).some(x=>[HASH,EXP].includes(x.key)));
    assert.equal(did(await dep(HOST)),OLD);
-   assert.equal((await probe('/api/v1/interop/capabilities',qa)).status,401);
+   // The management alias may resolve before all serving edges converge.
+   // Require three consecutive actual rejections, not just metadata.
+   evidence.rollbackProbes=[];
+   let rejected=0;
+   for(let i=0;i<24&&rejected<3;i++){
+     assert.equal(did(await dep(HOST)),OLD,'Unexpected deployment during rollback');
+     let status=null;
+     try{status=(await probe('/api/v1/interop/capabilities',qa)).status;}catch(e){if(e.name!=='TimeoutError')throw e;}
+     evidence.rollbackProbes.push(status);
+     rejected=status===401?rejected+1:0;
+     if(rejected<3)await sleep(5000);
+   }
+   assert.equal(rejected,3,'QA rejection not consistently verified after rollback');
    await ready();
    evidence.restored=true;
   }
