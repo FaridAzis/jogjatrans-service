@@ -210,6 +210,22 @@ print(json.dumps(statements))
   assert.equal((await db.prepare('SELECT COUNT(*) n FROM interop_log WHERE seq=?').bind(Number(stale)).first()).n,0);
   console.log('PASS actual Rust Worker monitor: isolated reader, correlated cancellation, cursor, CSV, 90-day retention');
 
+  // Public direct booking and partner hold must share the same last unit.
+  const mixedDay=new Date(Date.now()+75*86400000).toISOString().slice(0,10);
+  const mixedQuery='offers?startDate='+mixedDay+'&endDate='+mixedDay+'&quantity=1';
+  const mixedResource=(await call(mixedQuery)).data.offers[0].resourceId;
+  await db.prepare('INSERT INTO rental_stock_overrides(vehicle_id,stock,updated_at) VALUES(?,1,?)').bind(mixedResource,new Date().toISOString()).run();
+  const mixedOffer=(await call(mixedQuery)).data.offers.find(x=>x.resourceId===mixedResource);
+  assert.equal(mixedOffer.remaining,1);
+  const direct=async()=>{const res=await fetch(new URL('/api/v1/rentals/bookings',await runtime.ready),{
+    method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':randomUUID()},
+    body:JSON.stringify({vehicleId:mixedResource,startDate:mixedDay,endDate:mixedDay,withDriver:false,customerName:'Fixture QA',customerPhone:'0000000000',expectedTotalPrice:mixedOffer.totalPrice})});
+    return {status:res.status,data:await res.json()};};
+  const mixed=await Promise.all([direct(),call('holds','POST',{offerId:mixedOffer.offerId,externalRef:'mixed-'+randomUUID(),consent:true,customer},randomUUID())]);
+  assert.deepEqual(mixed.map(x=>x.status).sort(),[201,409],JSON.stringify(mixed));
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM rental_inventory_commitments WHERE vehicle_id=? AND start_date<=? AND end_date>=?').bind(mixedResource,mixedDay,mixedDay).first()).n,1);
+  assert.ok(!(await call(mixedQuery)).data.offers.some(x=>x.resourceId===mixedResource));
+  console.log('PASS direct booking versus partner hold for last unit on isolated D1.');
   console.log('PASS opt-in provider cancellation, explicit refund policy, legacy unpaid, stock restoration and durable replay.');
   console.log('PASS payment after reservation with same booking ID and no duplicate.');
   console.log('PASS partner simulated payment, persisted reference/amount proof on CONFIRM and GET after restart, durable replay and conflict.');
