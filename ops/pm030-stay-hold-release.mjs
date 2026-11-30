@@ -3,7 +3,7 @@
 // No confirm, cancel, real payment, migration, or existing credential access.
 import assert from 'node:assert/strict';
 import {randomBytes,createHash,randomUUID} from 'node:crypto';
-import {writeFileSync} from 'node:fs';
+import {writeFileSync,readFileSync} from 'node:fs';
 const S='jogjastay-interop-02', W='https://'+S+'.jogjawisata.workers.dev';
 const expected='0a66c07c-67e0-48b1-a854-dfc41c5a80a1';
 const account=process.env.CLOUDFLARE_ACCOUNT_ID, api=process.env.CLOUDFLARE_API_TOKEN;
@@ -35,9 +35,15 @@ async function request(path,identity,{method='GET',body,idem}={}){
  let data=null;try{data=await r.json()}catch{}return {status:r.status,data};
 }
 async function prerequisitePassed(){
- const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+prerequisite,{redirect:'error',signal:AbortSignal.timeout(15000)});
- assert.equal(r.status,200);const j=await r.json();
- assert.equal(j.name,'PM030 Wisata canonical HTTPS read-only');assert.equal(j.head_branch,'ops/stage-contract-02-final');assert.equal(j.conclusion,'success');assert.equal(j.head_sha,'76de476fb1d8fe2a1fdd530732facfb0323b7bd2');
+ // The workflow downloads the artifact from the exact pinned run using
+ // authenticated actions/download-artifact; verify it locally without a second
+ // anonymous API request, which is rate limited on shared runners.
+ assert.equal(prerequisite,'46440578707');
+ const e=JSON.parse(readFileSync('verified-wisata/pm030-wisata-readonly.json','utf8'));
+ assert.equal(e.result,'PASS');assert.equal(e.restored,true);
+ assert.equal(e.candidate,'14d2b7beaaaff2b86524a4eb889e096a128ee192');
+ assert.ok(e.deploymentRegions.includes('sin1'));
+ assert.ok(e.checks.filter(x=>x.startsWith('PASS')).length>=7&&!e.checks.some(x=>x.startsWith('FAIL')));
 }
 async function ownedRows(x){return query('SELECT h.id,h.state,h.customer_name IS NULL AND h.customer_phone IS NULL AS scrubbed FROM lodging_holds h JOIN api_clients c ON c.id=h.partner_id WHERE c.name=? AND c.token_hash=?',[x.name,x.digest]);}
 try{
