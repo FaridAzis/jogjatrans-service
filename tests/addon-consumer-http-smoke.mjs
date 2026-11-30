@@ -142,6 +142,13 @@ try{
  assert.equal(doneCancel.data.addons.find(i=>i.itemId===cancelledLine.itemId).paymentState,'partially_refunded');
  assert.ok(doneCancel.data.addons.filter(i=>i.provider==='wisata').every(i=>i.voucherCode));
  assert.deepEqual((await cancel(cancelBody)).data,doneCancel.data);assert.equal(h.count.cancel,1);
+ const cancelAll=()=>call('/api/v1/rentals/bookings/'+b.bookingId+'/origin-cancel-all',{consent:true,cancelAll:true},{'X-Booking-Token':b.accessToken});
+ const complete=await cancelAll();assert.equal(complete.status,200,JSON.stringify(complete.data));assert.equal(complete.data.status,'CANCELLED');
+ assert.equal(complete.data.order.primaryCancellation.refundAmount,Math.floor(b.totalPrice/2));
+ assert.equal(complete.data.order.pendingAllocation,0);assert.equal(complete.data.order.netPaid,complete.data.order.allocatedTotal);
+ assert.ok(complete.data.addons.every(i=>i.state==='CANCELLED'&&!i.voucherCode));assert.equal(h.count.cancel,1);assert.equal(w.count.cancel,2);
+ assert.deepEqual((await cancelAll()).data,complete.data);
+ console.log('PASS actual Rust whole basket cancellation: primary policy, verified remote evidence, replay');
  console.log('PASS actual Rust origin cancellation: lost response, same key replay, verified partial settlement, owner guard, other vouchers preserved');
  const b2=await rental(),room2=(await search(b2,'hotel')).data.offers[0],w2=(await search(b2,'wisata')).data.offers[0];w.rejectNext();
  const second=await submit(b2,{...payload,addons:[{provider:'hotel',offerKey:room2.offerKey,expectedTotalPrice:room2.totalPrice},{provider:'wisata',offerKey:w2.offerKey,expectedTotalPrice:w2.totalPrice}]});

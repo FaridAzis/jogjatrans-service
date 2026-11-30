@@ -37,7 +37,10 @@ async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
  let mut allocated=if r.payment_state=="paid"{r.rental_total}else{0};
  let refunds=origin_refunds(db,id).await?;
  let cancellations=origin_cancellations(db,id).await?;
- let reversed:i64=cancellations.iter().filter(|x|x.state=="done").map(|x|x.refund_amount.unwrap_or(0)).sum();
+ let primary=origin_primary_cancellation(db,id).await?;
+ let primary_refund=primary.as_ref().filter(|p|p.state=="done").and_then(|p|p.refund_amount).unwrap_or(0);
+ allocated-=primary_refund;
+ let reversed:i64=primary_refund+cancellations.iter().filter(|x|x.state=="done").map(|x|x.refund_amount.unwrap_or(0)).sum::<i64>();
  let refunded_total:i64=refunds.iter().map(|v|v.amount).sum::<i64>()+reversed;
  let mut items=Vec::new();
  for i in origin_items(db,id).await.map_err(origin_err)?{
@@ -52,8 +55,8 @@ async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
   }
   items.push(line);
  }
- let status=if cancellations.iter().any(|x|x.armed!=0&&x.state=="pending_confirmation"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.state=="done"){"PARTIALLY_FULFILLED"}else{r.state.as_str()};
- Ok(json!({"status":status,"order":{"id":r.booking_id,"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
+ let status=if primary.as_ref().is_some_and(|p|p.state=="done"){"CANCELLED"}else if primary.as_ref().is_some_and(|p|p.state=="requested"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.armed!=0&&x.state=="pending_confirmation"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.state=="done"){"PARTIALLY_FULFILLED"}else{r.state.as_str()};
+ Ok(json!({"status":status,"order":{"id":r.booking_id,"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"primaryCancellation":primary.as_ref().map(|p|json!({"state":p.state,"reference":p.reference,"refundAmount":p.refund_amount,"paymentState":p.payment_state,"errorCode":p.error_code})),"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
 }
 async fn origin_change(db:&D1Database,id:&str,owner:&str,i:&OriginItem,state:&str,hold:Option<&str>,expiry:Option<i64>,voucher:Option<&str>,code:Option<&str>)->Outcome<()>{
  let opt=|x:Option<&str>|x.map(d1val).unwrap_or(JsValue::NULL);
@@ -216,6 +219,12 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
  let result=match action{
  "status"=>origin_view(&db,id).await,
  "reconcile"=>origin_reconcile(&db,&env,host,id).await,
+ "cancel-all"=>{
+  if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
+  let raw=req.bytes().await?;if raw.len()>4096{return super::error(413,"TOO_LARGE","Permintaan terlalu besar.");}
+  let Ok(input)=serde_json::from_slice::<OriginCancelAllInput>(&raw) else{return reply_error(Failure::InvalidInput);};
+  origin_cancel_all(&db,&env,host,id,input).await
+ },
  "cancel"=>{
   if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
   let raw=req.bytes().await?;if raw.len()>4096{return super::error(413,"TOO_LARGE","Permintaan terlalu besar.");}
@@ -305,4 +314,54 @@ fn origin_cancel_proof_rejects_fabricated_or_legacy_refund(){
  assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":101}),100),None);
  assert_eq!(cancellation_proof(&json!({"reservationState":"reserved","paymentState":"refunded","refundAmount":100}),100),None);
  assert_eq!(cancellation_proof(&json!({"reservationState":"cancelled","paymentState":"refunded","refundAmount":50}),100),None);
+}
+
+
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct OriginCancelAllInput{consent:bool,cancel_all:bool}
+#[derive(Deserialize)]
+struct OriginPrimaryCancellation{state:String,reference:String,refund_percent:i64,refund_amount:Option<i64>,payment_state:Option<String>,error_code:Option<String>}
+async fn origin_primary_cancellation(db:&D1Database,id:&str)->Outcome<Option<OriginPrimaryCancellation>>{
+ db.prepare("SELECT * FROM rental_origin_primary_cancellations WHERE booking_id=?1").bind(&[d1val(id)]).map_err(origin_err)?.first::<OriginPrimaryCancellation>(None).await.map_err(origin_err)
+}
+async fn primary_cancel_eligible(db:&D1Database,id:&str)->Outcome<bool>{
+ let r=db.prepare("SELECT b.booking_id FROM rental_bookings b JOIN rental_origin_orders o ON o.booking_id=b.booking_id
+ JOIN rental_booking_options p ON p.booking_id=b.booking_id WHERE b.booking_id=?1
+ AND b.status IN ('recorded','contacted','confirmed') AND b.start_date>date('now','+7 hours')
+ AND b.total_price=o.rental_total AND o.payment_state='paid' AND o.state='CONFIRMED' AND o.owner IS NULL
+ AND p.payment_status='paid' AND p.paid_at IS NOT NULL AND p.paid_by='origin:'||o.reference")
+ .bind(&[d1val(id)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;
+ Ok(r.is_some())
+}
+async fn origin_cancel_all(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginCancelAllInput)->Outcome<Value>{
+ if !env.var("RENTAL_ORIGIN_CANCEL_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Err(Failure::Disabled);}
+ if !input.consent||!input.cancel_all{return Err(Failure::InvalidInput);}
+ if origin_primary_cancellation(db,id).await?.is_some_and(|p|p.state=="done"){return origin_view(db,id).await;}
+ // Use the same explicitly configured provider policy, never invent a refund rate.
+ let pct=super::interop_refund_percent(env).ok_or(Failure::NotReady)?;
+ let r=origin_load(db,id).await.map_err(origin_err)?.ok_or(Failure::NotReady)?;
+ let items=origin_items(db,id).await.map_err(origin_err)?;
+ if items.is_empty()||items.iter().any(|i|i.state!="CONFIRMED"||i.hold_id.is_none())||!primary_cancel_eligible(db,id).await?{
+  return Err(Failure::Rejected(409,"PRIMARY_CANCEL_NOT_ALLOWED".into()));
+ }
+ let reference=format!("REF-PRIMARY-{id}");
+ db.prepare("INSERT INTO rental_origin_primary_cancellations(booking_id,reference,state,refund_percent) VALUES(?1,?2,'requested',?3)
+ ON CONFLICT(booking_id) DO NOTHING").bind(&[d1val(id),d1val(&reference),d1num(pct)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
+ let journal=origin_primary_cancellation(db,id).await?.ok_or(Failure::Unknown)?;
+ if journal.state=="done"{return origin_view(db,id).await;}
+ if journal.refund_percent!=pct{return Err(Failure::Rejected(409,"PRIMARY_POLICY_CHANGED".into()));}
+ origin_cancel(db,env,host,id,OriginRefundInput{consent:true,item_ids:items.iter().map(|i|i.item_id.clone()).collect()}).await?;
+ let evidence=origin_cancellations(db,id).await?;
+ if items.iter().any(|i|!evidence.iter().any(|c|c.item_id==i.item_id&&c.state=="done")){return origin_view(db,id).await;}
+ if !primary_cancel_eligible(db,id).await?{
+  if origin_primary_cancellation(db,id).await?.is_some_and(|p|p.state=="done"){return origin_view(db,id).await;}
+  db.prepare("UPDATE rental_origin_primary_cancellations SET state='manual_required',error_code='PRIMARY_POLICY_CHANGED' WHERE booking_id=?1 AND state<>'done'").bind(&[d1val(id)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
+  return origin_view(db,id).await;
+ }
+ let amount=r.rental_total*pct/100;
+ let state=if amount==r.rental_total{"refunded"}else if amount>0{"partially_refunded"}else{"paid"};
+ db.prepare("UPDATE rental_origin_primary_cancellations SET state='done',refund_amount=?1,payment_state=?2,error_code=NULL WHERE booking_id=?3 AND state='requested'")
+ .bind(&[d1num(amount),d1val(state),d1val(id)]).map_err(origin_err)?.run().await.map_err(origin_err)?;
+ origin_view(db,id).await
 }
