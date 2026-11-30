@@ -65,6 +65,7 @@ jobs:
           LOG=$(mktemp)
           PID=
           cleanup() {
+            local rc=$?; if [ "$rc" -ne 0 ]; then tail -n 100 "$LOG" || true; fi
             if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; fi
             rm -rf "$STATE" "$CFG" "$LOG"
           }

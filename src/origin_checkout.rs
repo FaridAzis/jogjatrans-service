@@ -366,7 +366,7 @@ async fn origin_cancel(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginRef
   let h=i.hold_id.as_deref().ok_or(Failure::Unknown)?;
   let owner=uuid::Uuid::new_v4().to_string();
   let cancel_key=origin_key(i,"cancel");
-  let reference=format!("REF-{}",&i.item_id[..40]);
+  let reference=if canonical_line_id(&i.item_id){format!("REF-{}",&digest(&format!("cancel:{}",i.item_id))[..40])}else{format!("REF-{}",&i.item_id[..40])};
   let at=origin_now();
   db.prepare("INSERT INTO rental_origin_cancellations(booking_id,item_id,cancel_key,reference,state)
    SELECT ?1,?2,?3,?4,'requested' WHERE EXISTS(SELECT 1 FROM rental_origin_orders WHERE booking_id=?1 AND state='CONFIRMED' AND payment_state='paid' AND owner IS NULL) ON CONFLICT(booking_id,item_id) DO NOTHING")
