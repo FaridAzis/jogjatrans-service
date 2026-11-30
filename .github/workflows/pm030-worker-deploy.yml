@@ -2,7 +2,7 @@ name: Deploy exact PM030 candidates to isolated Cloudflare staging
 on:
   push:
     branches: [ops/stage-contract-02-final]
-    paths: ['.github/workflows/pm030-worker-deploy.yml']
+    paths: ['.github/workflows/pm030-worker-deploy.yml', 'ops/pm030-worker-deploy.mjs']
 permissions:
   contents: read
   actions: read

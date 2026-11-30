@@ -39,7 +39,21 @@ async function inspect(s,expectedVersion){
  // Unknown URL-bearing bindings are not carried into this deployment automatically.
  for(const b of bindings)if(b.type==='plain_text'){
   if(/(?:_URL|_ORIGIN)$/.test(b.name)&&!(b.name in s.vars)&&b.text)throw Error('Unexpected upstream URL binding: '+b.name);
-  if(s.vars[b.name]==='false'&&b.text!=='false')throw Error('Existing activation gate not closed: '+b.name);
+  if(s.vars[b.name]==='false'&&b.text!=='false'){
+   // Only the historical synthetic checker gate may transition from true to
+   // false during this specific staging deployment, and only once drained.
+   const legacyChecker=s.folder==='transport'&&expectedVersion===s.oldVersion&&
+     b.name==='INTEROP_STAGING_CHECKER_ENABLED'&&b.text==='true';
+   if(!legacyChecker)throw Error('Existing activation gate not closed: '+b.name);
+   assert.ok(!bindings.some(x=>['INTEROP_CHECKER_A_TOKEN','INTEROP_CHECKER_B_TOKEN'].includes(x.name)),
+     'Legacy checker credentials still installed; operator must drain/revoke them first');
+   const result=await cf('/d1/database/'+id+'/query','POST',{
+     sql:"SELECT COUNT(*) AS n FROM interop_holds WHERE partner_id IN ('checker_a','checker_b') AND (state='reserved' OR (state='awaiting_payment' AND expires_at_ms>?))",
+     params:[Date.now()]
+   });
+   assert.equal(result[0]?.results?.[0]?.n,0,'Outstanding checker reservations; operator must reconcile first');
+   console.log('PASS historical checker drained; candidate deployment will explicitly disable checker flag');
+  }
  }
  return {id,bindings};
 }
