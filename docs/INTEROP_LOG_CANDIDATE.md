@@ -1,0 +1,3 @@
+# Canonical monitor candidate
+
+Apply db/interop-log.sql before enabling INTEROP_LOG_ENABLED. GET /api/v1/interop/log supports the existing staff cookie or a distinct INTEROP_LOG_READ_TOKEN, correlationId, after (20-digit cursor), limit 1–1000 and Accept text/csv. Logs include allowlisted summaries only; expiry 90 days, prune on writes and scheduled execution. The origin client logs observed provider requests, authenticated inbound calls use persisted hold evidence, and committed event pages are logged. Unknown fields remain null; individual attempts use retry_count zero. Verify event replay action details, actual peer credentials and remote trace coverage in staging. No production changes.

@@ -49,6 +49,7 @@ jobs:
           cargo test --lib addon_interop::tests
           cargo test --lib origin_cancel_proof_rejects_fabricated_or_legacy_refund
           cargo test --lib booking_event_tests
+          cargo test --lib canonical_log_sanitization_and_trace
       - name: Install Workers build tool
         run: cargo install worker-build --version 0.8.7 --locked
       - name: Build Cloudflare Worker (no deployment)

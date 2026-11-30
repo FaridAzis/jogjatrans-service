@@ -161,7 +161,9 @@ async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_h
     let mut init=RequestInit::new();
     init.with_method(Method::Get).with_headers(headers).with_redirect(RequestRedirect::Manual);
     let request=Request::new_with_init(&format!("{origin}/api/v1/interop/{stream}?limit=50&after={cursor}"),&init)?;
+    let log_start=interop_now();
     let mut response=Fetch::Request(request).send().await?;
+    if !catalog{log_outbound(env,peer,Some("BOOKING_EVENTS"),Some(response.status_code()),log_start,&Value::Null,&Value::Null,None,None).await;}
     if response.status_code()!=200{return Ok(json!({"status":"unavailable"}));}
     if response.headers().get("Content-Length")?.and_then(|s|s.parse::<usize>().ok()).is_some_and(|s|s>128000){return Ok(json!({"status":"unavailable"}));}
     let bytes=response.bytes().await?;
@@ -177,6 +179,7 @@ async fn pull_peer_events(env:&Env,db:&D1Database,scope:&str,peer:&str,request_h
             .bind(&[d1val(scope),d1val(peer),d1num(seq),d1val(&e.to_string())])?);
     }
     if !statements.is_empty(){db.batch(statements).await?;}
+    if !catalog&&log_enabled(env){for e in &events{let data=json!({"reservationState":e["status"],"paymentState":e["paymentState"],"quantity":e["quantity"],"schemaVersion":e["schemaVersion"]});let _=log_record(db,peer,true,"EVENT_PROCESS",None,log_start,&Value::Null,&data,None,None,false,e["eventId"].as_str(),Some("stored")).await;}}
     Ok(json!({"status":"ok","received":events.len(),"nextCursor":next,"hasMore":more}))
 }
 async fn staff_booking_events(req:Request,env:Env,sync:bool,catalog:bool)->Result<Response>{

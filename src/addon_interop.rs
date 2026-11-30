@@ -182,6 +182,17 @@ impl<'a> Client<'a> {
         self.trace_correlation=correlation.filter(|v|valid_trace_correlation(v)).map(str::to_owned);self
     }
     async fn request(&self, method: Method, suffix: &str, query: &[(&str,&str)], key: Option<&str>, body: Option<Value>) -> Outcome<Value> {
+        let start=super::interop_now();
+        let before=super::log_summary(body.as_ref().unwrap_or(&Value::Null));
+        let trace=self.trace_correlation.as_deref().map(|c|origin_traceparent(c,"1111111111111111")[3..35].to_owned());
+        let op=super::log_operation(suffix,if method==Method::Post{"POST"}else{"GET"});
+        let raw=self.request_raw(method,suffix,query,key,body).await;
+        match raw{
+            Ok((status,data))=>{super::log_outbound(self.env,self.partner.name(),op,Some(status),start,&before,&data,self.trace_correlation.as_deref(),trace.as_deref()).await;response(status,data)},
+            Err(e)=>{super::log_outbound(self.env,self.partner.name(),op,None,start,&before,&Value::Null,self.trace_correlation.as_deref(),trace.as_deref()).await;Err(e)}
+        }
+    }
+    async fn request_raw(&self, method:Method,suffix:&str,query:&[(&str,&str)],key:Option<&str>,body:Option<Value>)->Outcome<(u16,Value)>{
         let unknown = |_| Failure::Unknown;
         let mut url=Url::parse(&format!("{}{}{}",self.origin,PREFIX,suffix)).map_err(|_|Failure::Unknown)?;
         for (k,v) in query { url.query_pairs_mut().append_pair(k,v); }
@@ -212,7 +223,7 @@ impl<'a> Client<'a> {
         if !kind.to_ascii_lowercase().contains("application/json") { return Err(Failure::Unknown); }
         let raw=res.bytes().await.map_err(unknown)?;
         if raw.len()>512_000 { return Err(Failure::Unknown); }
-        response(status,serde_json::from_slice(&raw).map_err(|_|Failure::Unknown)?)
+        Ok((status,serde_json::from_slice(&raw).map_err(|_|Failure::Unknown)?))
     }
     pub(crate) async fn capabilities(&self) -> Outcome<()> {
         ready(self.partner,&self.request(Method::Get,"/capabilities",&[],None,None).await?)
