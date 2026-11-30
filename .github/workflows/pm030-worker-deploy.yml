@@ -1,0 +1,86 @@
+name: Deploy exact PM030 candidates to isolated Cloudflare staging
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-worker-deploy.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: interop-staging
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: release-ops
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
+          path: hotel
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: d3e2d885ed80a44401ecabc7b5244a55c7152c7f
+          path: transport
+          persist-credentials: false
+      - name: Require actual owner approval and exact successful candidate CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(p){
+            const r=await fetch('https://api.github.com/repos/'+p,{headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'},redirect:'error'});
+            assert.equal(r.status,200);return r.json();
+          }
+          const approvals=await get('FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals');
+          assert.ok(approvals.some(a=>a.state==='approved'&&a.user?.login==='FaridAzis'&&a.environments?.some(e=>e.name==='interop-staging')),'Explicit owner review of this staging run required');
+          for(const [repo,sha,ids] of [
+            ['jogjastay-hotel-service','0ef74c6ec777c2ffbe9d3d471e50e539f15086d6',[46378473694,46378473554,46378466021]],
+            ['jogjatrans-service','d3e2d885ed80a44401ecabc7b5244a55c7152c7f',[46385227156,46385215695]]
+          ])for(const id of ids){
+            const j=await get('FaridAzis/'+repo+'/actions/runs/'+id);
+            assert.equal(j.head_sha,sha);assert.equal(j.conclusion,'success');
+          }
+          console.log('PASS exact approved candidate CI');
+          JS
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Validate pinned sources and local migrations before credentials are exposed
+        run: |
+          set -euo pipefail
+          test "$(git -C hotel rev-parse HEAD)" = 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
+          test "$(git -C transport rev-parse HEAD)" = d3e2d885ed80a44401ecabc7b5244a55c7152c7f
+          node --check release-ops/ops/pm030-worker-deploy.mjs
+          python hotel/tools/verify-migration-local.py
+          python transport/tools/verify-migration-local.py
+          (cd hotel && npm ci --no-audit --no-fund && npm run check)
+          (cd transport && npm install --no-audit --no-fund && npm run test:contract && npm run test:frontend)
+          cargo install worker-build --version 0.8.7 --locked
+          (cd transport && worker-build --release)
+      - name: Verify staging bindings, migrate and deploy with new flags disabled
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node release-ops/ops/pm030-worker-deploy.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-worker-deploy-evidence
+          path: pm030-worker-deploy-evidence.json
+          retention-days: 7
+          if-no-files-found: warn
