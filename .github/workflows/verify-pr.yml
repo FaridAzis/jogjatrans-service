@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 26c1617380ee3204e8b885c8d6ea4392f8bff4ef
+          ref: 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
           path: qa-hotel
           persist-credentials: false
       - name: Set up Node.js
@@ -119,3 +119,18 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Test checkout and outbound handoff with mocked writes
         run: node tests/addons-browser-smoke.mjs
+      - name: Verify isolated direct add-on UI
+        run: node tests/direct-addon-browser-smoke.mjs
+      - name: Verify origin checkout, review and receipt in Chromium
+        run: LOCAL_QA_ORIGIN_UI=true node tests/direct-addon-browser-smoke.mjs
+      - name: Upload synthetic candidate browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: transport-candidate-browser-fixtures
+          path: |
+            transport-origin-*.png
+            direct-addon-browser-failure.png
+            addons-browser-failure.png
+          retention-days: 7
+          if-no-files-found: warn

@@ -76,6 +76,7 @@ try{
  }
  assert.equal(await page.locator('#originItems [data-origin-remove]').count(),3);
  assert.equal(await page.locator('#originPay').isDisabled(),true);assert.equal(originWrites,0);
+ await page.screenshot({path:'transport-origin-selection.png',fullPage:true});
  await page.locator('#originEmail').fill('qa@example.test');await page.locator('#originConsent').check();
  catalogRevision=1;
  await page.locator('#originPay').click();
@@ -83,6 +84,7 @@ try{
  assert.equal(originWrites,0);assert.equal(await page.locator('#originItems [data-origin-remove]').count(),0);
  assert.equal(await page.locator('#originConsent').isChecked(),false);
  assert.equal(await page.locator('#originPay').isDisabled(),true);
+ await page.screenshot({path:'transport-origin-review.png',fullPage:true});
  searches=0;
  for(const panel of [hotel,wisata,wisata]){
    await panel.locator('[data-origin-search]').click();
@@ -93,8 +95,10 @@ try{
  await page.locator('#originPay').click();await page.getByRole('heading',{name:'Seluruh layanan terkonfirmasi'}).waitFor();
  assert.equal(originWrites,1);assert.match(await page.locator('#rentalPartnerOffers').innerText(),/PAY-ORIGIN-QA/);
  assert.match(await page.locator('#rentalPartnerOffers').innerText(),/V-QA-2/);
+ await page.screenshot({path:'transport-origin-receipt.png',fullPage:true});
  await page.goto(base+'/cek-booking');await page.locator('#lookupForm [name=bookingId]').fill('RT-AAAAAAAAAA');await page.locator('#lookupForm [name=customerPhone]').fill('080000000000');await page.locator('#lookupForm button[type=submit]').click();
  await page.getByText('Lunas (simulasi JogjaTrans)',{exact:true}).waitFor();await page.getByRole('heading',{name:'Seluruh layanan terkonfirmasi'}).waitFor();
+ await page.screenshot({path:'transport-origin-invoice.png',fullPage:true});
  assert.equal(originWrites,1);assert.deepEqual(errors,[]);console.log('PASS rental origin UI: multiple add-ons, consent, one payment, lost-response GET and read-only invoice lookup.');
  }else{
  const hotel=page.locator('[data-direct-provider="hotel"]');
