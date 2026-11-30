@@ -69,6 +69,7 @@ try{
   await sleep(5000);
  }
  assert.equal(d.readyState,'READY');assert.equal(d.name,NAME);assert.equal(d.target,'production');assert.equal(d.meta?.githubCommitSha,SHA);
+ evidence.deploymentRegions=d.regions??[];
  const current=did(await dep(HOST));assert.ok([OLD,created].includes(current),'Unrelated staging deployment changed; stop');
  if(current===OLD)await api('/v2/deployments/'+created+'/aliases','POST',{alias:HOST});
  await waitAlias(created);await ready();
@@ -93,7 +94,7 @@ try{
    console.log(JSON.stringify(evidence.warmup.at(-1)));
    if(result.status===200&&!notDurable)return result;
    assert.ok(transient||notDurable,'Unexpected '+label+' HTTP '+result.status);
-   if(attempt<5)await sleep(35000);
+   if(attempt<5)await sleep(notDurable?65000:35000);
   }
   throw Error('Turso initialization remains unavailable: '+label);
  }

@@ -2,7 +2,7 @@ name: PM030 Wisata canonical HTTPS read-only
 on:
   push:
     branches: [ops/stage-contract-02-final]
-    paths: ['.github/workflows/pm030-wisata-readonly.yml']
+    paths: ['.github/workflows/pm030-wisata-readonly.yml', 'ops/pm030-wisata-readonly.mjs']
 permissions:
   contents: read
   actions: read
@@ -57,7 +57,7 @@ jobs:
         run: |
           npm ci --prefix contract/tools --ignore-scripts --no-audit --no-fund
           node --check ops/pm030-wisata-readonly.mjs
-      # Verify the optimized bulk-stock candidate; canonical checker and its timeout stay unchanged.
+      # Verify optimized candidate after isolated staging region adjustment; checker remains unchanged.
       - name: Verify Vercel token, warm Turso, run checker and restore closed staging
         env:
           VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
