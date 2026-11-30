@@ -23,6 +23,23 @@ fn interop_auth(req:&Request,env:&Env)->Option<String>{
             }
         }
     }
+    // Independent staging credential for the existing Wisata identity.
+    // Never replaces a legacy token or authorizes a request on the ordinary host.
+    let isolated=env.var("BOOKING_EVENT_SCOPE").ok().is_some_and(|v|v.to_string()=="staging")
+        && req.url().ok().is_some_and(|u|u.scheme()=="https"&&u.host_str()==Some("jogjatrans-interop-02.jogjawisata.workers.dev"));
+    if isolated {
+        if let Ok(value)=env.secret("INTEROP_STAGING_WISATA_PARTNER_TOKEN") {
+            let value=value.to_string();
+            if (32..=256).contains(&value.len()) && value.bytes().all(|b|b.is_ascii_graphic()) && interop_equal(token,&value) {
+                if found.is_some(){return None;}
+                for name in ["INTEROP_OFFER_SIGNING_KEY","INTEROP_LOG_READ_TOKEN","HOTEL_INTEROP_TOKEN","WISATA_INTEROP_TOKEN","BOOKING_EVENT_HOTEL_TOKEN","BOOKING_EVENT_WISATA_TOKEN","BOOKING_EVENT_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN"]{
+                    if env.secret(name).is_ok_and(|v|interop_equal(&value,&v.to_string())){return None;}
+                }
+                if env.secret("BOOKING_EVENT_FEED_KEYS").is_ok_and(|v|v.to_string().split(',').filter_map(|item|item.split_once(':')).any(|(_,key)|interop_equal(key.trim(),&value))){return None;}
+                found=Some("wisata".to_owned());
+            }
+        }
+    }
     // Two isolated checker identities are available only on the dedicated staging host.
     // They are provisioned temporarily by CI and never replace the three partner secrets.
     let qa=env.var("INTEROP_STAGING_CHECKER_ENABLED").ok().is_some_and(|v|v.to_string()=="true") &&
@@ -43,7 +60,7 @@ fn interop_auth(req:&Request,env:&Env)->Option<String>{
 fn interop_signing_key(env:&Env)->Option<String>{
     let s=env.secret("INTEROP_OFFER_SIGNING_KEY").ok()?.to_string();
     if s.len()<32{return None;}
-    for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN"]{
+    for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN","INTEROP_STAGING_WISATA_PARTNER_TOKEN"]{
         if env.secret(name).is_ok_and(|token| interop_equal(&s,&token.to_string())){return None;}
     }
     Some(s)

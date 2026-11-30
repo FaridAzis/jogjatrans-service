@@ -40,3 +40,12 @@ test('wire names follow Contract 0.2 (quantity/email accepted, contract error co
   assert.match(provider,/offer\["period"\]/);assert.match(provider,/offer\["attributes"\]/);
   assert.match(provider,/"maxQuantity":1/);
 });
+
+test('staging Wisata pairing is host and scope gated and reader-separated',()=>{
+ const event=readFileSync('src/booking_events.rs','utf8'),log=readFileSync('src/interop_log.rs','utf8');
+ const auth=provider.slice(provider.indexOf('fn interop_auth'),provider.indexOf('fn interop_signing_key'));
+ assert.match(auth,/BOOKING_EVENT_SCOPE/);assert.match(auth,/jogjatrans-interop-02\.jogjawisata\.workers\.dev/);
+ assert.match(auth,/if isolated \{/);assert.match(auth,/found=Some\("wisata"\.to_owned\(\)\)/);
+ assert.match(auth,/BOOKING_EVENT_FEED_KEYS/);assert.match(auth,/if found\.is_some\(\)\{return None;\}/);
+ for(const source of [auth,event,log])assert.ok(source.includes('INTEROP_STAGING_WISATA_PARTNER_TOKEN'));
+});

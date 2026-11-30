@@ -54,7 +54,7 @@ async fn log_reader(req:&Request,env:&Env,db:&D1Database)->Result<bool>{
  let Some(token)=header.strip_prefix("Bearer ") else{return Ok(false);};
  let Ok(secret)=env.secret("INTEROP_LOG_READ_TOKEN") else{return Ok(false);};let secret=secret.to_string();
  if secret.len()<32||secret.bytes().any(|b|b.is_ascii_whitespace()||b.is_ascii_control())||!interop_equal(token,&secret){return Ok(false);}
- for key in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN","HOTEL_INTEROP_TOKEN","WISATA_INTEROP_TOKEN","BOOKING_EVENT_HOTEL_TOKEN","BOOKING_EVENT_WISATA_TOKEN","BOOKING_EVENT_ITINERARY_TOKEN"]{
+ for key in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_STAGING_WISATA_PARTNER_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN","HOTEL_INTEROP_TOKEN","WISATA_INTEROP_TOKEN","BOOKING_EVENT_HOTEL_TOKEN","BOOKING_EVENT_WISATA_TOKEN","BOOKING_EVENT_ITINERARY_TOKEN"]{
   if env.secret(key).is_ok_and(|v|interop_equal(&secret,&v.to_string())){return Ok(false);}
  }
  if let Ok(raw)=env.secret("BOOKING_EVENT_FEED_KEYS"){if raw.to_string().split(',').filter_map(|v|v.split_once(':')).any(|(_,v)|interop_equal(&secret,v.trim())){return Ok(false);}}

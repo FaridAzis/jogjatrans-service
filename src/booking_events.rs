@@ -6,7 +6,7 @@ fn booking_event_keys(env:&Env)->Option<Vec<(String,String)>>{
         let (peer,key)=item.split_once(':')?;
         let key=key.trim();
         if !matches!(peer,"hotel"|"wisata"|"itinerary")||!(32..=256).contains(&key.len())||key.bytes().any(|b|b.is_ascii_whitespace()||b.is_ascii_control())||keys.iter().any(|(p,v)|p==peer||interop_equal(v,key)){return None;}
-        for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN","INTEROP_LOG_READ_TOKEN","INTEROP_OFFER_SIGNING_KEY","HOTEL_INTEROP_TOKEN","WISATA_INTEROP_TOKEN","BOOKING_EVENT_HOTEL_TOKEN","BOOKING_EVENT_WISATA_TOKEN","BOOKING_EVENT_ITINERARY_TOKEN"]{
+        for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_STAGING_WISATA_PARTNER_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN","INTEROP_LOG_READ_TOKEN","INTEROP_OFFER_SIGNING_KEY","HOTEL_INTEROP_TOKEN","WISATA_INTEROP_TOKEN","BOOKING_EVENT_HOTEL_TOKEN","BOOKING_EVENT_WISATA_TOKEN","BOOKING_EVENT_ITINERARY_TOKEN"]{
             if env.secret(name).is_ok_and(|v|interop_equal(key,&v.to_string())){return None;}
         }
         keys.push((peer.to_owned(),key.to_owned()));

@@ -32,3 +32,7 @@ Owner of each gate: repository/deployment operator; production activation requir
 ## Scheduler candidate
 
 Wrangler declares `*/2 * * * *` in this feature branch. No deployment has been performed. Booking-event sync and origin recovery remain independently opt-in and scope-gated. Verify isolated D1 bindings, scheduler invocation, cursor/backoff, recovery and actual lag in staging; existing production settings must not be changed until release gates pass. `bookingEvents` is advertised only with canonical projection explicitly enabled, separate valid reader credentials and readable canonical and legacy journals; contract advertisement remains 0.2.0.
+
+## Optional isolated Wisata pairing
+
+`INTEROP_STAGING_WISATA_PARTNER_TOKEN` is accepted only on the exact HTTPS staging Worker hostname with `BOOKING_EVENT_SCOPE=staging`; it maps to the existing `wisata` partner identity. No replacement of existing partner bindings. Must not equal any existing transaction, event, signing or monitor credential. Event and monitor reader validation also rejects this token. No new transaction or production flag is activated by the source change. The approved deployment must confirm the isolated D1 binding before installation. Runtime evidence is still pending.
