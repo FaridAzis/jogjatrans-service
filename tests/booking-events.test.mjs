@@ -73,3 +73,24 @@ test('scheduler lease is scoped, durable, and excludes simultaneous pulls',()=>{
   assert.equal(db.prepare("SELECT lease_id FROM booking_event_sync_state WHERE scope='staging'").get().lease_id,'lease-d');
  }finally{db.close();}
 });
+
+test('canonical hold journal distinguishes release, expiry, confirm and partial refund atomically',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+ db.exec(readFileSync('db/schema.sql','utf8'));
+ 
+ const hold=(id)=>db.prepare("INSERT INTO interop_holds(hold_id,partner_id,idempotency_key,request_fingerprint,external_ref,offer_id,vehicle_id,start_date,end_date,with_driver,rental_days,total_price,expires_at_ms,booking_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,0,1,100,9999999999999,?,'2026-11-30','2026-11-30')").run(id,'hotel',id,'fp',id,'offer','MOTOR-QA','2027-01-01','2027-01-01',id+'-booking');
+ const cancel=()=>db.prepare("INSERT INTO interop_cancellations(partner_id,idem_key,hold_id,fingerprint,refund_amount,payment_state,created_at) VALUES('hotel','cancel','confirm','fp',50,'partially_refunded','2026-11-30')").run();
+ const events=()=>db.prepare('SELECT status,previous_status,payment_state FROM canonical_booking_event_outbox ORDER BY sequence').all().map(x=>[x.status,x.previous_status,x.payment_state]);
+ db.exec('BEGIN');hold('rolled-back');db.exec('ROLLBACK');assert.deepEqual(events(),[]);
+ for(const id of ['release','expire','confirm'])hold(id);
+ const update=db.prepare('UPDATE interop_holds SET state=? WHERE hold_id=?');
+ update.run('cancelled','release');update.run('expired','expire');update.run('reserved','confirm');update.run('reserved','confirm');
+ db.exec('BEGIN');cancel();db.exec('ROLLBACK');assert.equal(events().length,6);
+ cancel();update.run('cancelled','confirm');
+ assert.deepEqual(events(),[
+ ['awaiting_payment',null,'unpaid'],['awaiting_payment',null,'unpaid'],['awaiting_payment',null,'unpaid'],
+ ['released','awaiting_payment','unpaid'],['expired','awaiting_payment','unpaid'],['reserved','awaiting_payment','unpaid'],
+ ['cancelled','reserved','partially_refunded']]);
+ }finally{db.close();}
+});
