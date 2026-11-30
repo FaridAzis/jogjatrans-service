@@ -1,0 +1,3 @@
+# Unpaid checkout review retry
+
+Install db/origin-review.sql before enabling RENTAL_ORIGIN_REVIEW_RETRY_ENABLED and INTEROP_CORRELATION_ENABLED in isolated staging. Customer may explicitly revise an unpaid, fully compensated attempt using retryFrom and reviewConsent=true. Archived attempts retain evidence; new logical checkout code RT-…-R2/R3 is distinct while the original rental booking ID remains unchanged. UI in the authenticated active checkout fetches fresh offers and shows old/new totals; zero selected add-ons uses the same origin checkout endpoint, not direct payment. The phone-based public lookup remains a masked read-only view: no private access token is issued to it. No production activation.
