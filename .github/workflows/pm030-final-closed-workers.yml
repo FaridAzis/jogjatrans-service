@@ -1,0 +1,88 @@
+name: PM030 deploy reviewed final Workers with all transaction gates closed
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-final-closed-workers.yml','ops/pm030-final-closed-workers.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  package-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wait for exact reviewed package; do not rebuild completed CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          for(let i=0;i<60;i++){
+            const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46624849616',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+            assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'794bf91b0f1e9b2a6cc807a151bcb86e47682cab');
+            if(j.status==='completed'){assert.equal(j.conclusion,'success');process.exit(0);}
+            await new Promise(r=>setTimeout(r,10000));
+          }
+          throw Error('Exact package not ready within gate');
+          JS
+  deploy-closed:
+    needs: package-gate
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify actual owner approval and exact candidate CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(p){const r=await fetch('https://api.github.com/repos/'+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          const a=await get('FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals');assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          for(const [repo,sha,ids] of [
+            ['jogjastay-hotel-service','c64d6d953f5461f4ef6e776db41fabd35505475e',[46615807424,46615807417,46615797655,46615797629]],
+            ['jogjatrans-service','de2ed486825d92b9afcaa90a302a30c583b8910d',[46621420052,46621409956]]
+          ])for(const id of ids){const j=await get('FaridAzis/'+repo+'/actions/runs/'+id);assert.equal(j.head_sha,sha);assert.equal(j.conclusion,'success');}
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-reviewed-staging-packages
+          path: reviewed-package
+          run-id: 46624849616
+          github-token: ${{ github.token }}
+      - name: Validate package checksums and prepare dependencies without deployment credentials
+        run: |
+          set -euo pipefail
+          (cd reviewed-package && sha256sum -c SHA256SUMS)
+          grep -Fx 'stay c64d6d953f5461f4ef6e776db41fabd35505475e' reviewed-package/source-shas.txt
+          grep -Fx 'trans de2ed486825d92b9afcaa90a302a30c583b8910d' reviewed-package/source-shas.txt
+          unzip -q reviewed-package/stay-source.zip
+          unzip -q reviewed-package/trans-source.zip
+          tar -xzf reviewed-package/trans-worker-build.tar.gz -C transport
+          test -f transport/build/worker/shim.mjs
+          node --check ops/pm030-final-closed-workers.mjs
+          npm ci --prefix hotel --no-audit --no-fund
+          npm install --prefix transport --no-audit --no-fund
+      - name: Deploy only exact isolated Workers without enabling transaction gates
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/pm030-final-closed-workers.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-final-closed-deployment
+          path: pm030-final-closed-deployment.json
+          if-no-files-found: warn
+          retention-days: 7
