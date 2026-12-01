@@ -1,6 +1,6 @@
 # PM030 real acceptance matrix — staging only
 
-Updated 2026-12-01 15:47 WIB. Evidence ledger, not release authorization. Production remains NO-GO.
+Updated 2026-12-01 after run 46611421153. Evidence ledger, not release authorization. Production remains NO-GO.
 
 ## Independently verified provider prerequisites
 
@@ -11,7 +11,7 @@ Updated 2026-12-01 15:47 WIB. Evidence ledger, not release authorization. Produc
 | Simulated payment and cancellation | [35/35 PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46572681058) | [24/24 PASS HTTPS — checker-only 50% fixture](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46585623328); actual refund percent still unapproved/unconfigured | [33/33 batch PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
 | Canonical event reception | [PASS canonical from Trans and Wisata](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46587256377) | [PASS canonical from Stay and Wisata](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46587256377) | [PASS actual HTTPS on-demand from both](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46598834334) |
 
-Latest dedicated Wisata Vercel alias verified READY: dpl_EswBsnPNw8ENiA1sKUa2a7A6Wii9, candidate ac67fe7, temporary gates closed.
+Latest dedicated Wisata Vercel alias verified READY: dpl_7JNjcJpDhmy5UtR36jK2j4mUCFku, candidate ac67fe7, temporary gates closed.
 Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46578405327) failed on Stay receiver, but Trans recorded 10 successful pulls and both restored. Superseded diagnostic 46582063054 cancelled before protected execution. Focused diagnostic 46582227905 completed with FETCH_FAILURE and restoration; corrected candidate d6c4834 proved real recovery in 46583796090. Corrected Stay source 842bf04 passed all four CI runs; Trans 151074b1 passed both CI runs; Wisata 583df29 passed all five CI runs.
 
 ## Completed local rehearsal (not official acceptance)
@@ -27,7 +27,7 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 | STY | E3 any price change requires explicit consent | PASS_API_ONLY | [46605608885](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46605608885), [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): +1 IDR, explicit review consent, safe unpaid abandon, journal and stock |
 | STY | E4 payment failure releases holds | PASS_API_ONLY | [46609319097](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46609319097), 9/9, isolated D1 payment failpoint, released actual ticket hold, no charge, replay, both stocks, trigger removed |
 | STY | E5 partial refund by actual provider policy | PASS_API_ONLY | [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): 755000 refund, exact existing paid order, replay and durable journals |
-| STY | E6 peer outage/unknown confirmation, reconcile without duplicate | PENDING_NOT_RUN | — |
+| STY | E6 peer outage/unknown confirmation, reconcile without duplicate | PASS_CONTROLLED_RESPONSE_LOSS_PARTIAL | [46611421153](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46611421153), 11/11, two real Wisata lines, one response discarded, GET recovery, same payment, full refund; independent peer outage and scheduler proof pending |
 | TRN | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
 | TRN | E2 sold-out hold and new consent | PENDING_NOT_RUN | — |
 | TRN | E3 any price change requires explicit consent | PENDING_NOT_RUN | — |
@@ -142,3 +142,7 @@ Next E6 controlled lost-response fixture candidate Stay 6ab30b82f56e7a5190097576
 ## Next combined package — controlled E6 and E4 receipt
 
 Stay candidate 6ab30b8 all four exact CI PASS. E6 tests two distinct dates for known isolated ticket fixture66, exact owned booking, one real confirmation response discarded by explicit scoped fixture, second real line completes, same request replay, ordinary GET reconciliation, two distinct vouchers and exact full refund. No global outage or Trans business refund policy. Do not count as full E6 independent-provider/30-minute SLA evidence. Protected preflight checks exact Vercel cancellation-enabled deployment dpl_AKtkS2V1oRMBxjz9Cb3VvpMzfjcC via API on canonical alias before any writes, before checkout and cancellation. Closed previous Stay 8d6c8ce0-482b-49ed-9bbb-6521a1628357 verified from E4 artifact. E4 existing receipt read-only browser job in same workflow, no new E4 transaction. After verified cleanup close Wisata cancellation gate and verify exact closed alias. No production changes.
+
+## 1 December 2026 15:57 WIB — Stay E6 controlled response loss and E4 receipt passed
+
+46611421153 SUCCESS, all three jobs. 11/11 controlled E6 response-loss checks: HB-38C45BD81A34610A, two date-distinct actual Wisata holds; UNKNOWN/pending_confirmation one line, second confirmed, pending 10000, same request replay, authenticated GET recovered both vouchers, exact 3020000 full refund, stock and journals restored. Stay closed version 9ace43b9-1aae-4184-8838-e02edcc81dd2, candidate 6ab30b8; Trans unchanged ebe04fb6-7687-4dd4-a4df-e91e7daf9c64. E4 browser receipt pass, no mutation. Wisata closure verified on dpl_7JNjcJpDhmy5UtR36jK2j4mUCFku. Six API-level cases plus one controlled partial E6; do not inflate to full E6 or official acceptance. Next candidate Wisata f2cfb7a153c0c607498a1c4ee6cc2d41dfbfa4c0 introduces narrowly scoped E4 rollback after primary write and E6 two-hotel response loss only for exact isolated Turso/hostname/runtime and explicitly configured synthetic run identity, default off. CI and protected combined execution required before deployment; no global outage. Plan WIS E2/E4/E6 together using approved Stay provider, no repeating WIS E3/E5. Actual Trans refund policy, independent peer E6, full E1 and Trip acceptance, browser journey/event evidence and 24h observation remain open. No production changes.
