@@ -1,0 +1,70 @@
+name: PM030 deploy final Wisata candidate to dedicated closed staging
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-final-closed-wisata.yml','ops/pm030-final-closed-wisata.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  source-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all four exact Wisata CI runs and closed Worker deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(p){const r=await fetch('https://api.github.com/repos/'+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          for(const id of [46621524682,46621524665,46621524647,46621524617]){const r=await get('FaridAzis/jogjawisata-service/actions/runs/'+id);assert.equal(r.head_sha,'ca843d56bb921c329ab109544a06152b0f45c08d');assert.equal(r.conclusion,'success');}
+          const r=await get('FaridAzis/jogjatrans-service/actions/runs/46625398522');assert.equal(r.head_sha,'9378f2681f0ca633f0d77d7d4e7394ff385d930b');assert.equal(r.conclusion,'success');
+          JS
+  deploy-closed:
+    needs: source-gate
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjawisata-service
+          ref: ca843d56bb921c329ab109544a06152b0f45c08d
+          path: wisata-reviewed
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify owner review and prepare exact tested runtime package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+          test "$(git -C wisata-reviewed rev-parse HEAD)" = ca843d56bb921c329ab109544a06152b0f45c08d
+          mkdir wisata
+          git -C wisata-reviewed archive --format=tar HEAD app.py addons.py basket_checkout.py booking_events.py db_turso.py integrations.py interop.py interop_log.py interop_monitor.py mailer.py openapi_spec.py webhooks.py crs-vocabulary.json interop-contract.yaml json-schema requirements.txt vercel.json data/destinations.json public | tar -xf - -C wisata
+          node --check ops/pm030-final-closed-wisata.mjs
+      - name: Deploy exact source to dedicated staging project without changing settings
+        env:
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: node ops/pm030-final-closed-wisata.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-final-wisata-closed-deployment
+          path: pm030-final-wisata-deployment.json
+          retention-days: 7
+          if-no-files-found: warn
