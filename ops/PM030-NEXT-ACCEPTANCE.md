@@ -7,3 +7,10 @@
 - Wisata actual remote Turso loopback race 46453451737: one 201, 29 NOT_AVAILABLE, exactly one persisted hold. Restart/cleanup initially failed. Recovery run 46455359500: 10/10 PASS; scoped database release/scrub, restored quota, new process reads terminal hold, partner isolation, no local fallback. This is not HTTPS race acceptance or API release proof. Latest Wisata candidate a01d2488f3547a2e1c14f8f9b30fe8728d7f4d10; stable alias still previous version.
 - Local mixed direct/partner race evidence: Stay run 46378473554 subtest 71; Trans run 46425314985 isolated D1. Remote mixed race next; no direct booking in ordinary production. Stay staged direct unpaid fixture may leave a single terminal synthetic audit booking, no payment or actual email delivery.
 - Remaining: remote mixed races, final candidate HTTPS deployment and canonical mutations, consumer auth/events, simulated paid/cancel/refund, E1–E6 24 cells plus independence repeats, Trip operator evidence, 24h monitoring and staged release gates. Trans refund policy not established. No production activation.
+
+## 1 December 2026 10:52 WIB
+
+- Stay mixed staging HTTPS race 46457105052: 11/11 PASS; one direct winner, partner NOT_AVAILABLE, stock restored, unpaid direct cancellation, temporary partner revoked. One synthetic terminal direct booking retained.
+- Wisata batch 46570516019: 33/33 PASS; actual Turso via loopback, mixed last ticket, simulated full refund 100%, partial 50%, legacy zero refund, replay and one refund journal per case, quota restored. Synthetic fixtures 66–69 retained, no local fallback. Not HTTPS acceptance.
+- Next Trans mixed race and refund policy metadata audit; no payment activation without authoritative policy. Scope exact isolated staging, direct unpaid recovery by exact synthetic row if needed, no destructive changes.
+- Trip PR #50 closed unmerged as observed 1 Dec; check successor evidence with operator; no full cross-app acceptance claimed.
