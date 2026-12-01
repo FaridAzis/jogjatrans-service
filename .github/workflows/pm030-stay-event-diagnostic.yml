@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 2ebc578b02aab73a022375e3a2bff2d05676855f
+          ref: 842bf04445d75a78101f67c429b41d7d339a5181
           path: hotel
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -90,7 +90,7 @@ jobs:
           JS
       - name: Prepare pinned sources before deployment secrets
         run: |
-          test "$(git -C hotel rev-parse HEAD)" = 2ebc578b02aab73a022375e3a2bff2d05676855f
+          test "$(git -C hotel rev-parse HEAD)" = 842bf04445d75a78101f67c429b41d7d339a5181
           test "$(git -C transport rev-parse HEAD)" = 151074b1c20a108dc64e42efc8cffe656ebdc832
           test -f transport/build/worker/shim.mjs
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund

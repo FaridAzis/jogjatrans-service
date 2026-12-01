@@ -36,3 +36,5 @@
 
 - 46581077509 SUCCESS: actual local E1 rehearsal all three origins with four add-on lines (two per peer), simulated payment, exact allocation, vouchers, stock and replay. Not real staging acceptance.
 - 46578405327 failed: Trans repeated 10 successful scheduler invocations; Stay failed both peer pulls (three cumulative failures) and remained empty. Both restored, Stay f4a45b72-0ea3-4162-9558-e02cddf2b130; Trans a3738c0d-54c0-4b70-bdaf-cd05c505ca33. Root cause not confirmed by prior logs. New Stay candidate 2ebc578 bounds staging page to 20 and persists redacted failure categories in a dedicated additive table only when explicit staging diagnostic flag enabled. Focused real scheduler test stops on diagnosed failure rather than repeating 25-minute mutual scheduler test. No new booking writes or production activation.
+
+- Supersede diagnostic candidate 2ebc578 (CI caught catalog request page size and migration-count/parity checks) with 842bf04. Do not approve superseded workflow 46582063054. Prior migration chain remains intact and fresh schema includes additive table. No staging change from failed CI.
