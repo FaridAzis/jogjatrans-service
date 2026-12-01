@@ -19,3 +19,9 @@
 
 - Trans mixed HTTPS race 46571858041: 11/11 PASS; one partner winner, direct FULL, stock restored, QA closed and removed, active version bcfb0d06-197c-4397-a2a0-26bbe7b254d5. Refund percent binding absent. Do not invent policy or activate Trans paid confirmation/cancellation without verified policy.
 - Next Stay HTTPS simulated payment and full/partial/legacy refund using its documented date policy, only temporary isolated staging flags; restore flags and revoke temporary partner identities. No production mutations.
+
+## 1 December 2026 11:26 WIB
+
+- Stay HTTPS simulated refund 46572681058: 35/35 PASS, full/partial/legacy and receipt/cancel replay, stock restored, QA revoked, closed version de52e010-4ac1-4840-864f-f1e062f4e1ed. Three synthetic audit bookings and two simulated receipts retained.
+- Wisata canonical event feed 46573456960: 19/19 PASS, eleven persisted events and two independent readers via actual Turso-backed loopback. No deployed receiver/scheduler proof.
+- Next combined actual scheduled Worker mutual reception using existing reader credentials; verify exact source events and no inventory mutations, restore flags and cron. This historical backlog audit is not current-lag/24h proof. Wisata deployed alias remains old; Trans refund policy absent; real 24-cell E1–E6 and production gates remain open.
