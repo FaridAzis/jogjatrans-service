@@ -88,3 +88,7 @@ Do not promote production, merge provider PRs or bypass release flags on the bas
 ## 1 December 2026 12:58 WIB — canonical Wisata HTTPS read-only test
 
 Next coordinated staging-only sender test: enable Wisata canonical feed (all transaction, recovery and sync gates stay OFF) using its dedicated Vercel project. Verify the exact 11 canonical events for already proven fixture IDs 66–69 through existing independent reader credentials into both actual Worker inboxes. Restore both Worker configurations; restore Wisata alias and canonical flag after test. No new orders, no invented Trans policy. The receiver direction into Wisata and real E1–E6 remain separate gates.
+
+## 1 December 2026 13:11 WIB — canonical sender passed
+
+46587256377 10/10 PASS, both actual scheduled Worker inboxes received all 11 exact Wisata canonical fixture events, payloads identical, no transaction count change, no failures, restored. Stay 1539f978-dc1c-4c08-a419-5347fa4f646f; Trans d20da489-8740-463e-9ff7-5fcb22117ca7. Wisata canonical sender flag returned false and alias verified restored to dpl_8kBgbQvtDdNtUD3AJYCMjNudVgU6. Next isolated on-demand receiver window uses the existing fixture 66 and fresh synthetic unpaid account/ticket, no paid or basket activation, no new Worker cron, verify canonical cursor and cleanup. Real E1–E6 and approved Trans business refund policy still pending.
