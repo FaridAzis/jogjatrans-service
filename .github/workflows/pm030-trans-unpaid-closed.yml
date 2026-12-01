@@ -1,0 +1,112 @@
+name: PM030 deploy Trans unpaid abandonment candidate closed
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-trans-unpaid-closed.yml','ops/pm030-trans-unpaid-closed.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: 5d78180d4438465d51eb28bea7dec5a40197b108
+          path: transport
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build exact candidate without deployment credentials
+        working-directory: transport
+        run: |
+          test "$(git rev-parse HEAD)" = 5d78180d4438465d51eb28bea7dec5a40197b108
+          cargo install worker-build --version 0.8.7 --locked
+          worker-build --release
+      - name: Verify both exact candidate CI runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const ids=[46639437157,46639448411];
+          for(let i=0;i<90;i++){
+            let ready=true;
+            for(const id of ids){
+              const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+id,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+              assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'5d78180d4438465d51eb28bea7dec5a40197b108');
+              if(j.status==='completed')assert.equal(j.conclusion,'success');else ready=false;
+            }
+            if(ready)process.exit(0);
+            await new Promise(r=>setTimeout(r,10000));
+          }
+          throw Error('CI gate not ready');
+          JS
+      - name: Package exact build
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trans-reviewed"
+          git -C transport archive --format=zip --prefix=transport/ -o "$RUNNER_TEMP/trans-reviewed/source.zip" HEAD
+          test -f transport/build/worker/shim.mjs
+          tar -czf "$RUNNER_TEMP/trans-reviewed/build.tar.gz" -C transport build
+          (cd "$RUNNER_TEMP/trans-reviewed" && sha256sum *.zip *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pm030-trans-unpaid-reviewed-package
+          path: ${{ runner.temp }}/trans-reviewed/
+          if-no-files-found: error
+  deploy-closed:
+    needs: package
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const a=await r.json();assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-unpaid-reviewed-package
+          path: reviewed-package
+      - name: Prepare exact build without secrets
+        run: |
+          set -euo pipefail
+          (cd reviewed-package && sha256sum -c SHA256SUMS)
+          unzip -q reviewed-package/source.zip
+          tar -xzf reviewed-package/build.tar.gz -C transport
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+          node --check ops/pm030-trans-unpaid-closed.mjs
+      - name: Deploy only Trans staging with all transaction flags closed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/pm030-trans-unpaid-closed.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trans-unpaid-closed-deployment
+          path: pm030-trans-unpaid-closed-deployment.json
+          if-no-files-found: warn
