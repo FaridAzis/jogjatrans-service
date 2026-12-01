@@ -14,3 +14,8 @@
 - Wisata batch 46570516019: 33/33 PASS; actual Turso via loopback, mixed last ticket, simulated full refund 100%, partial 50%, legacy zero refund, replay and one refund journal per case, quota restored. Synthetic fixtures 66–69 retained, no local fallback. Not HTTPS acceptance.
 - Next Trans mixed race and refund policy metadata audit; no payment activation without authoritative policy. Scope exact isolated staging, direct unpaid recovery by exact synthetic row if needed, no destructive changes.
 - Trip PR #50 closed unmerged as observed 1 Dec; check successor evidence with operator; no full cross-app acceptance claimed.
+
+## 1 December 2026 10:59 WIB
+
+- Trans mixed HTTPS race 46571858041: 11/11 PASS; one partner winner, direct FULL, stock restored, QA closed and removed, active version bcfb0d06-197c-4397-a2a0-26bbe7b254d5. Refund percent binding absent. Do not invent policy or activate Trans paid confirmation/cancellation without verified policy.
+- Next Stay HTTPS simulated payment and full/partial/legacy refund using its documented date policy, only temporary isolated staging flags; restore flags and revoke temporary partner identities. No production mutations.
