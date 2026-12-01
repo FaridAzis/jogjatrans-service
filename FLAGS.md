@@ -36,3 +36,5 @@ Wrangler declares `*/2 * * * *` in this feature branch. No deployment has been p
 ## Optional isolated Wisata pairing
 
 `INTEROP_STAGING_WISATA_PARTNER_TOKEN` is accepted only on the exact HTTPS staging Worker hostname with `BOOKING_EVENT_SCOPE=staging`; it maps to the existing `wisata` partner identity. No replacement of existing partner bindings. Must not equal any existing transaction, event, signing or monitor credential. Event and monitor reader validation also rejects this token. No new transaction or production flag is activated by the source change. The approved deployment must confirm the isolated D1 binding before installation. Runtime evidence is still pending.
+
+- `RENTAL_ORIGIN_CANCEL_ENABLED`: an owned, terminal `REVIEW_REQUIRED` unpaid basket may now be abandoned atomically through `origin-cancel-all` without a numeric refund policy. No refund, no payment, no provider mutation; unknown holds, paid/processing orders or legacy journals are rejected. Existing paid cancellation still requires explicit approved policy. Keep disabled by default.

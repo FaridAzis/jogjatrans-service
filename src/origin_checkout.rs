@@ -98,7 +98,7 @@ async fn origin_view(db:&D1Database,id:&str)->Outcome<Value>{
  let status=if primary.as_ref().is_some_and(|p|p.state=="done"){"CANCELLED"}else if primary.as_ref().is_some_and(|p|p.state!="done"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.armed!=0&&x.state!="done"){"CANCEL_PENDING"}else if cancellations.iter().any(|x|x.state=="done"){"PARTIALLY_FULFILLED"}else{r.state.as_str()};
  let order_status=canonical_order_status(status,&items);
  let canonical_payment=if refunded_total>0{if refunded_total==r.total{"refunded"}else{"partially_refunded"}}else{r.payment_state.as_str()};
- let canonical_cancel=if primary.as_ref().is_some_and(|p|p.state=="done"){"done"}else if primary.is_some()||cancellations.iter().any(|c|!matches!(c.state.as_str(),"done"|"rejected")){"requested"}else if cancellations.iter().any(|c|c.state=="done"){"done"}else if !cancellations.is_empty(){"rejected"}else{"none"};
+ let canonical_cancel=if r.state=="CANCELLED"||primary.as_ref().is_some_and(|p|p.state=="done"){"done"}else if primary.is_some()||cancellations.iter().any(|c|!matches!(c.state.as_str(),"done"|"rejected")){"requested"}else if cancellations.iter().any(|c|c.state=="done"){"done"}else if !cancellations.is_empty(){"rejected"}else{"none"};
  Ok(json!({"status":status,"orderStatus":order_status,"order":{"id":r.booking_id,"correlationId":r.reference.strip_prefix("PAY-").filter(|x|x.starts_with("TRN-")),"canonical":{"orderStatus":order_status,"paymentState":canonical_payment,"settlementState":if reversed>0{Some("reversed")}else if r.payment_state=="paid"&&r.total==allocated+refunded_total{Some("allocated")}else{None},"cancellationState":canonical_cancel,"refundState":if status=="CANCEL_PENDING"{"pending"}else if refunded_total>0{"done"}else{"none"}},"simulation":true,"rentalTotal":r.rental_total,"totalPrice":r.total,"method":r.method,"paymentState":r.payment_state,"paymentReference":if r.payment_state=="paid"{Some(r.reference)}else{None},"allocatedTotal":allocated,"pendingAllocation":if r.payment_state=="paid"{r.total-allocated-refunded_total}else{0},"refundedTotal":refunded_total,"settlementReversedTotal":reversed,"primaryCancellation":primary.as_ref().map(|p|json!({"state":p.state,"reference":p.reference,"refundAmount":p.refund_amount,"paymentState":p.payment_state,"errorCode":p.error_code})),"netPaid":if r.payment_state=="paid"{r.total-refunded_total}else{0},"processing":r.owner.is_some(),"recoveryAvailable":r.owner.is_none()||origin_now()-r.updated_ms>300000},"addons":items}))
 }
 async fn origin_change(db:&D1Database,id:&str,owner:&str,i:&OriginItem,state:&str,hold:Option<&str>,expiry:Option<i64>,voucher:Option<&str>,code:Option<&str>)->Outcome<()>{
@@ -232,7 +232,7 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
 }
 async fn origin_reconcile(db:&D1Database,env:&Env,host:&str,id:&str)->Outcome<Value>{
  let Some(r)=origin_load(db,id).await.map_err(origin_err)? else{return origin_view(db,id).await;};
- if matches!(r.state.as_str(),"CONFIRMED"|"REVIEW_REQUIRED")||r.owner.is_some()&&origin_now()-r.updated_ms<=300000{return origin_view(db,id).await;}
+ if matches!(r.state.as_str(),"CONFIRMED"|"REVIEW_REQUIRED"|"CANCELLED")||r.owner.is_some()&&origin_now()-r.updated_ms<=300000{return origin_view(db,id).await;}
  let owner=super::Uuid::new_v4().to_string();
  let claimed=db.prepare("UPDATE rental_origin_orders SET owner=?1,state='RECOVERING',updated_ms=?2 WHERE booking_id=?3 AND owner IS ?4 AND updated_ms=?5 RETURNING *").bind(&[d1val(&owner),d1num(origin_now()),d1val(id),r.owner.as_deref().map(d1val).unwrap_or(JsValue::NULL),d1num(r.updated_ms)]).map_err(origin_err)?.first::<OriginOrder>(None).await.map_err(origin_err)?;
  if claimed.is_none(){return origin_view(db,id).await;}
@@ -307,7 +307,7 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
   if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
   let raw=req.bytes().await?;if raw.len()>4096{return super::error(413,"TOO_LARGE","Permintaan terlalu besar.");}
   let Ok(input)=serde_json::from_slice::<OriginCancelAllInput>(&raw) else{return reply_error(Failure::InvalidInput);};
-  origin_cancel_all(&db,&env,host,id,input).await
+  origin_cancel_all(&db,&env,host,id,&token,input).await
  },
  "cancel"=>{
   if !req.headers().get("Content-Type")?.is_some_and(|v|v.to_ascii_lowercase().starts_with("application/json")){return super::error(415,"UNSUPPORTED_MEDIA_TYPE","Gunakan JSON.");}
@@ -331,6 +331,7 @@ pub(crate) async fn origin_route(mut req:Request,env:Env,id:&str,action:&str)->w
   if origin_review_enabled(&env)&&v["status"]=="REVIEW_REQUIRED"&&origin_review_ready(&db).await{
    if let Some(r)=origin_load(&db,id).await?{if origin_review_safe(&r,&origin_items(&db,id).await?){v["order"]["reviewToken"]=json!(r.reference);}}
   }
+  if env.var("RENTAL_ORIGIN_CANCEL_ENABLED").ok().is_some_and(|x|x.to_string()=="true")&&v["status"]=="REVIEW_REQUIRED"&&unpaid_cancel_eligible(&db,id,&token).await.unwrap_or(false){v["order"]["cancelAllEligible"]=json!(true);v["order"]["primaryRefundEstimate"]=json!(0);}
   if env.var("RENTAL_ORIGIN_CANCEL_ENABLED").ok().is_some_and(|x|x.to_string()=="true")&&v["status"]!="CANCELLED"&&origin_cancellation_eligible(&db,id).await.unwrap_or(false){
    let amount=if primary_cancel_eligible(&db,id).await.unwrap_or(false){super::interop_refund_percent(&env).map(|pct|b.total_price*pct/100)}else{None};
    v["order"]["cancelAllEligible"]=json!(amount.is_some());
@@ -435,9 +436,45 @@ async fn primary_cancel_eligible(db:&D1Database,id:&str)->Outcome<bool>{
  .bind(&[d1val(id)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;
  Ok(r.is_some())
 }
-async fn origin_cancel_all(db:&D1Database,env:&Env,host:&str,id:&str,input:OriginCancelAllInput)->Outcome<Value>{
+// Unpaid abandonment is independent of paid refund policy. Both writes are a single D1 batch.
+// Terminal journal states are produced only after authoritative release proof; ambiguous states stay blocked.
+const UNPAID_CANCEL_ELIGIBLE_SQL:&str=r#"SELECT o.booking_id FROM rental_origin_orders o WHERE o.booking_id=?1 AND o.state='REVIEW_REQUIRED' AND o.payment_state='unpaid' AND o.owner IS NULL
+ AND EXISTS(SELECT 1 FROM rental_origin_items i WHERE i.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_items i WHERE i.booking_id=o.booking_id AND (i.state NOT IN ('HOLD_FAILED','RELEASED') OR i.voucher_code IS NOT NULL OR (i.state='HOLD_FAILED' AND i.hold_id IS NOT NULL) OR (i.state='RELEASED' AND i.hold_id IS NULL)))
+ AND NOT EXISTS(SELECT 1 FROM rental_addon_orders a WHERE a.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_refunds f WHERE f.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_cancellations c WHERE c.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_primary_cancellations c WHERE c.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_recovery a WHERE a.booking_id=o.booking_id)
+ AND EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_booking_options p ON p.booking_id=b.booking_id WHERE b.booking_id=o.booking_id AND b.access_token=?2 AND b.status IN ('recorded','contacted','confirmed') AND b.total_price=o.rental_total AND p.payment_status='unpaid' AND p.paid_at IS NULL AND p.paid_by IS NULL)"#;
+const UNPAID_CANCEL_ORDER_SQL:&str=r#"UPDATE rental_origin_orders AS o SET state='CANCELLED',updated_ms=?3 WHERE o.booking_id=?1 AND o.state='REVIEW_REQUIRED' AND o.payment_state='unpaid' AND o.owner IS NULL
+ AND EXISTS(SELECT 1 FROM rental_origin_items i WHERE i.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_items i WHERE i.booking_id=o.booking_id AND (i.state NOT IN ('HOLD_FAILED','RELEASED') OR i.voucher_code IS NOT NULL OR (i.state='HOLD_FAILED' AND i.hold_id IS NOT NULL) OR (i.state='RELEASED' AND i.hold_id IS NULL)))
+ AND NOT EXISTS(SELECT 1 FROM rental_addon_orders a WHERE a.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_refunds f WHERE f.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_cancellations c WHERE c.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_primary_cancellations c WHERE c.booking_id=o.booking_id)
+ AND NOT EXISTS(SELECT 1 FROM rental_origin_recovery a WHERE a.booking_id=o.booking_id)
+ AND EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_booking_options p ON p.booking_id=b.booking_id WHERE b.booking_id=o.booking_id AND b.access_token=?2 AND b.status IN ('recorded','contacted','confirmed') AND b.total_price=o.rental_total AND p.payment_status='unpaid' AND p.paid_at IS NULL AND p.paid_by IS NULL)"#;
+const UNPAID_CANCEL_BOOKING_SQL:&str=r#"UPDATE rental_bookings SET status='cancelled' WHERE booking_id=?1 AND access_token=?2 AND status IN ('recorded','contacted','confirmed') AND EXISTS(SELECT 1 FROM rental_origin_orders o JOIN rental_booking_options p ON p.booking_id=o.booking_id WHERE o.booking_id=?1 AND o.state='CANCELLED' AND o.payment_state='unpaid' AND o.owner IS NULL AND p.payment_status='unpaid' AND p.paid_at IS NULL AND p.paid_by IS NULL)"#;
+async fn unpaid_cancel_eligible(db:&D1Database,id:&str,token:&str)->Outcome<bool>{
+ Ok(db.prepare(UNPAID_CANCEL_ELIGIBLE_SQL).bind(&[d1val(id),d1val(token)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?.is_some())
+}
+async fn origin_cancel_unpaid(db:&D1Database,id:&str,token:&str)->Outcome<Value>{
+ // Do not preflight then write separately: predicates are repeated inside the atomic batch.
+ db.batch(vec![
+  db.prepare(UNPAID_CANCEL_ORDER_SQL).bind(&[d1val(id),d1val(token),d1num(origin_now())]).map_err(origin_err)?,
+  db.prepare(UNPAID_CANCEL_BOOKING_SQL).bind(&[d1val(id),d1val(token)]).map_err(origin_err)?
+ ]).await.map_err(origin_err)?;
+ let done=db.prepare("SELECT o.booking_id FROM rental_origin_orders o JOIN rental_bookings b ON b.booking_id=o.booking_id JOIN rental_booking_options p ON p.booking_id=b.booking_id WHERE o.booking_id=?1 AND b.access_token=?2 AND o.state='CANCELLED' AND o.payment_state='unpaid' AND o.owner IS NULL AND b.status='cancelled' AND p.payment_status='unpaid' AND p.paid_at IS NULL AND p.paid_by IS NULL").bind(&[d1val(id),d1val(token)]).map_err(origin_err)?.first::<Value>(None).await.map_err(origin_err)?;
+ if done.is_none(){return Err(Failure::Rejected(409,"UNPAID_CANCEL_NOT_READY".into()));}
+ origin_view(db,id).await
+}
+
+async fn origin_cancel_all(db:&D1Database,env:&Env,host:&str,id:&str,token:&str,input:OriginCancelAllInput)->Outcome<Value>{
  if !env.var("RENTAL_ORIGIN_CANCEL_ENABLED").ok().is_some_and(|v|v.to_string()=="true"){return Err(Failure::Disabled);}
  if !input.consent||!input.cancel_all{return Err(Failure::InvalidInput);}
+ if origin_load(db,id).await.map_err(origin_err)?.is_some_and(|o|o.payment_state=="unpaid"){return origin_cancel_unpaid(db,id,token).await;}
  if origin_primary_cancellation(db,id).await?.is_some_and(|p|p.state=="done"){return origin_view(db,id).await;}
  // Use the same explicitly configured provider policy, never invent a refund rate.
  let pct=super::interop_refund_percent(env).ok_or(Failure::NotReady)?;
