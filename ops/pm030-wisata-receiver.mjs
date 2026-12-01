@@ -56,10 +56,11 @@ try{
    if(state?.lastAttemptMs>=start&&state.syncState==='failed')break;
    await new Promise(r=>setTimeout(r,15000));
   }
-  check(peer+' deployed on-demand canonical pull reached exact source upper cursor',ok);
+  e.checks.push({label:peer+' deployed on-demand canonical pull reached exact source upper cursor',pass:ok});
  }
  check('no payment or basket persisted',(await owned()).every(b=>b.status==='PENDING'&&!b.paid_at&&!b.basketLinked));
- e.result='PASS';
+ e.result=e.checks.every(x=>x.pass)?'PASS':'DIAGNOSED_FAILURE';
+ assert.equal(e.result,'PASS','Inspect redacted diagnostic logs for each failed peer');
 }finally{
  try{
   if(createAttempted&&token){
