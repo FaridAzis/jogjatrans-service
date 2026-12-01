@@ -24,9 +24,9 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 |---|---|---|---|
 | STY | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
 | STY | E2 sold-out hold and new consent | PENDING_NOT_RUN | — |
-| STY | E3 any price change requires explicit consent | PENDING_NOT_RUN | — |
+| STY | E3 any price change requires explicit consent | PASS_API_ONLY | [46605608885](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46605608885), [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): +1 IDR, explicit review consent, safe unpaid abandon, journal and stock |
 | STY | E4 payment failure releases holds | PENDING_NOT_RUN | — |
-| STY | E5 partial refund by actual provider policy | PENDING_NOT_RUN | — |
+| STY | E5 partial refund by actual provider policy | PASS_API_ONLY | [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): 755000 refund, exact existing paid order, replay and durable journals |
 | STY | E6 peer outage/unknown confirmation, reconcile without duplicate | PENDING_NOT_RUN | — |
 | TRN | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
 | TRN | E2 sold-out hold and new consent | PENDING_NOT_RUN | — |
@@ -120,3 +120,7 @@ Stay candidate 04ef6d5 passed all four exact CI runs 46604182008, 46604182020, 4
 ## 1 December 2026 15:21 WIB — Stay E3 passed, E5 recovery required
 
 46605608885 failed at E5 cancellation; E3 +1 IDR, release, explicit review consent, unpaid primary cancellation and both inventory restoration all passed. E5 actual paid basket ID HB-4A40B4A74CFFE912 total 1510000, voucher verified, but Wisata alias was still on closed deployment dpl_EaKtBdGFTA2bz8Hudp1etMRMCvUY despite cancellation-enabled candidate READY. This is an orchestration error; actual cancellation outcome remains to be reconciled. Promoted exact isolated dpl_46pcbVpx45XUTHeMB16M1TGRDF51 and verified canonical staging alias, cancellation flag true. Stay retained exact temporary version 3604c979-fe7a-4c83-a992-ad9ce4ceb891 for recovery. Trans unchanged. Recovery workflow targets ONLY existing E5, validates prior artifact, exact D1 rows, same origin cancellation/replay, refund 755000, both inventory and journal proof, then closes origin flags. Do not create new transactions or rerun E3. Keep cancellation available until cleanup verified. After terminal verified recovery close Wisata INTEROP_CANCEL_ENABLED and restore closed alias. No production changes.
+
+## 1 December 2026 15:27 WIB — Stay E5 recovered
+
+46606581432 SUCCESS 5/5 PASS_API_ONLY; exact existing E5 HB-4A40B4A74CFFE912 cancelled, partial refund 755000 (750000 room, 5000 ticket), allocation pending 0, both origin cancellation journals done, both stocks restored, E3 terminal verified; no new orders or receipts. Stay closed version 3b2a695d-1fb8-4b1b-aa9f-5fecff503b50 candidate 04ef6d5. Trans unchanged ebe04fb6-7687-4dd4-a4df-e91e7daf9c64. Four API-only cells (STY/WIS E3/E5); official complete 0/24, browser/event proof still pending. Wisata cancellation flag reset false; rollback to older closed deployment rejected by Hobby plan 402; fresh closed candidate dpl_EswBsnPNw8ENiA1sKUa2a7A6Wii9 triggered. Verify canonical alias exact READY before any further work. No plan upgrade or production change. Future windows must assert actual authenticated cancellation capability before creating paid orders; READY alone does not establish active alias. No repeat of successful E3/E5.
