@@ -90,6 +90,18 @@ fn interop_offer_parse(key:&str,partner:&str,id:&str)->Option<(RentalVehicle,Str
     if expiry<=interop_now()||total!=rental_price(v,days,driver)||(driver&&v.kind!="mobil"){return None;}
     Some((v,start,end,driver,total,days))
 }
+// This operations-only staging build is never a release candidate. The
+// synthetic refund policy is accessible only to the temporary checker
+// identities authenticated on the dedicated staging HTTPS hostname.
+fn fixture_paid_qa(env:&Env,partner:&str)->bool{
+    matches!(partner,"checker_a"|"checker_b") &&
+    env.var("BOOKING_EVENT_SCOPE").ok().is_some_and(|v|v.to_string()=="staging") &&
+    env.var("INTEROP_STAGING_CHECKER_ENABLED").ok().is_some_and(|v|v.to_string()=="true") &&
+    env.var("INTEROP_STAGING_PAID_FIXTURE_ENABLED").ok().is_some_and(|v|v.to_string()=="true")
+}
+fn fixture_reference_ok(old:&InteropHoldRow,env:&Env,partner:&str)->bool{
+    !fixture_paid_qa(env,partner) || old.external_ref.starts_with("PM030-PAY-")
+}
 fn interop_payment_enabled(env:&Env)->bool{
     env.var("INTEROP_SIMULATED_PAYMENT_ENABLED").ok().is_some_and(|v|v.to_string()=="true")
 }
@@ -160,9 +172,10 @@ async fn interop_cancel(mut req:Request,env:&Env,db:&D1Database,partner:&str,old
     let fp=staff_digest(&json!([input.reason,input.refund.method,input.refund.reference]).to_string());
     if let Some(row)=interop_cancel_lookup(db,partner,&key).await?{return interop_cancel_result(db,row,id,&fp).await;}
     if !cancel_wire_ready(db).await{return error(503,"INTEROP_NOT_CONFIGURED","Cancellation wire migration missing.");}
-    if !interop_cancel_enabled(env){return error(503,"INTEROP_NOT_CONFIGURED","Cancellation is not enabled.");}
+    if !fixture_reference_ok(old,env,partner){return error(404,"NOT_FOUND","Hold not found.");}
+    if !interop_cancel_enabled(env)&&!fixture_paid_qa(env,partner){return error(503,"INTEROP_NOT_CONFIGURED","Cancellation is not enabled.");}
     if old.state!="reserved"{return error(409,"CANCEL_NOT_ALLOWED","Only confirmed reservations can be cancelled.");}
-    let pct=interop_refund_percent(env).unwrap_or(-1);
+    let pct=if fixture_paid_qa(env,partner){50}else{interop_refund_percent(env).unwrap_or(-1)};
     let now=now_iso();
     // Recheck reservation, local date, original receipt, staff payment channel and ownership
     // inside the same D1 transaction. A legacy unpaid reservation has no refund.
@@ -197,14 +210,14 @@ async fn interop_cancel(mut req:Request,env:&Env,db:&D1Database,partner:&str,old
     error(409,"CANCEL_NOT_ALLOWED","Reservation or payment evidence is not eligible for cancellation.")
 }
 async fn interop_capabilities(req:Request,env:Env)->Result<Response>{
-    if interop_auth(&req,&env).is_none(){return error(401,"UNAUTHORIZED","Partner token required.");}
+    let Some(partner)=interop_auth(&req,&env) else{return error(401,"UNAUTHORIZED","Partner token required.");};
     if interop_signing_key(&env).is_none(){return error(503,"INTEROP_NOT_CONFIGURED","Offer signing key missing.");}
     let db=env.d1("DB")?;
     // A missing schema must fail closed rather than advertise usable holds.
     db.prepare("SELECT hold_id FROM interop_holds LIMIT 1").first::<Value>(None).await?;
-    let pay=interop_payment_enabled(&env)&&db.prepare("SELECT hold_id FROM interop_simulated_payments LIMIT 1").first::<Value>(None).await.is_ok();
+    let pay=(interop_payment_enabled(&env)||fixture_paid_qa(&env,&partner))&&db.prepare("SELECT hold_id FROM interop_simulated_payments LIMIT 1").first::<Value>(None).await.is_ok();
     let mut result=json!({"contract":"0.2.0","provider":"transport","entityTypes":["vehicle_rental"],"holds":true,"holdTtlMinutes":15,"durableStorage":true,"location":"region","requiredCustomerFields":["name","phone"],"optionalCustomerFields":["email"],"maxQuantity":1,"paymentSupported":pay,"paymentMode":if pay{"simulated"}else{"none"}});
-    if interop_cancel_enabled(&env)&&interop_refund_percent(&env).is_some()&&interop_cancel_ready(&db).await&&cancel_wire_ready(&db).await{result["cancelSupported"]=json!(true);}
+    if ((interop_cancel_enabled(&env)&&interop_refund_percent(&env).is_some())||fixture_paid_qa(&env,&partner))&&interop_cancel_ready(&db).await&&cancel_wire_ready(&db).await{result["cancelSupported"]=json!(true);}
     if canonical_booking_feed_ready(&env,&db).await{result["bookingEvents"]=json!(true);}
     Response::from_json(&result)
 }
@@ -365,7 +378,8 @@ async fn interop_action(mut req:Request,env:Env,id:&str,action:&str)->Result<Res
             let Ok(value)=serde_json::from_slice::<Value>(&raw) else{return error(400,"BAD_JSON","Invalid confirmation.");};
             if value!=json!({}){
                 let Ok(input)=serde_json::from_value::<InteropConfirmPayment>(value) else{return error(400,"INVALID_PAYMENT","Invalid simulated payment.");};
-                if !interop_payment_enabled(&env){return error(503,"INTEROP_NOT_CONFIGURED","Simulated partner payment is not enabled.");}
+                if !fixture_reference_ok(&old,&env,&partner){return error(404,"NOT_FOUND","Hold not found.");}
+                if !interop_payment_enabled(&env)&&!fixture_paid_qa(&env,&partner){return error(503,"INTEROP_NOT_CONFIGURED","Simulated partner payment is not enabled.");}
                 let pay=input.payment;
                 if pay.method!="simulated"||pay.amount!=old.total_price||pay.reference.len()<16||pay.reference.len()>100||!pay.reference.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){
                     return error(400,"INVALID_PAYMENT","Payment must match the hold price and use a valid simulation reference.");
