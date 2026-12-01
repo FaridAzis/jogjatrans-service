@@ -194,3 +194,7 @@ Stay #28 and Wisata #8 changed from draft to ready-for-review after green candid
 ## 1 December 2026 19:02 WIB — Trans E2 failed; recovery required
 
 Trans 5d78180 closed deployment 46640609732 SUCCESS, but actual E2 46641251773 failed with cleanup not verified. Artifact 15484414686: no recorded rental ID or blocker IDs; both temporary open versions remain active per artifact, restoration false. Root API assertion hidden by cleanup exception; do not claim root cause. Recovery must verify actual zero owned rows and unchanged transaction counts before closing exact isolated staging versions; no history deletion, no paid policy change. Do not run a new transaction window until recovery succeeds.
+
+## 1 December 2026 19:12 WIB — recovery evidence
+
+46642547863 failed at count guard: Trans rental_bookings 15 vs prior 14; all interop hold/payment/cancellation counts unchanged. Stay count guard passed. Original runner did not persist booking ID. Prepared exact fixture cleanup with original idempotency key, customer marker, dates and phone, unpaid and unlinked journal checks; atomic conditional cancellation (never delete), verify inventory and restore gates. No paid policy change. Underlying create-response failure still unverified; no E2 PASS.

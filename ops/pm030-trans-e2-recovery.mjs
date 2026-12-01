@@ -13,7 +13,7 @@ const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
 assert.ok(account&&token,'Protected staging credentials required');
 const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
-const evidence={scope:'Recover failed E2 window 46641251773; exact staging only, no transaction writes',result:'PENDING',providers:[],restored:false};
+const evidence={scope:'Recover failed E2 window 46641251773; cancel exact unpaid synthetic rental only',result:'PENDING',providers:[],restored:false};
 async function cf(path,method='GET',body){
  const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  assert.ok(r.ok,'Cloudflare HTTP '+r.status);const j=await r.json();assert.ok(j.success,'Cloudflare operation failed');return j.result;
@@ -78,10 +78,31 @@ try{
   // The opened settings differ only in the known test flags. Close these, preserve all other plain bindings and secrets.
   s.vars={...observed.vars};s.secretNames=observed.secretNames;
   for(const key of s.name===T?openFlags:['LODGING_SIMULATED_PAYMENT_ENABLED'])s.vars[key]='false';
-  const before=await counts(s);assert.deepEqual(before,prev.before,'Transaction count changed; do not close recovery until owned rows investigated');
-  const owned=s.name===S?await query(s,"SELECT COUNT(*) n FROM bookings WHERE guest_name LIKE ? OR guest_email LIKE ?",['PM030-TRN-E2-46641251773-%','pm030-trn-e2-46641251773-%@example.test']):await query(s,"SELECT COUNT(*) n FROM rental_bookings WHERE customer_name=?",['PM030-TRN-E2-46641251773']);
-  assert.equal(owned[0].n,0,'Owned transaction exists; preserve recovery');
-  s.item={worker:s.name,openVersion:prev.openVersion,before,ownedRows:0};evidence.providers.push(s.item);
+  const before=await counts(s);
+  if(s.name===S){
+   assert.deepEqual(before,prev.before);
+   const owned=await query(s,"SELECT COUNT(*) n FROM bookings WHERE guest_name LIKE ? OR guest_email LIKE ?",['PM030-TRN-E2-46641251773-%','pm030-trn-e2-46641251773-%@example.test']);
+   assert.equal(owned[0].n,0);s.item={worker:s.name,openVersion:prev.openVersion,before,ownedRows:0};
+  }else{
+   assert.deepEqual(before,{...prev.before,rental_bookings:prev.before.rental_bookings+1},'Only one new rental allowed');
+   const date=failed.api.date,end=new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+   const key='pm030-trn-e2-46641251773',name='PM030-TRN-E2-46641251773';
+   const rows=await query(s,"SELECT b.booking_id,b.status,b.start_date,b.end_date,b.vehicle_id,b.total_price,p.payment_status,p.paid_at,p.paid_by FROM rental_bookings b LEFT JOIN rental_booking_options p USING(booking_id) WHERE b.idempotency_key=? AND b.customer_name=? AND b.customer_phone='080000000000' AND b.start_date=? AND b.end_date=? AND b.with_driver=0",[key,name,date,end]);
+   assert.equal(rows.length,1,'Exact synthetic reservation not found; no mutation');const row=rows[0];assert.match(row.booking_id,/^RT-[A-F0-9]{10}$/);assert.ok(['recorded','cancelled'].includes(row.status));assert.ok(row.payment_status===null||row.payment_status==='unpaid');assert.equal(row.paid_at,null);assert.equal(row.paid_by,null);
+   for(const table of ['rental_origin_orders','rental_origin_items','rental_addon_orders','rental_origin_refunds','rental_origin_cancellations','rental_origin_primary_cancellations','rental_origin_recovery','interop_holds']){
+    assert.equal((await query(s,'SELECT COUNT(*) n FROM '+table+' WHERE booking_id=?',[row.booking_id]))[0].n,0,'Unexpected linked journal '+table);
+   }
+   const other=await query(s,'SELECT COUNT(*) n FROM rental_bookings WHERE customer_name=?',[name]);assert.equal(other[0].n,1);
+   s.item={worker:s.name,openVersion:prev.openVersion,before,ownedRows:1,ownedRental:{id:row.booking_id,vehicle:row.vehicle_id,date,end,statusBefore:row.status,paymentState:row.payment_status??'not_recorded',total:row.total_price}};
+   // Equivalent to the existing staff cancellation for an unlinked unpaid direct rental, but constrained to the exact synthetic fixture.
+   const guard="booking_id=? AND idempotency_key=? AND customer_name=? AND customer_phone='080000000000' AND start_date=? AND end_date=? AND status='recorded' AND NOT EXISTS(SELECT 1 FROM rental_booking_options p WHERE p.booking_id=rental_bookings.booking_id AND (p.payment_status<>'unpaid' OR p.paid_at IS NOT NULL OR p.paid_by IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM rental_origin_orders o WHERE o.booking_id=rental_bookings.booking_id) AND NOT EXISTS(SELECT 1 FROM rental_addon_orders a WHERE a.booking_id=rental_bookings.booking_id) AND NOT EXISTS(SELECT 1 FROM interop_holds h WHERE h.booking_id=rental_bookings.booking_id)";
+   await query(s,"UPDATE rental_bookings SET status='cancelled' WHERE "+guard+" RETURNING booking_id",[row.booking_id,key,name,date,end]);
+   const after=await query(s,"SELECT b.status,p.payment_status,p.paid_at,p.paid_by FROM rental_bookings b LEFT JOIN rental_booking_options p USING(booking_id) WHERE b.booking_id=?",[row.booking_id]);
+   assert.equal(after.length,1);assert.equal(after[0].status,'cancelled');assert.ok(after[0].payment_status===null||after[0].payment_status==='unpaid');assert.equal(after[0].paid_at,null);assert.equal(after[0].paid_by,null);
+   assert.equal((await query(s,"SELECT COUNT(*) n FROM rental_inventory_commitments WHERE vehicle_id=? AND start_date=? AND end_date=? AND status IN ('recorded','contacted','confirmed')",[row.vehicle_id,date,end]))[0].n,0,'Synthetic inventory not free; leave window available');
+   assert.deepEqual(await counts(s),before);s.item.ownedRental.statusAfter='cancelled';s.item.ownedRental.inventoryReleased=true;
+  }
+  evidence.providers.push(s.item);
  }
  // Diagnose the failing pre-booking availability request, without creating anything.
  const date=failed.api.date,end=new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
@@ -89,5 +110,5 @@ try{
   try{const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});const j=await r.json();evidence[name+'Diagnostic']={http:r.status,code:typeof j.code==='string'?j.code:null,roomStock:name==='hotel'&&Array.isArray(j)?j.find(x=>x.roomId==='R0802')?.unitsAvailable:null,availableVehicles:name==='transport'&&Array.isArray(j.vehicles)?j.vehicles.filter(x=>x.available&&x.unitsAvailable>=2).length:null};}catch{evidence[name+'Diagnostic']={unavailable:true};}
  }
  for(const s of [...specs].reverse()){s.item.closedVersion=await deploy(s,false);assert.deepEqual(await counts(s),s.item.before);s.item.restored=true;}
- evidence.restored=true;evidence.result='PASS_SAFE_CLOSURE_NO_TRANSACTION_CREATED';
+ evidence.restored=true;evidence.result='PASS_SAFE_CLOSURE_OWNED_UNPAID_RENTAL';
 }finally{writeFileSync('pm030-trans-e2-recovery.json',JSON.stringify(evidence,null,2)+'\n');}
