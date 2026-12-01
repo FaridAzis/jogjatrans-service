@@ -1,0 +1,84 @@
+name: PM030 actual Wisata E2 sold-out and revised consent
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-wisata-e2-window.yml','ops/pm030-wisata-e2-window.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check ops/pm030-wisata-e2-window.mjs
+          node --check ops/pm030-wisata-e2.mjs
+  execute:
+    needs: verify
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: c64d6d953f5461f4ef6e776db41fabd35505475e
+          path: hotel
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjawisata-service
+          ref: ca843d56bb921c329ab109544a06152b0f45c08d
+          path: wisata-reviewed
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner review and prior successful exact deployment gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(p){const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/'+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          const a=await get('actions/runs/'+process.env.RUN_ID+'/approvals');assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          for(const [id,sha] of [[46625398522,'9378f2681f0ca633f0d77d7d4e7394ff385d930b'],[46626730442,'b5b1683c14c882a3766b97cd1bf01af917148753'],[46636845466,'6db7c579f9f4f3cd18f6ad60222e098e80176f45']]){const j=await get('actions/runs/'+id);assert.equal(j.head_sha,sha);assert.equal(j.conclusion,'success');}
+          JS
+      - name: Prepare exact reviewed runtime without deployment credentials
+        run: |
+          set -euo pipefail
+          test "$(git -C hotel rev-parse HEAD)" = c64d6d953f5461f4ef6e776db41fabd35505475e
+          test "$(git -C wisata-reviewed rev-parse HEAD)" = ca843d56bb921c329ab109544a06152b0f45c08d
+          mkdir wisata
+          git -C wisata-reviewed archive --format=tar HEAD app.py addons.py basket_checkout.py booking_events.py db_turso.py integrations.py interop.py interop_log.py interop_monitor.py mailer.py openapi_spec.py webhooks.py crs-vocabulary.json interop-contract.yaml json-schema requirements.txt vercel.json data/destinations.json public | tar -xf - -C wisata
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          node --check ops/pm030-wisata-e2-window.mjs
+      - name: Execute isolated hotel-only acceptance, verify durable journals and close after cleanup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: node ops/pm030-wisata-e2-window.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-wisata-e2-window
+          path: |
+            pm030-wisata-e2-window.json
+            pm030-wisata-e2.json
+          if-no-files-found: warn
+          retention-days: 7
