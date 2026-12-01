@@ -218,3 +218,7 @@ Trans 5d78180 closed deployment 46640609732 SUCCESS, but actual E2 46641251773 f
 ## 1 December 2026 20:11 WIB — direct unpaid preflight partial result
 
 [46652855282](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46652855282), artifact [15492025975](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46652855282/artifacts/15492025975): TRN RT-D9C1CC2AFF and WIS WJ-IJKS5YH7 PASS_DIRECT_UNPAID, stock reserved then restored, cleaned=true, versionsUnchanged=true, all transaction gates closed. STY stopped before creation on incorrect SQL column names check_in/check_out (pinned schema uses check_in_date/check_out_date). No Stay booking created. Retry STY only, exact same versions, preapproval SQL EXPLAIN against pinned schema; carry previous TRN/WIS results, do not repeat. These are not formal Trip-OFF paid independence tests. Formal release remains blocked by paid policy, independent review and joint evidence.
+
+## 1 December 2026 20:14 WIB — owner approved Trans policy
+
+Owner confirmed 90% refund / 10% cancellation deduction for eligible paid rentals; unpaid Rp0. See [policy](./PM030-TRANS-REFUND-POLICY.md). Previous numeric-policy blocker resolved. Actual paid E5 and two-hotel single-checkout subset queued after exact direct preflight. Full E1 requires both peers, not proven by two-hotel subset. No new test PASS claimed. Production still NO-GO.
