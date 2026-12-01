@@ -1,6 +1,6 @@
 // Closed-candidate deployment only. No migrations, booking writes, flag activation or production targets.
 import assert from 'node:assert/strict';
-import {writeFileSync,readFileSync} from 'node:fs';
+import {writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
@@ -53,10 +53,10 @@ async function deploy(s,opened){
  const vars=opened?{...s.vars,...Object.fromEntries(flags.map(k=>[k,'true']))}:s.vars;
  const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,d1_databases:[{binding:'DB',database_name:s.name+'-demo-db',database_id:s.db}],services:[{binding:s.binding,service:s.peer}],vars,triggers:{crons:[]}};
  if(s.name===S)cfg.assets={directory:'./public',binding:'ASSETS',run_worker_first:true};
- writeFileSync(s.folder+'/wrangler.pm030-trans-e34.jsonc',JSON.stringify(cfg),{mode:0o600});
+ const configFile='wrangler.pm030-trans-e34.jsonc';writeFileSync(s.folder+'/'+configFile,JSON.stringify(cfg),{mode:0o600});assert.ok(existsSync(resolve(s.folder,configFile)),'Generated config missing before deploy');
  const label='PM030 TRN E34 '+(opened?'open ':'closed ')+s.sha+' '+run;
- const r=spawnSync(resolve(s.folder+'/node_modules/.bin/wrangler'),['deploy','--config','wrangler.pm030-trans-e2.jsonc','--keep-vars','--message',label],{cwd:s.folder,env:process.env,stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:180000,maxBuffer:4*1024*1024});
- assert.equal(r.status,0,'Staging deploy failed '+s.name);const v=await active(s);
+ const r=spawnSync(resolve(s.folder+'/node_modules/.bin/wrangler'),['deploy','--config',configFile,'--keep-vars','--message',label],{cwd:s.folder,env:process.env,stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:180000,maxBuffer:4*1024*1024});
+ if(r.status!==0){const msg=String(r.stderr??'')+'\n'+String(r.stdout??'');s.item.deployFailure={exitCode:r.status,configExists:existsSync(resolve(s.folder,configFile)),category:/config.*(not found|does not exist)|ENOENT/i.test(msg)?'CONFIG_NOT_FOUND':/authentication|unauthorized|\b403\b/i.test(msg)?'AUTHORIZATION':/rate.limit|\b429\b/i.test(msg)?'RATE_LIMIT':'OTHER_WRANGLER_ERROR'};throw Error('Staging deploy failed '+s.name+' '+s.item.deployFailure.category);}const v=await active(s);
  const meta=await cf('/workers/scripts/'+s.name+'/versions/'+v);assert.equal(meta.annotations?.['workers/message'],label);await inspect(s,v,opened);return v;
 }
 async function query(s,sql,params){assert.ok(s.db&&!deny.has(s.db));const r=await cf('/d1/database/'+s.db+'/query','POST',{sql,params});assert.ok(r[0]?.success);return r[0].results;}
@@ -151,6 +151,6 @@ try{
  assertEq(evidence.result,'PASS_E3_E4');
 }finally{
  try{if(started&&cases.some(x=>!x.cleaned)){evidence.manualRecoveryRequired=true;throw Error('Exact cleanup not verified; preserve recovery');}
- for(const s of [...attempted].reverse())s.item.closedVersion=await deploy(s,false);evidence.restored=true;
+ for(const s of [...attempted].reverse()){const v=await active(s);if(v===s.previous){await inspect(s,v,false);s.item.closedVersion=v;}else{s.item.closedVersion=await deploy(s,false);}}evidence.restored=true;
  }finally{writeFileSync('pm030-trans-e34-window.json',JSON.stringify(evidence,null,2)+'\n');}
 }
