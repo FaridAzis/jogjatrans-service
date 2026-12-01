@@ -1,6 +1,6 @@
 # PM030 real acceptance matrix — staging only
 
-Updated 2026-12-01 12:29 WIB. Evidence ledger, not release authorization. Production remains NO-GO.
+Updated 2026-12-01 12:44 WIB. Evidence ledger, not release authorization. Production remains NO-GO.
 
 ## Independently verified provider prerequisites
 
@@ -9,7 +9,7 @@ Updated 2026-12-01 12:29 WIB. Evidence ledger, not release authorization. Produc
 | Last-unit 30-way hold race and recovery | [PASS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46448762839) | [PASS + closure](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46448762839) | [PASS + recovery](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46455359500) |
 | Direct vs partner last unit | [PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46457105052) | [PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46571858041) | [PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
 | Simulated payment and cancellation | [35/35 PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46572681058) | BLOCKED: refund percent not configured; no invented policy | [33/33 batch PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
-| Canonical event reception | [Focused diagnostic in progress](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46582227905) | [25 canonical Stay events and 123 legacy Wisata events](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46575988063); overall run failed, no complete acceptance | [19/19 PASS, 11 journal events](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46573456960); two loopback readers only |
+| Canonical event reception | [PASS recovered, 8 canonical Trans and 20 legacy Wisata events](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46583796090) | [25 canonical Stay events and 123 legacy Wisata events](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46575988063); overall run failed, no complete acceptance | [19/19 PASS, 11 journal events](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46573456960); two loopback readers only |
 
 Latest dedicated Wisata Vercel alias verified READY: dpl_8kBgbQvtDdNtUD3AJYCMjNudVgU6, candidate 89d7bb7, sin1. New deployment runtime request-path counts include booking-events; this does not prove authenticated success or mutation acceptance.
 Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46578405327) failed on Stay receiver, but Trans recorded 10 successful pulls and both restored. Superseded diagnostic 46582063054 cancelled before protected execution. Current owner-approved focused diagnostic 46582227905 running; do not run concurrent Worker mutations. Corrected Stay source 842bf04 passed all four CI runs; Trans 151074b1 passed both CI runs; Wisata 583df29 passed all five CI runs.
@@ -70,3 +70,6 @@ Do not promote production, merge provider PRs or bypass release flags on the bas
 4. Record actual 24-hour monitoring as a separate release gate, not an implementation blocker. No final release until evidence and approvals are complete.
 
 - 46582227905 completed DIAGNOSED_FAILURE (FETCH_FAILURE both Stay peers), restored=true. Documented Cloudflare redirect compatibility mismatch addressed in Stay d6c4834e7584e61772a32c8f6cf5fabea25a718b; actual recovery and HTTPS preflight pending. E1 local success retained, no official case upgraded.
+
+- 46583796090: PASS 6/6 actual Stay receiver recovery, all transaction counts unchanged, both Workers restored. Stay b474d6f4-9a96-414f-a1f7-2728fd1360bf; Trans 2470e7f9-929d-4b81-8be7-00cc267f52a8. Wisata legacy backlog not fully drained. HTTPS readiness/auth 7/7 PASS. Browser 46584538793 3/3 PASS public desktop/mobile screenshots, no writes. Formal E1–E6 not run.
+- Next: checker-only synthetic 50% refund test build 2c13b92115f6990067d3d1b51bccc183699a336b on isolated Trans staging, no global payment/cancel/refund policy enabled, restore exact reviewed original candidate. Not business policy or final acceptance; no production change.
