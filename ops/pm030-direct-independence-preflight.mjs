@@ -14,7 +14,7 @@ const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,cfToken=process.env.CLOUDFLARE_API_TOKEN;
 assert.ok(account&&cfToken,'Protected staging credentials required');
 const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
-const evidence={scope:'Three actual staging direct unpaid bookings, closed interop gates; NOT formal Trip isolation',result:'PENDING',providers:[],cases:[]};
+const evidence={scope:'Stay direct unpaid retry only; carry forward verified Trans/Wisata evidence; NOT formal Trip isolation',result:'PENDING',providers:[],cases:[]};
 async function cf(path,method='GET',body){
  const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+cfToken,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  assert.ok(r.ok,'Cloudflare HTTP '+r.status);const j=await r.json();assert.ok(j.success,'Cloudflare operation failed');return j.result;
@@ -92,7 +92,7 @@ async function hotel(){
  const x=record('STY'),marker='PM030-STY-DIRECT-'+run,email=marker.toLowerCase()+'@example.test',key='pm030-sty-direct-'+run;
  let baseline,attempt=false;
  async function stock(){const a=await call(Sbase,'/api/v1/rooms?checkIn='+date+'&checkOut='+end);assert.equal(a.status,200);const b=a.data.find(r=>r.hotelId==='H08'&&r.roomId==='R0802');assert.ok(b&&Number.isSafeInteger(b.unitsAvailable));return b.unitsAvailable;}
- async function owned(){const rows=await query(stay,"SELECT id,status,payment_status,paid_amount,refund_amount FROM bookings WHERE guest_name=? AND guest_email=? AND room_id='R0802' AND check_in=? AND check_out=?",[marker,email,date,end]);assert.ok(rows.length<=1);return rows[0];}
+ async function owned(){const rows=await query(stay,"SELECT id,status,payment_status,paid_amount,refund_amount FROM bookings WHERE guest_name=? AND guest_email=? AND room_id='R0802' AND check_in_date=? AND check_out_date=?",[marker,email,date,end]);assert.ok(rows.length<=1);return rows[0];}
  try{
   baseline=await stock();assert.ok(baseline>=1);x.stockBefore=baseline;assert.equal(await owned(),undefined);
   x.stage='create';attempt=true;const r=await call(Sbase,'/api/v1/hotel-bookings','POST',{hotelId:'H08',roomId:'R0802',guestName:marker,guestEmail:email,guestPhone:'080000000000',guests:1,checkIn:date,checkOut:end,lookupMode:'email',paymentMethod:'qris',notes:marker},{'Idempotency-Key':key});x.createHttp=r.status;assert.equal(r.status,201);
@@ -149,8 +149,13 @@ try{
  await verifyProject(false);const a=await getDeployment(host);assert.equal(a.id??a.uid,previous);assert.equal(a.projectId,project);assert.equal(a.readyState,'READY');assert.equal(a.meta?.githubCommitSha,sha);
  const ready=await call(W,'/api/v1/readiness');assert.equal(ready.status,200);assert.ok(ready.data.ready&&ready.data.durableStorage&&ready.data.simulation);evidence.wisata={version:previous,closed:true};
  // Distinct tests on independent origins, no flag/deployment changes and no request to JogjaTrip.
- await hotel();await rental();await wisata();
- for(const s of specs){await inspect(s,s.previous);const now=await counts(s);const x=evidence.cases.find(x=>x.label===(s.name===S?'STY':'TRN'));assert.deepEqual(now,{...s.before,[s.name===S?'bookings':'rental_bookings']:s.before[s.name===S?'bookings':'rental_bookings']+(x.id?1:0)});}
+ const old=JSON.parse(readFileSync('prior-direct/pm030-direct-independence-preflight.json','utf8'));
+ assert.equal(old.result,'PARTIAL_OR_FAILED');assert.equal(old.versionsUnchanged,true);
+ assert.equal(old.providers.find(x=>x.worker===S).version,stay.previous);assert.equal(old.providers.find(x=>x.worker===T).version,trans.previous);assert.equal(old.wisata.version,previous);
+ for(const label of ['TRN','WIS']){const x=old.cases.find(x=>x.label===label);assert.equal(x.result,'PASS_DIRECT_UNPAID');assert.equal(x.cleaned,true);assert.equal(x.stockReserved,true);evidence.cases.push({...x,carriedFromRun:'46652855282'});}
+ assert.equal(old.cases.find(x=>x.label==='STY').stage,'preflight');assert.equal(old.cases.find(x=>x.label==='STY').id,undefined);
+ await hotel();
+ for(const s of specs){await inspect(s,s.previous);const now=await counts(s);const x=evidence.cases.find(x=>x.label===(s.name===S?'STY':'TRN'));assert.deepEqual(now,{...s.before,[s.name===S?'bookings':'rental_bookings']:s.before[s.name===S?'bookings':'rental_bookings']+(x.id&&!x.carriedFromRun?1:0)});}
  await verifyProject(false);const final=await getDeployment(host);assert.equal(final.id??final.uid,previous);evidence.versionsUnchanged=true;
  evidence.result=evidence.cases.every(x=>x.result==='PASS_DIRECT_UNPAID'&&x.cleaned)?'PASS_DIRECT_UNPAID_ALL_THREE':'PARTIAL_OR_FAILED';assert.equal(evidence.result,'PASS_DIRECT_UNPAID_ALL_THREE');
-}finally{writeFileSync('pm030-direct-independence-preflight.json',JSON.stringify(evidence,null,2)+'\n');}
+}finally{writeFileSync('pm030-direct-independence-combined.json',JSON.stringify(evidence,null,2)+'\n');}

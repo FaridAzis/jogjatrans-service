@@ -16,3 +16,5 @@ Staging only; not production release approval. All three latest candidates are d
 - Remaining shared: real E1–E6 four origins, screenshot/log/correlation/event evidence, independence, 24h observation, PM/owner signoff. Do not edit manifest to PASS without actual evidence.
 
 Next: three actual direct unpaid staging preflight cases with no flag change. Formal independence still requires controlled Trip isolation, full payment/receipt and joint evidence. Remaining own E1 (three), Trans E5/E6, and two E6 partial upgrades are paid-policy/joint-evidence blocked. No paid policy assumed.
+
+- Direct unpaid staging preflight [46652855282](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46652855282): Trans and Wisata passed and cleaned; Stay test SQL mismatch before booking; retry only Stay. All deployed versions unchanged. This does not certify formal independence.

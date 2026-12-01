@@ -1,4 +1,4 @@
-name: PM030 three direct staging booking independence preflight
+name: PM030 Stay direct retry and carry forward Trans Wisata
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -16,7 +16,26 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: node --check ops/pm030-direct-independence-preflight.mjs
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: c64d6d953f5461f4ef6e776db41fabd35505475e
+          path: hotel-schema
+          persist-credentials: false
+      - run: |
+          node --check ops/pm030-direct-independence-preflight.mjs
+          python3 - <<'PY'
+          import sqlite3, re
+          from pathlib import Path
+          schema=Path('hotel-schema/db/schema.sql').read_text()
+          code=Path('ops/pm030-direct-independence-preflight.mjs').read_text()
+          ddl=re.search(r'CREATE TABLE bookings\s*\([\s\S]*?\n\s*\);',schema).group()
+          sql=re.search(r'"(SELECT id,status,payment_status,paid_amount,refund_amount FROM bookings WHERE guest_name=\?[^"]+)"',code).group(1)
+          conn=sqlite3.connect(':memory:')
+          conn.execute(ddl)
+          conn.execute('EXPLAIN '+sql, ('test','test@example.test','2027-03-31','2027-04-01')).fetchall()
+          assert 'await hotel();await rental();await wisata();' not in code
+          PY
   execute:
     needs: gate
     if: github.ref == 'refs/heads/ops/stage-contract-02-final'
@@ -27,7 +46,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify owner and exact E34 success
+      - name: Verify owner, exact E34 success and prior direct result
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
@@ -37,6 +56,7 @@ jobs:
           async function get(path){const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
           const a=await get('actions/runs/'+process.env.RUN_ID+'/approvals');assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
           const j=await get('actions/runs/46651551527');assert.equal(j.head_sha,'71947e083743f4266ef6f49d6ca5a516a11b37cc');assert.equal(j.conclusion,'success');
+          const p=await get('actions/runs/46652855282');assert.equal(p.head_sha,'0dd367a31c83d0f8a98cbc305808fb0763283248');assert.equal(p.conclusion,'failure');
           JS
       - uses: actions/download-artifact@v4
         with:
@@ -44,7 +64,13 @@ jobs:
           path: previous
           run-id: 46651551527
           github-token: ${{ github.token }}
-      - name: Verify exact closed deployments and execute three direct unpaid bookings with cleanup
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-direct-independence-preflight
+          path: prior-direct
+          run-id: 46652855282
+          github-token: ${{ github.token }}
+      - name: Verify exact closed deployments and retry only Stay
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -53,6 +79,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pm030-direct-independence-preflight
-          path: pm030-direct-independence-preflight.json
+          name: pm030-direct-independence-combined
+          path: pm030-direct-independence-combined.json
           if-no-files-found: warn
