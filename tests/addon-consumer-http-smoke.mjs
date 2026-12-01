@@ -119,7 +119,7 @@ try{
  assert.equal((await submit(b,{...payload,consent:false})).status,400);
  const countBefore=h.count.post+w.count.post;
  for(const pickup of ['cash_on_pickup','transfer_on_pickup','qris_on_pickup']){const denied=await submit(b,{...payload,method:pickup});assert.equal(denied.status,400);}
- const unpaid=await fetch(new URL('/api/v1/rentals/bookings/'+b.bookingId,base),{headers:{'X-Booking-Token':b.accessToken}}).then(r=>r.json());assert.equal(unpaid.paymentState,'unpaid');assert.equal(unpaid.paymentChannel,'pickup');assert.equal(unpaid.paymentMethod,'cash_on_pickup');assert.equal(h.count.post+w.count.post,countBefore,'pickup method cannot create holds or charge');
+ const beforePrepaid=await fetch(new URL('/api/v1/rentals/bookings/'+b.bookingId,base),{headers:{'X-Booking-Token':b.accessToken}}).then(r=>r.json());assert.equal(beforePrepaid.paymentState,'unpaid');assert.equal(beforePrepaid.paymentChannel,'pickup');assert.equal(beforePrepaid.paymentMethod,'cash_on_pickup');assert.equal(h.count.post+w.count.post,countBefore,'pickup method cannot create holds or charge');
  for(const provider of ['hotel','wisata']){
    const picks=Array.from({length:4},(_,i)=>({provider,offerKey:'distinct-'+i,expectedTotalPrice:100}));
    assert.equal((await submit(b,{...payload,addons:picks})).status,400,'four rows of one provider must be rejected');

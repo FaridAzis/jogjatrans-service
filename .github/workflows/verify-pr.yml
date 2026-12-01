@@ -44,6 +44,7 @@ jobs:
       - name: Check frontend and contracts
         run: |
           npm run test:frontend
+          for script in tests/*.mjs; do node --check "$script"; done
           npm run test:contract
       - name: Verify generated OpenAPI against official Contract 0.2 YAML
         run: |
