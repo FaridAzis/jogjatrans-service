@@ -1,0 +1,90 @@
+name: PM030 actual Trans E3 and E4 combined unpaid window
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-trans-e34-window.yml','ops/pm030-trans-e34-window.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          node --check ops/pm030-trans-e34-window.mjs
+      - name: Require exact E2 success and closed staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46646515627',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'104c85c08eba9faae61126367630608735438300');assert.equal(j.conclusion,'success');
+          JS
+  execute:
+    needs: gate
+    environment: interop-staging
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: c64d6d953f5461f4ef6e776db41fabd35505475e
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const a=await r.json();assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-e2-retry
+          path: previous
+          run-id: 46646515627
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-unpaid-reviewed-package
+          path: reviewed-package
+          run-id: 46640609732
+          github-token: ${{ github.token }}
+      - name: Prepare reviewed packages without credentials
+        run: |
+          set -euo pipefail
+          (cd reviewed-package && sha256sum -c SHA256SUMS)
+          unzip -q reviewed-package/source.zip
+          tar -xzf reviewed-package/build.tar.gz -C transport
+          test "$(git -C hotel rev-parse HEAD)" = c64d6d953f5461f4ef6e776db41fabd35505475e
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+      - name: Execute E3 and E4 exact unpaid fixtures, verify durable cleanup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/pm030-trans-e34-window.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trans-e34-window
+          path: pm030-trans-e34-window.json
+          if-no-files-found: warn
