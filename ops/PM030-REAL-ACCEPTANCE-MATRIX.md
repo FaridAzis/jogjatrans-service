@@ -1,6 +1,6 @@
 # PM030 real acceptance matrix — staging only
 
-Updated 2026-12-01 12:44 WIB. Evidence ledger, not release authorization. Production remains NO-GO.
+Updated 2026-12-01 12:55 WIB. Evidence ledger, not release authorization. Production remains NO-GO.
 
 ## Independently verified provider prerequisites
 
@@ -8,11 +8,11 @@ Updated 2026-12-01 12:44 WIB. Evidence ledger, not release authorization. Produc
 |---|---|---|---|
 | Last-unit 30-way hold race and recovery | [PASS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46448762839) | [PASS + closure](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46448762839) | [PASS + recovery](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46455359500) |
 | Direct vs partner last unit | [PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46457105052) | [PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46571858041) | [PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
-| Simulated payment and cancellation | [35/35 PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46572681058) | BLOCKED: refund percent not configured; no invented policy | [33/33 batch PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
+| Simulated payment and cancellation | [35/35 PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46572681058) | [24/24 PASS HTTPS — checker-only 50% fixture](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46585623328); actual refund percent still unapproved/unconfigured | [33/33 batch PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
 | Canonical event reception | [PASS recovered, 8 canonical Trans and 20 legacy Wisata events](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46583796090) | [25 canonical Stay events and 123 legacy Wisata events](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46575988063); overall run failed, no complete acceptance | [19/19 PASS, 11 journal events](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46573456960); two loopback readers only |
 
 Latest dedicated Wisata Vercel alias verified READY: dpl_8kBgbQvtDdNtUD3AJYCMjNudVgU6, candidate 89d7bb7, sin1. New deployment runtime request-path counts include booking-events; this does not prove authenticated success or mutation acceptance.
-Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46578405327) failed on Stay receiver, but Trans recorded 10 successful pulls and both restored. Superseded diagnostic 46582063054 cancelled before protected execution. Current owner-approved focused diagnostic 46582227905 running; do not run concurrent Worker mutations. Corrected Stay source 842bf04 passed all four CI runs; Trans 151074b1 passed both CI runs; Wisata 583df29 passed all five CI runs.
+Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46578405327) failed on Stay receiver, but Trans recorded 10 successful pulls and both restored. Superseded diagnostic 46582063054 cancelled before protected execution. Focused diagnostic 46582227905 completed with FETCH_FAILURE and restoration; corrected candidate d6c4834 proved real recovery in 46583796090. Corrected Stay source 842bf04 passed all four CI runs; Trans 151074b1 passed both CI runs; Wisata 583df29 passed all five CI runs.
 
 ## Completed local rehearsal (not official acceptance)
 
@@ -64,12 +64,23 @@ Do not promote production, merge provider PRs or bypass release flags on the bas
 
 ## Remaining combined execution gates
 
-1. Finish focused diagnostic and verify restoration. No broad scheduler rerun until specific failure category is resolved.
+1. DONE for Stay/Trans receiver path: 46583796090 PASS, restored; no repeat. Canonical Wisata HTTPS sender/receiver and 24-hour monitoring still open.
 2. Require known approved numeric Trans cancellation policy (do not invent one), actual candidate provider readiness and scoped credentials; distinguish missing policy from failed implementation. Activate only isolated staging flags under one reviewed deployment/rollback plan.
 3. Batch the three origin HTTPS suites E1–E6 and independence with scoped synthetic inventory and cleanup; Trip's 6 real cases need its staging operator and credentials. A provider-only/API run does not replace required browser screenshots or the full origin journey.
 4. Record actual 24-hour monitoring as a separate release gate, not an implementation blocker. No final release until evidence and approvals are complete.
 
-- 46582227905 completed DIAGNOSED_FAILURE (FETCH_FAILURE both Stay peers), restored=true. Documented Cloudflare redirect compatibility mismatch addressed in Stay d6c4834e7584e61772a32c8f6cf5fabea25a718b; actual recovery and HTTPS preflight pending. E1 local success retained, no official case upgraded.
+- 46582227905 completed DIAGNOSED_FAILURE (FETCH_FAILURE both Stay peers), restored=true. Documented Cloudflare redirect compatibility mismatch addressed in Stay d6c4834e7584e61772a32c8f6cf5fabea25a718b; actual recovery and HTTPS preflight passed in 46583796090. E1 local success retained, no official case upgraded.
 
 - 46583796090: PASS 6/6 actual Stay receiver recovery, all transaction counts unchanged, both Workers restored. Stay b474d6f4-9a96-414f-a1f7-2728fd1360bf; Trans 2470e7f9-929d-4b81-8be7-00cc267f52a8. Wisata legacy backlog not fully drained. HTTPS readiness/auth 7/7 PASS. Browser 46584538793 3/3 PASS public desktop/mobile screenshots, no writes. Formal E1–E6 not run.
 - Next: checker-only synthetic 50% refund test build 2c13b92115f6990067d3d1b51bccc183699a336b on isolated Trans staging, no global payment/cancel/refund policy enabled, restore exact reviewed original candidate. Not business policy or final acceptance; no production change.
+
+## Trans HTTPS payment/refund proof — complete fixture test
+
+[46585623328](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46585623328), job 142430731438, completed 2026-12-01 12:53 WIB: 24/24 PASS_FIXTURE_ONLY; isolated temporary build 2c13b92115f6990067d3d1b51bccc183699a336b. Exact amount, cross-partner isolation, idempotent confirm/cancel, 50% simulated refund, legacy unpaid zero refund, receipt/journal reconciliation, stock restoration. Two scoped synthetic terminal audit bookings, one receipt and two cancellation journals retained. Temporary credentials revoked and reviewed original candidate restored; active version 9e5fdd8e-60b1-46a6-bb2f-f935282847a3. Stay closed version b474d6f4-9a96-414f-a1f7-2728fd1360bf unchanged. Actual policy not approved and not enabled. Never merge the ops/pm030-trans-paid-fixture branch.
+
+## Final acceptance prerequisites still blocking official PASS
+
+- Require provider owner's actual rental cancellation percentage, not a fixture value; then apply only to the approved isolated staging deployment. Do not enable global simulated paid checkout without verifiable cancellation/compensation.
+- Wisata staging Vercel alias currently READY, dedicated Turso staging, canonical/sync/payment-cancel/add-on gates remain closed; actual inbound/outbound canonical event test and deployed-origin transaction acceptance remain open. No secret values retrieved.
+- All 24 official E1–E6 cells and three independence checks remain PENDING_NOT_RUN. Three-origin four-line local rehearsal passed and public desktop/mobile screenshots exist, but neither is formal HTTPS transaction acceptance.
+- Prepare one coordinated paid acceptance activation and cleanup window after required policy and deployment credentials are valid; no concurrent flag changes. 24-hour monitoring and PM/owner release gate separate. Production NO-GO.
