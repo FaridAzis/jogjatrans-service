@@ -1,0 +1,136 @@
+name: PM030 actual Wisata price consent and partial refund via Stay only
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-wisata-e35-window.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check ops/pm030-wisata-e35-window.mjs
+  hold-release:
+    needs: syntax
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Sapexxx/jogjatrip-itinerary
+          ref: 2b6e8f2f830761bbcf41d06a920dc1f538a052c1
+          path: contract
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: d6c4834e7584e61772a32c8f6cf5fabea25a718b
+          path: hotel
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 151074b1c20a108dc64e42efc8cffe656ebdc832
+          path: transport
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: reviewed-trans-build
+          path: transport/build
+          repository: FaridAzis/jogjatrans-service
+          run-id: 46426535767
+          github-token: ${{ github.token }}
+      - name: Verify owner approval and exact PM contract
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          test "$(git -C contract rev-parse HEAD)" = 2b6e8f2f830761bbcf41d06a920dc1f538a052c1
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const a=await r.json();assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-wisata-readonly
+          path: verified-wisata
+          repository: FaridAzis/jogjatrans-service
+          run-id: 46440578707
+          github-token: ${{ github.token }}
+      - name: Verify exact successful Wisata run and restored evidence before transaction tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46440578707',{redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const j=await r.json();assert.equal(j.conclusion,'success');assert.equal(j.head_sha,'76de476fb1d8fe2a1fdd530732facfb0323b7bd2');
+          const e=JSON.parse(readFileSync('verified-wisata/pm030-wisata-readonly.json','utf8'));
+          assert.equal(e.result,'PASS');assert.equal(e.restored,true);assert.equal(e.candidate,'14d2b7beaaaff2b86524a4eb889e096a128ee192');assert.ok(e.checks.filter(x=>x.startsWith('PASS')).length>=7);assert.ok(!e.checks.some(x=>x.startsWith('FAIL')));
+          JS
+      - name: Prepare pinned sources before deployment secrets
+        run: |
+          test "$(git -C hotel rev-parse HEAD)" = d6c4834e7584e61772a32c8f6cf5fabea25a718b
+          test "$(git -C transport rev-parse HEAD)" = 151074b1c20a108dc64e42efc8cffe656ebdc832
+          test -f transport/build/worker/shim.mjs
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm --prefix hotel test
+          (cd transport && npm install --no-audit --no-fund)
+          node --check ops/pm030-wisata-e35-window.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-wisata-receiver
+          path: verified-receiver
+          run-id: 46598834334
+          github-token: ${{ github.token }}
+      - name: Require exact Wisata diagnostic candidate and green CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const sha='ac67fe718a93f774728b0d0bd6f91d2824fd5973';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjawisata-service/actions/runs?head_sha='+sha,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);
+          const runs=(await r.json()).workflow_runs;
+          for(const name of ['Tests','Locked checkout - actual local providers','Actual local providers - legacy JogjaTrip E8 E9 regression','Contract 0.3 final - isolated local wisata provider']){
+            assert.ok(runs.some(x=>x.name===name&&x.head_sha===sha&&x.conclusion==='success'),'Missing green CI: '+name);
+          }
+          JS
+      - name: Execute only WIS E3 and E5 with Stay; preserve recovery if cleanup uncertain
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --check ops/pm030-wisata-e35.mjs
+          node ops/pm030-wisata-e35-window.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-wisata-e35
+          path: |
+            pm030-wisata-e35-window.json
+            pm030-wisata-e35.json
+          if-no-files-found: warn
+          retention-days: 7
