@@ -10,12 +10,12 @@ assert.ok(account&&api);
 const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
 const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8864-77565c5335c0']);
 const specs=[
- {name:S,provider:'hotel',folder:'hotel',peer:T,peerProvider:'transport',binding:'TRANSPORT_SERVICE',sha:'842bf04445d75a78101f67c429b41d7d339a5181',expected:'f4a45b72-0ea3-4162-9558-e02cddf2b130',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],off:['LODGING_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','WEBHOOKS_ENABLED'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W}},
- {name:T,provider:'transport',folder:'transport',peer:S,peerProvider:'hotel',binding:'HOTEL_SERVICE',sha:'151074b1c20a108dc64e42efc8cffe656ebdc832',expected:'a3738c0d-54c0-4b70-bdaf-cd05c505ca33',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','rental_booking_options','interop_holds','interop_simulated_payments','interop_cancellations'],off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W}}
+ {name:S,provider:'hotel',folder:'hotel',peer:T,peerProvider:'transport',binding:'TRANSPORT_SERVICE',sha:'d6c4834e7584e61772a32c8f6cf5fabea25a718b',expected:'1b42fcd5-469e-442a-bf80-27e9d2b74116',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],off:['LODGING_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','WEBHOOKS_ENABLED'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W}},
+ {name:T,provider:'transport',folder:'transport',peer:S,peerProvider:'hotel',binding:'HOTEL_SERVICE',sha:'151074b1c20a108dc64e42efc8cffe656ebdc832',expected:'1d736866-075b-4a73-a68d-f8227f4e61c6',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','rental_booking_options','interop_holds','interop_simulated_payments','interop_cancellations'],off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W}}
 ];
 const flags=['BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED'];
 const base=1000000000000,sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const e={scope:'Focused actual Stay receiver diagnosis and canonical Trans feed; no repeat Trans scheduler or live-lag acceptance',checks:[],workers:[],result:'PENDING',restored:false};
+const e={scope:'Focused redirect-compatibility recovery of actual Stay receiver and canonical Trans feed; no repeat Trans scheduler or live-lag acceptance',checks:[],workers:[],result:'PENDING',restored:false};
 const check=(label,ok)=>{e.checks.push({label,pass:!!ok});assert.ok(ok,label);};
 async function cf(path,method='GET',body){
  const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+api,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
@@ -107,8 +107,27 @@ try{
  const migration=readFileSync('hotel/db/migrations/021_staging_event_diagnostics.sql','utf8');
  assert.match(migration,/CREATE TABLE IF NOT EXISTS booking_event_staging_diagnostics/);
  await query(hotel,migration);
- for(const s of [transport,hotel]){s.attempted=true;s.item.temporaryVersion=await deploy(s,true);}
+ transport.attempted=true;transport.item.temporaryVersion=await deploy(transport,true);
+ // Both booking-related gates and Stay scheduler remain closed here. Re-arm
+ // only the two exact failed staging leases from 46582227905 after the
+ // reviewed code fix; preserve prior attempt, success, failure count, and inbox.
+ const known={transport:1796102936623,wisata:1796102937151};
+ const prior=await query(hotel,'SELECT provider,attempt_ms,code FROM booking_event_staging_diagnostics ORDER BY provider');
+ const pending=hotel.initial.state;
+ assert.equal(prior.length,2);assert.equal(pending.length,2);
+ const rearmed=[];
+ for(const p of pending){
+  const diag=prior.find(x=>x.provider===p.provider);
+  assert.ok(Object.hasOwn(known,p.provider)&&p.sync_state==='failed'&&p.last_attempt_ms===known[p.provider]&&diag?.attempt_ms===known[p.provider]&&diag.code==='FETCH_FAILURE','Unexpected staging failure state');
+  if(p.next_attempt_ms>Date.now()){
+   const due=Date.now();
+   const rows=await query(hotel,`UPDATE booking_event_sync_state SET next_attempt_ms=? WHERE scope='staging' AND provider=? AND lease_id IS NULL AND sync_state='failed' AND last_attempt_ms=? AND next_attempt_ms=? AND failures=? RETURNING provider,next_attempt_ms`,[due,p.provider,p.last_attempt_ms,p.next_attempt_ms,p.failures]);
+   assert.equal(rows.length,1);rearmed.push({provider:p.provider,previousNextAttemptMs:p.next_attempt_ms,nextAttemptMs:due});
+  }
+ }
+ hotel.item.rearmed=rearmed;
  const start=Date.now();e.observationStart=new Date(start).toISOString();
+ hotel.attempted=true;hotel.item.temporaryVersion=await deploy(hotel,true);
  // Observe the first actual new Stay attempts, stop promptly on a diagnosed
  // failure instead of repeatedly waiting through increasing backoff.
  const deadline=start+15*60*1000;

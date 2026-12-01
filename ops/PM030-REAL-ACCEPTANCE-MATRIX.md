@@ -68,3 +68,5 @@ Do not promote production, merge provider PRs or bypass release flags on the bas
 2. Require known approved numeric Trans cancellation policy (do not invent one), actual candidate provider readiness and scoped credentials; distinguish missing policy from failed implementation. Activate only isolated staging flags under one reviewed deployment/rollback plan.
 3. Batch the three origin HTTPS suites E1–E6 and independence with scoped synthetic inventory and cleanup; Trip's 6 real cases need its staging operator and credentials. A provider-only/API run does not replace required browser screenshots or the full origin journey.
 4. Record actual 24-hour monitoring as a separate release gate, not an implementation blocker. No final release until evidence and approvals are complete.
+
+- 46582227905 completed DIAGNOSED_FAILURE (FETCH_FAILURE both Stay peers), restored=true. Documented Cloudflare redirect compatibility mismatch addressed in Stay d6c4834e7584e61772a32c8f6cf5fabea25a718b; actual recovery and HTTPS preflight pending. E1 local success retained, no official case upgraded.

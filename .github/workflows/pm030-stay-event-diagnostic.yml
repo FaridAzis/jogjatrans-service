@@ -1,4 +1,4 @@
-name: PM030 focused Stay scheduler diagnosis
+name: PM030 Stay redirect compatibility recovery and staging preflight
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 842bf04445d75a78101f67c429b41d7d339a5181
+          ref: d6c4834e7584e61772a32c8f6cf5fabea25a718b
           path: hotel
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -90,7 +90,7 @@ jobs:
           JS
       - name: Prepare pinned sources before deployment secrets
         run: |
-          test "$(git -C hotel rev-parse HEAD)" = 842bf04445d75a78101f67c429b41d7d339a5181
+          test "$(git -C hotel rev-parse HEAD)" = d6c4834e7584e61772a32c8f6cf5fabea25a718b
           test "$(git -C transport rev-parse HEAD)" = 151074b1c20a108dc64e42efc8cffe656ebdc832
           test -f transport/build/worker/shim.mjs
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
@@ -109,15 +109,41 @@ jobs:
           path: verified-trans-mixed
           run-id: 46571858041
           github-token: ${{ github.token }}
-      - name: Focused Stay receiver diagnostic and restore flags
+      - name: Verify repaired Stay native fetch and restore flags
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node ops/pm030-stay-event-diagnostic.mjs
+      - name: Combined post-recovery HTTPS readiness and auth boundaries
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {writeFileSync} from 'node:fs';
+          const peers=[['Stay','https://jogjastay-interop-02.jogjawisata.workers.dev'],['Trans','https://jogjatrans-interop-02.jogjawisata.workers.dev'],['Wisata','https://jogjawisata-interop-staging.vercel.app']];
+          const results=[];
+          for(const [app,origin] of peers){
+           for(const [path,expected] of [['/api/v1/health',200],['/api/v1/interop/capabilities',401],...(app==='Wisata'?[['/api/v1/readiness',200]]:[])]){
+            let last;
+            for(let i=0;i<3;i++){
+             try{
+              const r=await fetch(origin+path,{redirect:'error',signal:AbortSignal.timeout(45000),headers:{Accept:'application/json'}});
+              const body=await r.json();last={app,path,status:r.status,pass:r.status===expected&&!!body&&typeof body==='object'&&(path!=='/api/v1/readiness'||(body.ready===true&&body.durableStorage===true&&body.simulation===true))};
+              if(last.pass)break;
+             }catch(e){last={app,path,error:e.name,pass:false};}
+             if(i<2)await new Promise(r=>setTimeout(r,10000));
+            }
+            results.push(last);
+           }
+          }
+          writeFileSync('pm030-combined-ingress.json',JSON.stringify({scope:'anonymous HTTPS readiness and auth boundary only, not checkout acceptance',results},null,2));
+          console.log(JSON.stringify(results));assert.ok(results.every(x=>x.pass));
+          JS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pm030-stay-event-diagnostic
-          path: pm030-stay-event-diagnostic.json
+          path: |
+            pm030-stay-event-diagnostic.json
+            pm030-combined-ingress.json
           if-no-files-found: warn
           retention-days: 7
