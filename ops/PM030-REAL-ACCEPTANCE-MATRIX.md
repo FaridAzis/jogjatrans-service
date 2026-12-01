@@ -190,3 +190,7 @@ Next Trans acceptance preflight identified source-level gap: current origin_canc
 ## 1 December 2026 — provider PR review readiness and Trans correction
 
 Stay #28 and Wisata #8 changed from draft to ready-for-review after green candidate checks and review evidence comments; Trans #27 changed to ready-for-review after push CI 46639437157 SUCCESS at 5d78180, with PR CI 46639448411 still running. Review comments are not owner approvals. No merges. Trans source now supports atomic unpaid abandonment on terminal review basket with local D1/API/browser regression PASS; no paid policy assumption. Prepared protected Trans-only closed deployment gated on both exact CI runs; other providers remain unchanged. No new real acceptance cell upgraded; formal release remains NO-GO.
+
+## 1 December 2026 19:02 WIB — Trans E2 failed; recovery required
+
+Trans 5d78180 closed deployment 46640609732 SUCCESS, but actual E2 46641251773 failed with cleanup not verified. Artifact 15484414686: no recorded rental ID or blocker IDs; both temporary open versions remain active per artifact, restoration false. Root API assertion hidden by cleanup exception; do not claim root cause. Recovery must verify actual zero owned rows and unchanged transaction counts before closing exact isolated staging versions; no history deletion, no paid policy change. Do not run a new transaction window until recovery succeeds.

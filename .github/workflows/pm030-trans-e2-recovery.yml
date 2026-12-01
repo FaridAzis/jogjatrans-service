@@ -1,0 +1,91 @@
+name: PM030 recover failed Trans E2 window safely
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-trans-e2-recovery.yml','ops/pm030-trans-e2-recovery.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          node --check ops/pm030-trans-e2-recovery.mjs
+      - name: Require exact failed window and prior deployment evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46640609732',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'c06b812a7b84596984cd9313cd2a0f9e7cfd22d6');assert.equal(j.conclusion,'success');
+          const f=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46641251773',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(f.status,200);const x=await f.json();assert.equal(x.head_sha,'a285a00ee5c9e92619ed8161d68b9582f42758c1');assert.equal(x.conclusion,'failure');
+          JS
+  execute:
+    needs: gate
+    environment: interop-staging
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: c64d6d953f5461f4ef6e776db41fabd35505475e
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const a=await r.json();assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-e2-unpaid
+          path: failed
+          run-id: 46641251773
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-unpaid-reviewed-package
+          path: reviewed-package
+          run-id: 46640609732
+          github-token: ${{ github.token }}
+      - name: Prepare reviewed packages without credentials
+        run: |
+          set -euo pipefail
+          (cd reviewed-package && sha256sum -c SHA256SUMS)
+          unzip -q reviewed-package/source.zip
+          tar -xzf reviewed-package/build.tar.gz -C transport
+          test "$(git -C hotel rev-parse HEAD)" = c64d6d953f5461f4ef6e776db41fabd35505475e
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+      - name: Verify zero new transactions and close exact failed staging window
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/pm030-trans-e2-recovery.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trans-e2-recovery
+          path: pm030-trans-e2-recovery.json
+          if-no-files-found: warn
