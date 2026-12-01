@@ -1,4 +1,4 @@
-name: PM030 focused Wisata receiver diagnosis for both peers
+name: PM030 verify Wisata service HTTP identity and both canonical receivers
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -109,7 +109,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          const sha='6d6fe407c32d90e396c6b562346159b8cd9c519d';
+          const sha='ac67fe718a93f774728b0d0bd6f91d2824fd5973';
           const r=await fetch('https://api.github.com/repos/FaridAzis/jogjawisata-service/actions/runs?head_sha='+sha,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
           assert.equal(r.status,200);
           const runs=(await r.json()).workflow_runs;
