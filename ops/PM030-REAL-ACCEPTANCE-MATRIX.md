@@ -36,9 +36,9 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 | TRN | E6 peer outage/unknown confirmation, reconcile without duplicate | PENDING_NOT_RUN | — |
 | WIS | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
 | WIS | E2 sold-out hold and new consent | PENDING_NOT_RUN | — |
-| WIS | E3 any price change requires explicit consent | PENDING_NOT_RUN | — |
+| WIS | E3 any price change requires explicit consent | PASS_API_ONLY | [46600694590](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46600694590): +1 IDR, released, declined, stock restored; browser/event evidence pending |
 | WIS | E4 payment failure releases holds | PENDING_NOT_RUN | — |
-| WIS | E5 partial refund by actual provider policy | PENDING_NOT_RUN | — |
+| WIS | E5 partial refund by actual provider policy | PASS_API_ONLY | [46600694590](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46600694590): 755000 refund, voucher/journal/replay/stock; browser/event evidence pending |
 | WIS | E6 peer outage/unknown confirmation, reconcile without duplicate | PENDING_NOT_RUN | — |
 | TRP | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
 | TRP | E2 sold-out hold and new consent | PENDING_NOT_RUN | — |
@@ -108,3 +108,7 @@ Next coordinated staging-only sender test: enable Wisata canonical feed (all tra
 ## Prepared next real origin tests (no Trans policy assumption)
 
 WIS E3 + E5 hotel-only real HTTPS API package: use known dedicated ticket fixture 66, a unique synthetic account, published Stay/Wisata refund policy only; no Trans paid flag, no invented percentage. Check one-rupiah price change, release, rejected consent, replay, exact partial refund and reversed settlement, stock restoration, D1 journal. Keep cancellation gates available if cleanup uncertain. Browser/event evidence still required for official acceptance. Do not approve until isolated Wisata ADDON_ENABLED and BASKET_CANCEL_ENABLED exact candidate are READY. No production change.
+
+## 1 December 2026 15:04 WIB — WIS E3/E5 actual API evidence
+
+46600694590 SUCCESS, 4 window + 9 API checks, PASS_API_ONLY. Hotel-only partner line. E3 WJ-37OJHU29 +1 IDR stale price, released, unpaid, replay, primary and peer stock restored. E5 WJ-T0E1YA4O, total IDR 1510000, refund 755000 (hotel 750000 and ticket 5000), exact D1 receipt/cancellation journal, cancellation replay, both stocks restored. Trans unchanged; no invented policy. Stay closed version f031c0e1-f5bf-4b9a-8614-0f0e37dd0765; Trans ebe04fb6-7687-4dd4-a4df-e91e7daf9c64. Wisata alias restored to closed exact ac67fe7 dpl_EaKtBdGFTA2bz8Hudp1etMRMCvUY, ADDON_ENABLED and BASKET_CANCEL_ENABLED false. Remaining browser/new event proof required for official case PASS. Next Stay origin price rejection review exposed native primary cancellation guard blocking even fully released unpaid basket; new candidate 04ef6d544fbd9f402de7086eaf977f03fad69575 adds atomic safe-abandon guard and regression checks. Do not deploy before green CI. Do not enable paid Trans without explicit approved policy. Official acceptance 0/24 complete, two API-only cases, 22 not fully executed. No production changes.
