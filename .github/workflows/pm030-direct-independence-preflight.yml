@@ -1,0 +1,58 @@
+name: PM030 three direct staging booking independence preflight
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-direct-independence-preflight.yml','ops/pm030-direct-independence-preflight.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --check ops/pm030-direct-independence-preflight.mjs
+  execute:
+    needs: gate
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify owner and exact E34 success
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(path){const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          const a=await get('actions/runs/'+process.env.RUN_ID+'/approvals');assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          const j=await get('actions/runs/46651551527');assert.equal(j.head_sha,'71947e083743f4266ef6f49d6ca5a516a11b37cc');assert.equal(j.conclusion,'success');
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-e34-window
+          path: previous
+          run-id: 46651551527
+          github-token: ${{ github.token }}
+      - name: Verify exact closed deployments and execute three direct unpaid bookings with cleanup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: node ops/pm030-direct-independence-preflight.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-direct-independence-preflight
+          path: pm030-direct-independence-preflight.json
+          if-no-files-found: warn

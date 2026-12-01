@@ -30,8 +30,8 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 | STY | E6 peer outage/unknown confirmation, reconcile without duplicate | PASS_CONTROLLED_RESPONSE_LOSS_PARTIAL | [46611421153](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46611421153), 11/11, two real Wisata lines, one response discarded, GET recovery, same payment, full refund; independent peer outage and scheduler proof pending |
 | TRN | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
 | TRN | E2 sold-out hold and new consent | PASS_API_ONLY | [46646515627](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46646515627), exact sold-out hotel, consent rejection, explicit unpaid abandonment, journal and stocks restored; paid revised checkout not exercised |
-| TRN | E3 any price change requires explicit consent | PENDING_NOT_RUN | — |
-| TRN | E4 payment failure releases holds | PENDING_NOT_RUN | — |
+| TRN | E3 any price change requires explicit consent | PASS_API_SCOPED_STALE_QUOTE | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact consumer quote +1, actual hotel hold, price mismatch, renewed consent required, release, unpaid cancellation, cache restored |
+| TRN | E4 payment failure releases holds | PASS_API_ATOMIC_ROLLBACK | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact D1 trigger, actual hotel HOLD released, no payment, replay, trigger removed, both stocks restored |
 | TRN | E5 partial refund by actual provider policy | PENDING_NOT_RUN | — |
 | TRN | E6 peer outage/unknown confirmation, reconcile without duplicate | PENDING_NOT_RUN | — |
 | WIS | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
@@ -210,3 +210,7 @@ Trans 5d78180 closed deployment 46640609732 SUCCESS, but actual E2 46641251773 f
 ## 1 December 2026 19:57 WIB — E3/E4 controller defect corrected
 
 [46648788833](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46648788833) failed before transaction cases, artifact 15489258934 inspected: cases=[], restored=false, no openVersion recorded. Root cause in controller: wrote wrangler.pm030-trans-e34.jsonc but invoked wrangler with wrangler.pm030-trans-e2.jsonc (missing). Fixed single configFile variable shared by write and deploy, existence assertion, CI gate and redacted error category; skip redundant close redeploy if verified previous closed version still active. Retry requires exact prior E2 closed versions and staging owner approval. No new E3/E4 acceptance claim.
+
+## 1 December 2026 20:03 WIB — E3/E4 Trans actual PASS
+
+[46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527) SUCCESS 2/2, [artifact 15489919358](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527/artifacts/15489919358) inspected. E3 RT-7F47E24ED1, hold LH-9c091162-5434-409b-af2f-fc0460687f10, scoped stale cached quote Rp4,000,001 vs actual Rp4,000,000, consent rejection, replay, cache restored, stocks restored. E4 RT-CC6A29BE55, hold LH-0bcab527-fb05-47d8-9e77-ef228f07a862, exact payment failure trigger removed, replay, stocks restored. Both unpaid, primary Rp140,000 each, no paid receipt. Stay closed 8201c743-007a-4fce-a016-2118f953aa9b, Trans closed d2458b8c-ee10-4c26-b03d-26341f62b26f, Wisata unchanged. Eleven API-level + two controlled partial, five own cells without passing actual evidence, eleven across all four origins. Formal shared 0/24. Next three direct unpaid smoke tests on closed staging, no deploy/flag changes, no paid rate assumption. This is preflight, not formal Trip-OFF isolation or payment/voucher independence.
