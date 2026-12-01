@@ -84,3 +84,7 @@ Do not promote production, merge provider PRs or bypass release flags on the bas
 - Wisata staging Vercel alias currently READY, dedicated Turso staging, canonical/sync/payment-cancel/add-on gates remain closed; actual inbound/outbound canonical event test and deployed-origin transaction acceptance remain open. No secret values retrieved.
 - All 24 official E1–E6 cells and three independence checks remain PENDING_NOT_RUN. Three-origin four-line local rehearsal passed and public desktop/mobile screenshots exist, but neither is formal HTTPS transaction acceptance.
 - Prepare one coordinated paid acceptance activation and cleanup window after required policy and deployment credentials are valid; no concurrent flag changes. 24-hour monitoring and PM/owner release gate separate. Production NO-GO.
+
+## 1 December 2026 12:58 WIB — canonical Wisata HTTPS read-only test
+
+Next coordinated staging-only sender test: enable Wisata canonical feed (all transaction, recovery and sync gates stay OFF) using its dedicated Vercel project. Verify the exact 11 canonical events for already proven fixture IDs 66–69 through existing independent reader credentials into both actual Worker inboxes. Restore both Worker configurations; restore Wisata alias and canonical flag after test. No new orders, no invented Trans policy. The receiver direction into Wisata and real E1–E6 remain separate gates.
