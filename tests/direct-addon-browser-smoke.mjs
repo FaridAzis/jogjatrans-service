@@ -115,7 +115,7 @@ try{
  await hotel.locator('[data-direct-hold]').click();
  await hotel.locator('[data-direct-confirm]').waitFor({state:'visible'});
  await hotel.locator('[data-direct-confirm]').click();
- await hotel.getByText(/Voucher: HB-FIXTURE-ONLY/).waitFor();
+ await hotel.getByText(/Bukti pemesanan: HB-FIXTURE-ONLY/).waitFor();
  assert.equal(searches,1);assert.equal(holdCalls,1);assert.equal(confirmCalls,1);
  assert.equal(await hotel.locator('[data-direct-release]').isVisible(),false);
  assert.deepEqual(errors,[]);
