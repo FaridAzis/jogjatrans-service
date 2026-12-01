@@ -1,0 +1,29 @@
+name: PM030 Stay existing synthetic receipt browser evidence
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-stay-receipt-browser.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --check ops/pm030-stay-receipt-browser.mjs
+          npm install --no-save --no-audit --no-fund --ignore-scripts playwright
+          npx playwright install --with-deps chromium
+          node ops/pm030-stay-receipt-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-stay-receipts
+          path: pm030-stay-receipts/
+          retention-days: 7
