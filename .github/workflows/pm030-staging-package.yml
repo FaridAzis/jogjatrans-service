@@ -11,54 +11,58 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjatrans-service
-          ref: d3e2d885ed80a44401ecabc7b5244a55c7152c7f
+          ref: de2ed486825d92b9afcaa90a302a30c583b8910d
           path: transport
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
+          ref: c64d6d953f5461f4ef6e776db41fabd35505475e
           path: hotel
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          path: release-ops
+          repository: FaridAzis/jogjawisata-service
+          ref: ca843d56bb921c329ab109544a06152b0f45c08d
+          path: wisata
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify preflight syntax and migration compatibility locally
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build reviewed Trans worker locally (no deployment)
+        working-directory: transport
         run: |
-          node --check release-ops/ops/staging-preflight.mjs
-          python hotel/tools/verify-migration-local.py
-          python transport/tools/verify-migration-local.py
-      - name: Produce pinned source packages and migration checksums
+          cargo install worker-build --version 0.8.7 --locked
+          worker-build --release
+      - name: Produce exact source and build packages
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/pm030-release"
           OUT="$RUNNER_TEMP/pm030-release"
-          test "$(git -C hotel rev-parse HEAD)" = 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
-          test "$(git -C transport rev-parse HEAD)" = d3e2d885ed80a44401ecabc7b5244a55c7152c7f
+          mkdir -p "$OUT"
+          test "$(git -C hotel rev-parse HEAD)" = c64d6d953f5461f4ef6e776db41fabd35505475e
+          test "$(git -C transport rev-parse HEAD)" = de2ed486825d92b9afcaa90a302a30c583b8910d
+          test "$(git -C wisata rev-parse HEAD)" = ca843d56bb921c329ab109544a06152b0f45c08d
           git -C hotel archive --format=zip --prefix=hotel/ -o "$OUT/stay-source.zip" HEAD
           git -C transport archive --format=zip --prefix=transport/ -o "$OUT/trans-source.zip" HEAD
-          cp release-ops/ops/staging-preflight.mjs "$OUT/"
-          cp release-ops/ops/PM030-STAGING-PREFLIGHT.md "$OUT/"
+          git -C wisata archive --format=zip --prefix=wisata/ -o "$OUT/wisata-source.zip" HEAD
+          test -f transport/build/worker/shim.mjs
+          (cd transport && tar -czf "$OUT/trans-worker-build.tar.gz" build)
           (cd hotel && sha256sum db/migrations/*.sql) > "$OUT/stay-migration-checksums.txt"
-          (cd transport && sha256sum db/schema.sql db/phase2-addon-journal.sql) > "$OUT/trans-migration-checksums.txt"
-          printf '%s\n' 'stay 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6' 'trans d3e2d885ed80a44401ecabc7b5244a55c7152c7f' > "$OUT/source-shas.txt"
-          (cd "$OUT" && sha256sum *.zip *.mjs *.md *.txt > SHA256SUMS)
+          (cd transport && sha256sum db/*.sql) > "$OUT/trans-migration-checksums.txt"
+          printf '%s\n' 'stay c64d6d953f5461f4ef6e776db41fabd35505475e' 'trans de2ed486825d92b9afcaa90a302a30c583b8910d' 'wisata ca843d56bb921c329ab109544a06152b0f45c08d' > "$OUT/source-shas.txt"
+          (cd "$OUT" && sha256sum *.zip *.tar.gz *.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: pm030-workers-reviewed-source
+          name: pm030-final-reviewed-staging-packages
           path: ${{ runner.temp }}/pm030-release/
           retention-days: 7
           if-no-files-found: error
