@@ -113,11 +113,13 @@ try{
  if(originQA){
  const b=await rental();assert.equal(b.originCheckout,true);
  const room=(await search(b,'hotel')).data.offers[0],ticket=(await search(b,'wisata')).data.offers[0],ticket2=(await search(b,'wisata')).data.offers[0];
- const payload={consent:true,method:'cash_on_pickup',email:'fixture@example.invalid',addons:[{provider:'hotel',offerKey:room.offerKey,expectedTotalPrice:room.totalPrice},{provider:'wisata',offerKey:ticket.offerKey,expectedTotalPrice:ticket.totalPrice},{provider:'wisata',offerKey:ticket2.offerKey,expectedTotalPrice:ticket2.totalPrice}]};
+ const payload={consent:true,method:'simulated_prepaid',email:'fixture@example.invalid',addons:[{provider:'hotel',offerKey:room.offerKey,expectedTotalPrice:room.totalPrice},{provider:'wisata',offerKey:ticket.offerKey,expectedTotalPrice:ticket.totalPrice},{provider:'wisata',offerKey:ticket2.offerKey,expectedTotalPrice:ticket2.totalPrice}]};
  const submit=(b,body,headers={})=>call('/api/v1/rentals/bookings/'+b.bookingId+'/origin-checkout',body,{'X-Booking-Token':b.accessToken,...headers});
  assert.equal((await submit(b,payload,{'X-Booking-Token':'wrong-token-long-enough'})).status,404);
  assert.equal((await submit(b,{...payload,consent:false})).status,400);
  const countBefore=h.count.post+w.count.post;
+ for(const pickup of ['cash_on_pickup','transfer_on_pickup','qris_on_pickup']){const denied=await submit(b,{...payload,method:pickup});assert.equal(denied.status,400);}
+ const unpaid=await fetch(new URL('/api/v1/rentals/bookings/'+b.bookingId,base),{headers:{'X-Booking-Token':b.accessToken}}).then(r=>r.json());assert.equal(unpaid.paymentState,'unpaid');assert.equal(unpaid.paymentChannel,'pickup');assert.equal(unpaid.paymentMethod,'cash_on_pickup');assert.equal(h.count.post+w.count.post,countBefore,'pickup method cannot create holds or charge');
  for(const provider of ['hotel','wisata']){
    const picks=Array.from({length:4},(_,i)=>({provider,offerKey:'distinct-'+i,expectedTotalPrice:100}));
    assert.equal((await submit(b,{...payload,addons:picks})).status,400,'four rows of one provider must be rejected');
@@ -125,10 +127,10 @@ try{
  assert.equal(h.count.post+w.count.post,countBefore,'oversize basket must not create holds');
  assert.equal((await direct(b,'hotel','hold',{offerKey:room.offerKey,consent:true})).status,409);
  w.loseConfirm();const first=await submit(b,payload);assert.equal(first.status,200,JSON.stringify(first.data));assert.equal(first.data.status,'CONFIRMED',JSON.stringify(first.data));
- assert.equal(first.data.order.totalPrice,b.totalPrice+room.totalPrice+ticket.totalPrice+ticket2.totalPrice);assert.equal(first.data.order.allocatedTotal,first.data.order.totalPrice);assert.equal(first.data.order.pendingAllocation,0);assert.ok(first.data.addons.every(i=>i.voucherCode&&i.paymentState==='paid'));
+ assert.equal(first.data.order.method,'simulated_prepaid');assert.equal(first.data.order.paymentTiming,'prepaid');assert.equal(first.data.order.totalPrice,b.totalPrice+room.totalPrice+ticket.totalPrice+ticket2.totalPrice);assert.equal(first.data.order.allocatedTotal,first.data.order.totalPrice);assert.equal(first.data.order.pendingAllocation,0);assert.ok(first.data.addons.every(i=>i.voucherCode&&i.paymentState==='paid'));
  assert.equal(new Set([...h.holds.values(),...w.holds.values()].map(x=>x.payment.reference)).size,1);
  const before=h.count.post+w.count.post;assert.deepEqual((await submit(b,{...payload,addons:[...payload.addons].reverse()})).data,first.data);assert.equal(h.count.post+w.count.post,before);
- assert.equal((await submit(b,{...payload,addons:payload.addons.slice(0,1)})).status,409);
+ assert.equal((await submit(b,{...payload,addons:payload.addons.slice(0,1)})).status,409);assert.equal((await submit(b,{...payload,method:'cash_on_pickup'})).status,409);
  const lookup=await fetch(new URL('/api/v1/rentals/bookings/'+b.bookingId,base),{headers:{'X-Booking-Token':b.accessToken}}).then(r=>r.json());assert.equal(lookup.paymentState,'paid');assert.equal(lookup.paymentChannel,'origin_simulated');
  const cancelledLine=first.data.addons.find(i=>i.provider==='hotel');
  const cancel=(body,headers={})=>call('/api/v1/rentals/bookings/'+b.bookingId+'/origin-cancel',body,{'X-Booking-Token':b.accessToken,...headers});

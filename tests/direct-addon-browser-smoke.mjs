@@ -30,7 +30,7 @@ await page.route('**/*',async route=>{
  if(originMode&&path.endsWith('/origin-checkout')){
    assert.equal(req.headers()['x-booking-token'],code);
    if(req.method()==='GET')return route.fulfill(json(originResult||{status:'NONE',order:null,addons:[]}));
-   originWrites++;const b=JSON.parse(req.postData());assert.equal(b.consent,true);assert.equal(b.method,'cash_on_pickup');assert.equal(b.email,'qa@example.test');assert.equal(b.addons.length,3);
+   originWrites++;const b=JSON.parse(req.postData());assert.equal(b.consent,true);assert.equal(b.method,'simulated_prepaid');assert.equal(b.email,'qa@example.test');assert.equal(b.addons.length,3);
    const total=600000+b.addons.reduce((n,x)=>n+x.expectedTotalPrice,0);
    confirmedResult={status:'CONFIRMED',order:{rentalTotal:600000,totalPrice:total,allocatedTotal:total,pendingAllocation:0,paymentState:'paid',paymentReference:'PAY-ORIGIN-QA'},addons:b.addons.map((x,i)=>({provider:x.provider,name:x.provider,state:'CONFIRMED',paymentState:'paid',totalPrice:x.expectedTotalPrice,voucherCode:'V-QA-'+i}))};
    originResult={...confirmedResult,status:'PARTIAL',order:{...confirmedResult.order,allocatedTotal:total-confirmedResult.addons[0].totalPrice,pendingAllocation:confirmedResult.addons[0].totalPrice,recoveryAvailable:true},addons:confirmedResult.addons.map((a,i)=>i===0?{...a,state:'UNKNOWN',paymentState:'pending_confirmation',voucherCode:null}:a)};
