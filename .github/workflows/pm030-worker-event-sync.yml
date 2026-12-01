@@ -1,4 +1,4 @@
-name: PM030 Worker canonical event sync batch
+name: PM030 Worker canonical event sync recovery
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -25,7 +25,7 @@ jobs:
     if: github.ref == 'refs/heads/ops/stage-contract-02-final'
     environment: interop-staging
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
+          ref: 2ece93ec2c4df77714787cd82db70223b791bce4
           path: hotel
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -90,10 +90,11 @@ jobs:
           JS
       - name: Prepare pinned sources before deployment secrets
         run: |
-          test "$(git -C hotel rev-parse HEAD)" = 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
+          test "$(git -C hotel rev-parse HEAD)" = 2ece93ec2c4df77714787cd82db70223b791bce4
           test "$(git -C transport rev-parse HEAD)" = 151074b1c20a108dc64e42efc8cffe656ebdc832
           test -f transport/build/worker/shim.mjs
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm --prefix hotel test
           (cd transport && npm install --no-audit --no-fund)
           node --check ops/pm030-worker-event-sync.mjs
       - uses: actions/download-artifact@v4

@@ -25,3 +25,9 @@
 - Stay HTTPS simulated refund 46572681058: 35/35 PASS, full/partial/legacy and receipt/cancel replay, stock restored, QA revoked, closed version de52e010-4ac1-4840-864f-f1e062f4e1ed. Three synthetic audit bookings and two simulated receipts retained.
 - Wisata canonical event feed 46573456960: 19/19 PASS, eleven persisted events and two independent readers via actual Turso-backed loopback. No deployed receiver/scheduler proof.
 - Next combined actual scheduled Worker mutual reception using existing reader credentials; verify exact source events and no inventory mutations, restore flags and cron. This historical backlog audit is not current-lag/24h proof. Wisata deployed alias remains old; Trans refund policy absent; real 24-cell E1–E6 and production gates remain open.
+
+## 1 December 2026 11:46 WIB
+
+- Worker event sync run 46575988063: Trans scheduler 3 successful pulls, 25 canonical Stay events, 123 legacy Wisata events; Stay scheduler failed one attempt per peer and did not recover before the 12-minute observation deadline. Both flags/crons restored; Stay version 36257693-e48a-4757-a2a7-a158a025660d, Trans b517c409-8a69-464a-b9e2-e5b51e744631. Do not claim overall PASS.
+- Stay candidate 2ece93ec: staging transport read uses existing service binding, native fetch wrapped, Wisata timeout bounded 30s and safe failure categories. Root cause not yet confirmed; retest with longer 25-minute observation and complete local tests before deployment. No production deployment or flag changes.
+- Dedicated Wisata staging alias now READY at 89d7bb7, dpl_8kBgbQvtDdNtUD3AJYCMjNudVgU6, sin1; all checkout/cancel/canonical/sync flags remain off. HTTPS authenticated mutation acceptance pending. Trans documentation/source provides no approved numeric refund policy; do not invent value.
