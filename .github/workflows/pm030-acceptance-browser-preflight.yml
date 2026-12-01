@@ -1,0 +1,31 @@
+name: PM030 combined read-only HTTPS browser evidence
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-acceptance-browser-preflight.yml','ops/pm030-acceptance-browser-preflight.mjs']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser tools without staging secrets
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts playwright
+          npx playwright install --with-deps chromium
+      - name: Capture combined staging public desktop and mobile evidence
+        run: node ops/pm030-acceptance-browser-preflight.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-public-staging-browser-evidence
+          path: pm030-browser-evidence/
+          retention-days: 7
+          if-no-files-found: warn
