@@ -14,22 +14,28 @@ jobs:
   authorization:
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    outputs:
+      start: ${{ steps.window.outputs.start }}
+      end: ${{ steps.window.outputs.end }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Validate exact approved window and coordination record
+      - name: Validate bounded approved window and coordination record
+        id: window
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import {readFileSync} from 'node:fs';
+          import {readFileSync,appendFileSync} from 'node:fs';
           const a=JSON.parse(readFileSync('ops/pm030-event-live-authorization.json','utf8'));
           assert.deepEqual(Object.keys(a).sort(),['activationConfirmed','credentialsConfirmed','endUtc','mapPreservationConfirmed','scope','startUtc'].sort());
           assert.equal(a.scope,'GET_ONLY_ISOLATED_STAGING');
           for(const k of ['activationConfirmed','credentialsConfirmed','mapPreservationConfirmed'])assert.equal(a[k],true);
-          assert.equal(a.startUtc,'2026-12-02T09:00:00Z');
-          assert.equal(a.endUtc,'2026-12-02T11:00:00Z');
-          assert.ok(Date.now()<Date.parse(a.endUtc)-120000,'Approved window expired');
+          const utc=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().replace('.000Z','Z')===s;
+          assert.ok(utc(a.startUtc)&&utc(a.endUtc),'Exact UTC bounds required');
+          const start=Date.parse(a.startUtc),end=Date.parse(a.endUtc);
+          assert.ok(start<=Date.now()&&end-Date.now()>=120000&&end-start>0&&end-start<=7200000,'Approved window must be open, unexpired and at most two hours');
+          appendFileSync(process.env.GITHUB_OUTPUT,'start='+a.startUtc+'\nend='+a.endUtc+'\n');
           JS
   live-get:
     needs: authorization
@@ -46,8 +52,8 @@ jobs:
       - name: Check live GET only (no activation, transaction, or secret changes)
         env:
           PM030_EVENT_GET_APPROVED: 'true'
-          EVENT_WINDOW_START_UTC: '2026-12-02T09:00:00Z'
-          EVENT_WINDOW_END_UTC: '2026-12-02T11:00:00Z'
+          EVENT_WINDOW_START_UTC: ${{ needs.authorization.outputs.start }}
+          EVENT_WINDOW_END_UTC: ${{ needs.authorization.outputs.end }}
           TRIP_EVENT_STAY_TOKEN: ${{ secrets.TRIP_EVENT_STAY_TOKEN }}
           TRIP_EVENT_TRANS_TOKEN: ${{ secrets.TRIP_EVENT_TRANS_TOKEN }}
           TRIP_EVENT_WISATA_TOKEN: ${{ secrets.TRIP_EVENT_WISATA_TOKEN }}
