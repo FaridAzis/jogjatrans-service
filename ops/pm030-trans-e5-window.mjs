@@ -1,4 +1,4 @@
-// Closed-candidate deployment only. No migrations, booking writes, flag activation or production targets.
+// Protected staging-only deployment and synthetic paid E5. Never production or historical data deletion.
 import assert from 'node:assert/strict';
 import {writeFileSync,readFileSync,existsSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -7,7 +7,7 @@ const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
 const specs=[
  {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'c64d6d953f5461f4ef6e776db41fabd35505475e',previous:'7128b15e-8660-475d-8005-0de94d19e747',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
- {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'5d78180d4438465d51eb28bea7dec5a40197b108',previous:'8e507f79-4e90-49de-85b9-716373574034',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED']}
+ {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'3c1241bcf5e48d629261ba0b8a64ff043cc2db49',priorSha:'5d78180d4438465d51eb28bea7dec5a40197b108',previous:'8e507f79-4e90-49de-85b9-716373574034',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED']}
 ];
 const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8864-77565c5335c0']);
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
@@ -38,7 +38,7 @@ async function inspect(s,version,opened=false){
  for(const [key,val] of Object.entries(vars))if(/(?:_URL|_ORIGIN)$/.test(key)&&val)assert.ok([origin(s.peer),W].includes(val),'Unexpected non-staging URL: '+key);
  const cron=await cf('/workers/scripts/'+s.name+'/schedules');assert.deepEqual(Array.isArray(cron)?cron:cron.schedules,[],'Existing staging schedules must be closed');
  const secretNames=b.filter(x=>x.type==='secret_text').map(x=>x.name).sort();
- if(s.vars){assert.deepEqual(vars,opened?{...s.vars,...overrides(s)}:s.vars,'Staging plain bindings changed');assert.deepEqual(secretNames,s.secretNames,'Staging secret names changed');}
+ if(s.vars){assert.deepEqual(vars,opened?{...s.vars,...overrides(s)}:(version===s.previous?s.vars:s.closedVars),'Staging plain bindings changed');assert.deepEqual(secretNames,s.secretNames,'Staging secret names changed');}
  return {vars,secretNames};
 }
 async function counts(s){
@@ -50,7 +50,7 @@ async function counts(s){
 const run=process.env.GITHUB_RUN_ID;assert.match(run??'',/^\d{1,20}$/);
 const stay=specs[0],trans=specs[1];let started=false;const attempted=[];
 async function deploy(s,opened){
- const vars=opened?{...s.vars,...overrides(s)}:s.vars;
+ const vars=opened?{...s.vars,...overrides(s)}:s.closedVars;
  const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,d1_databases:[{binding:'DB',database_name:s.name+'-demo-db',database_id:s.db}],services:[{binding:s.binding,service:s.peer}],vars,triggers:{crons:[]}};
  if(s.name===S)cfg.assets={directory:'./public',binding:'ASSETS',run_worker_first:true};
  const configFile='wrangler.pm030-trans-e5.jsonc';writeFileSync(s.folder+'/'+configFile,JSON.stringify(cfg),{mode:0o600});assert.ok(existsSync(resolve(s.folder,configFile)),'Generated config missing before deploy');
@@ -109,7 +109,7 @@ async function paidCleanup(x){
  const row=await own(x);if(!row){assert.ok(!x.createConfirmed);x.cleaned=true;return;}
  x.id=row.booking_id;const h={'X-Booking-Token':row.access_token},path=endpoint(x.id);
  const b=await call(Tbase,path+'/origin-checkout','GET',undefined,h);assertEq(b.status,200);
- if(row.payment_status===null||row.payment_status==='unpaid'){await unpaidCleanup(x);return;}
+ if(row.payment_status===null||row.payment_status==='unpaid'){await unpaidCleanup(x);assert.deepEqual(await stocks(x),x.stocksBefore);return;}
  assertEq(row.payment_status,'paid');assert.ok(row.paid_at&&row.paid_by?.startsWith('origin:'));
  let view=b.data;
  if(view.status==='UNKNOWN'&&!view.order.processing){const r=await call(Tbase,path+'/origin-reconcile','POST',{},h);assertEq(r.status,200);view=r.data;}
@@ -131,7 +131,7 @@ async function paidCleanup(x){
 try{
  const prior=JSON.parse(readFileSync('previous/pm030-trans-e34-window.json','utf8'));assertEq(prior.result,'PASS_E3_E4');assertEq(prior.restored,true);
  const direct=JSON.parse(readFileSync('direct/pm030-direct-independence-combined.json','utf8'));assertEq(direct.result,'PASS_DIRECT_UNPAID_ALL_THREE');assertEq(direct.versionsUnchanged,true);
- for(const s of specs){const p=prior.providers.find(x=>x.worker===s.name);assertEq(p.candidate,s.sha);s.previous=p.closedVersion;assertEq(direct.providers.find(x=>x.worker===s.name).version,s.previous);assert.match(s.previous,/^[a-f0-9-]{36}$/);const name=s.name+'-demo-db';const db=(await cf('/d1/database?name='+encodeURIComponent(name))).filter(x=>x.name===name);assert.ok(db.length===1&&!deny.has(db[0].uuid));s.db=db[0].uuid;Object.assign(s,await inspect(s,s.previous));s.before=await counts(s);s.item={worker:s.name,candidate:s.sha,previousVersion:s.previous,before:s.before};evidence.providers.push(s.item);const meta=await cf('/workers/scripts/'+s.name+'/versions/'+s.previous);assert.ok(meta.annotations?.['workers/message']?.includes(s.sha));}
+ for(const s of specs){const p=prior.providers.find(x=>x.worker===s.name);assertEq(p.candidate,s.priorSha??s.sha);s.previous=p.closedVersion;assertEq(direct.providers.find(x=>x.worker===s.name).version,s.previous);assert.match(s.previous,/^[a-f0-9-]{36}$/);const name=s.name+'-demo-db';const db=(await cf('/d1/database?name='+encodeURIComponent(name))).filter(x=>x.name===name);assert.ok(db.length===1&&!deny.has(db[0].uuid));s.db=db[0].uuid;Object.assign(s,await inspect(s,s.previous));s.before=await counts(s);s.closedVars={...s.vars,...Object.fromEntries(Object.entries(overrides(s)).filter(([k,v])=>v==='true'&&s.vars[k]===undefined).map(([k])=>[k,'false'])),...(s.name===T?{INTEROP_CANCEL_REFUND_PERCENT:'90'}:{})};s.item={worker:s.name,candidate:s.sha,priorCandidate:s.priorSha??s.sha,previousVersion:s.previous,before:s.before};evidence.providers.push(s.item);const meta=await cf('/workers/scripts/'+s.name+'/versions/'+s.previous);assert.ok(meta.annotations?.['workers/message']?.includes(s.priorSha??s.sha));}
  assert.ok(!trans.vars.INTEROP_CANCEL_REFUND_PERCENT||trans.vars.INTEROP_CANCEL_REFUND_PERCENT==='90','Conflicting staging policy');
  for(const s of specs){attempted.push(s);s.item.openVersion=await deploy(s,true);}
  for(const s of specs)await inspect(s,s.item.openVersion,true);
@@ -150,8 +150,10 @@ try{
  x.stage='offers';const a=await call(Tbase,path+'/options','POST',{provider:'hotel',directAction:'offers',region:'Sleman',startDate:x.date,endDate:x.end,quantity:1},h);assertEq(a.status,200);
  const offers=['R0801','R0802'].map(id=>{const o=a.data.offers.find(y=>y.resourceId===id);assert.ok(o&&Number.isSafeInteger(o.totalPrice)&&o.totalPrice>0);assert.match(o.offerKey,/^[a-f0-9]{64}$/);return o;});assertEq(new Set(offers.map(o=>o.offerKey)).size,2);
  x.total=v.totalPrice+offers.reduce((n,o)=>n+o.totalPrice,0);x.stage='checkout';
- const payload={consent:true,method:'cash_on_pickup',addons:offers.map(o=>({provider:'hotel',offerKey:o.offerKey,expectedTotalPrice:o.totalPrice}))};
- const q=await call(Tbase,path+'/origin-checkout','POST',payload,h);x.checkoutHttp=q.status;assertEq(q.status,200);const b=q.data;assertEq(b.status,'CONFIRMED');assertEq(b.order.paymentState,'paid');assertEq(b.order.totalPrice,x.total);assertEq(b.order.allocatedTotal,x.total);assertEq(b.order.refundedTotal,0);assert.ok(b.order.paymentReference);assertEq(b.addons.length,2);assert.ok(b.addons.every(i=>i.state==='CONFIRMED'&&typeof i.voucherCode==='string'&&i.voucherCode.length>0));
+ const payload={consent:true,method:'simulated_prepaid',addons:offers.map(o=>({provider:'hotel',offerKey:o.offerKey,expectedTotalPrice:o.totalPrice}))};
+ // Reject pickup-method checkout without charging or creating provider holds.
+ const denied=await call(Tbase,path+'/origin-checkout','POST',{...payload,method:'cash_on_pickup'},h);assertEq(denied.status,400);assertEq((await own(x)).payment_status,'unpaid');assertEq((await call(Tbase,path+'/origin-checkout','GET',undefined,h)).data.status,'NONE');assert.deepEqual(await stocks(x),x.stocksBefore);x.pickupRejected=true;
+ const q=await call(Tbase,path+'/origin-checkout','POST',payload,h);x.checkoutHttp=q.status;assertEq(q.status,200);const b=q.data;assertEq(b.status,'CONFIRMED');assertEq(b.order.paymentState,'paid');assertEq(b.order.method,'simulated_prepaid');assertEq(b.order.paymentTiming,'prepaid');assertEq(b.order.totalPrice,x.total);assertEq(b.order.allocatedTotal,x.total);assertEq(b.order.refundedTotal,0);assert.ok(b.order.paymentReference);assertEq(b.addons.length,2);assert.ok(b.addons.every(i=>i.state==='CONFIRMED'&&typeof i.voucherCode==='string'&&i.voucherCode.length>0));
  const repeat=await call(Tbase,path+'/origin-checkout','POST',payload,h);assertEq(repeat.status,200);assert.deepEqual(repeat.data,b);x.checkoutReplay=true;assert.deepEqual(await stocks(x),Object.fromEntries(Object.entries(x.stocksBefore).map(([k,n])=>[k,n-1])));assertEq((await vehicles(x)).find(y=>y.id===v.id)?.unitsAvailable,v.unitsAvailable-1);
  x.stage='cancel';await paidCleanup(x);assertEq(x.refund.primary,Math.floor(v.totalPrice*90/100));assertEq(x.refund.total,x.total-Math.ceil(v.totalPrice*10/100));x.result='PASS_API_E5_APPROVED_90_PERCENT';
  const countsS=await counts(stay),countsT=await counts(trans);assertEq(countsS.bookings,stay.before.bookings);assertEq(countsS.lodging_holds,stay.before.lodging_holds+2);assertEq(countsS.lodging_simulated_payments,stay.before.lodging_simulated_payments+2);assertEq(countsS.lodging_cancellations,stay.before.lodging_cancellations+2);assertEq(countsT.rental_bookings,trans.before.rental_bookings+1);for(const k of ['interop_holds','interop_simulated_payments','interop_cancellations'])assertEq(countsT[k],trans.before[k]);
@@ -160,6 +162,6 @@ try{
 finally{
  try{if(started&&x&&!x.cleaned){try{await paidCleanup(x);}catch(error){evidence.cleanupFailure={name:error.name,line:String(error.stack??'').split('\n').find(l=>l.includes('pm030-trans-e5-window.mjs'))?.trim()??null};}}
  if(started&&x&&!x.cleaned){evidence.manualRecoveryRequired=true;throw Error('Exact cleanup not verified; preserve recovery');}
- for(const s of [...attempted].reverse()){const v=await active(s);if(v===s.previous){await inspect(s,v,false);s.item.closedVersion=v;}else{s.item.closedVersion=await deploy(s,false);}}evidence.restored=true;
+ for(const s of [...attempted].reverse()){const v=await active(s);if(v===s.previous){await inspect(s,v,false);s.item.closedVersion=v;}else{s.item.closedVersion=await deploy(s,false);}}evidence.restored=true;evidence.closedPolicy=90;evidence.candidateDeployedClosed=!!trans.item?.closedVersion&&trans.item.closedVersion!==trans.previous;
  }finally{writeFileSync('pm030-trans-e5-window.json',JSON.stringify(evidence,null,2)+'\n');}
 }

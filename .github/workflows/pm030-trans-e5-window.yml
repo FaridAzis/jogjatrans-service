@@ -1,4 +1,4 @@
-name: PM030 approved 90 percent Trans paid refund and checkout
+name: PM030 actual prepaid Trans E5 and closed candidate deployment
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -6,27 +6,135 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
 jobs:
-  supersede:
+  gate:
     runs-on: ubuntu-latest
-    permissions:
-      actions: write
     steps:
-      - name: Cancel only the obsolete E5 run if its deployment has never started
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          node --check ops/pm030-trans-e5-window.mjs
+          node --input-type=module -e "import assert from 'node:assert/strict'; import {readFileSync} from 'node:fs'; const s=readFileSync('ops/pm030-trans-e5-window.mjs','utf8'); assert.ok(s.includes(\"const configFile='wrangler.pm030-trans-e5.jsonc'\")); assert.ok(s.includes(\"'--config',configFile\")); assert.ok(!s.includes('wrangler.pm030-trans-e2.jsonc')); assert.ok(s.includes(\"method:'simulated_prepaid'\"));"
+      - name: Require E34 and direct preflight success
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          const url='https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46654872476';
-          const headers={Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'};
-          const get=async path=>{const r=await fetch(url+path,{headers,redirect:'error'});assert.equal(r.status,200);return r.json();};
-          const run=await get('');assert.equal(run.head_sha,'8ecb196fd97511ed76993ea0aa28e5ec96abf402');
-          const job=(await get('/jobs')).jobs.find(j=>j.name==='execute');
-          assert.equal(job?.id,142669609296);
-          if(run.conclusion==='cancelled' && job.conclusion==='cancelled')process.exit(0);
-          assert.equal(job.status,'waiting');
-          assert.equal((await get('/approvals')).some(a=>a.state==='approved'),false);
-          const cancel=await fetch(url+'/cancel',{method:'POST',headers,redirect:'error'});
-          assert.equal(cancel.status,202);
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46651551527',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'71947e083743f4266ef6f49d6ca5a516a11b37cc');assert.equal(j.conclusion,'success');
+          const p=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46653969555',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(p.status,200);const d=await p.json();assert.equal(d.head_sha,'e901aa7cdebc61af202bf8054e4e4bf4be366bb6');assert.equal(d.conclusion,'success');
           JS
+  package:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: 3c1241bcf5e48d629261ba0b8a64ff043cc2db49
+          path: transport
+          persist-credentials: false
+      - name: Verify both exact candidate CI runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          for(const id of [46768362756,46768350685]){
+            const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+id,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+            assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'3c1241bcf5e48d629261ba0b8a64ff043cc2db49');assert.equal(j.conclusion,'success');
+          }
+          JS
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build exact green candidate without deployment credentials
+        working-directory: transport
+        run: |
+          test "$(git rev-parse HEAD)" = 3c1241bcf5e48d629261ba0b8a64ff043cc2db49
+          cargo install worker-build --version 0.8.7 --locked
+          worker-build --release
+      - name: Package exact source and build
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trans-reviewed"
+          git -C transport archive --format=zip --prefix=transport/ -o "$RUNNER_TEMP/trans-reviewed/source.zip" HEAD
+          test -f transport/build/worker/shim.mjs
+          tar -czf "$RUNNER_TEMP/trans-reviewed/build.tar.gz" -C transport build
+          (cd "$RUNNER_TEMP/trans-reviewed" && sha256sum *.zip *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pm030-trans-prepaid-reviewed-package
+          path: ${{ runner.temp }}/trans-reviewed/
+          if-no-files-found: error
+  execute:
+    needs: package
+    environment: interop-staging
+    if: github.ref == 'refs/heads/ops/stage-contract-02-final'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: c64d6d953f5461f4ef6e776db41fabd35505475e
+          path: hotel
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);const a=await r.json();assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-e34-window
+          path: previous
+          run-id: 46651551527
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-direct-independence-combined
+          path: direct
+          run-id: 46653969555
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-prepaid-reviewed-package
+          path: reviewed-package
+      - name: Prepare reviewed packages without credentials
+        run: |
+          set -euo pipefail
+          (cd reviewed-package && sha256sum -c SHA256SUMS)
+          unzip -q reviewed-package/source.zip
+          tar -xzf reviewed-package/build.tar.gz -C transport
+          test "$(git -C hotel rev-parse HEAD)" = c64d6d953f5461f4ef6e776db41fabd35505475e
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+      - name: Execute actual paid checkout, approved 90 percent refund and replay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node ops/pm030-trans-e5-window.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trans-e5-window
+          path: pm030-trans-e5-window.json
+          if-no-files-found: warn
