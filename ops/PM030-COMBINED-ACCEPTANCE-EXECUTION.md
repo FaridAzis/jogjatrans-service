@@ -1,5 +1,12 @@
 # Combined acceptance execution — remaining gates only
 
+## Active checkpoint — 2 Dec 2026, 15:40 WIB (supersedes historical baselines below)
+
+- Use only final closed staging candidates Stay 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a / Worker version 749563ab-3b93-4855-8260-055f102c9960; Trans 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0 / Worker version 2b452d16-e6fe-4194-a306-d2137e8bf562; Wisata e92f389068f1ff1e229451b00fe1cff13e1e9b45 / dpl_79prvGtb87XGmbrfQSaCVx6Bqis2. Rollout 46828609812 PASS. Reuse reviewed artifact 15574447424; no redundant build or previous successful test. Verify runtime identity before any change. Existing legacy window scripts pin older versions, expect different flag states and rebuild; **do not execute as-is**.
+- Trans 90% paid refund policy verified (46804099221); Trans E1 four-line remote PASS (46808089945), independent Wisata receipt audit PASS (46840502422). No repeat solely for proof already present. Five provider API cases remain: STY/WIS E1 and STY/TRN/WIS E6 (two partially proven). Formal joint 0/24 and three independence tests pending. Use local disposable PASS 46816599784 as reference only.
+- The two teams agreed to canonical event GET-only on 2026-12-02 09:00–11:00 UTC, conditional upon credential installation, map preservation and activation approval. All transaction gates and scheduler remain OFF during this window. No transaction testing, new fixture or overlapping acceptance activation. The actual credential values are not available in this repository and must never be committed. Offline utility `node ops/pm030-merge-reader-map.mjs --self-test` validates the preservation algorithm; actual original maps and three independent reader tokens must be handled by authorized operators through a secure store. No automatic rotation of an existing itinerary reader. No live GET or activation until both parties confirm installation. If the window cannot be met, reschedule.
+- After the GET-only phase and separate transaction authorization, adapt the remaining E1/E6 runner to exact active candidates, fixture ownership, per-line payment/refund and rollback. A live runner for these five cases is not yet ready. Keep all historical evidence. Production/I6 NO-GO.
+
 Prerequisites: 46598834334 PASS and restored; closed reviewed Stay d6c4834, Trans 151074b1, Wisata ac67fe7. No production mutation. Keep all current secrets in their protected environment, never copy or log values.
 
 ## Single coordinated activation window
