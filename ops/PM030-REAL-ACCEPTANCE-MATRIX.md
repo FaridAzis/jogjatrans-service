@@ -1,6 +1,6 @@
 # PM030 real acceptance matrix — staging only
 
-Updated 2026-12-02 after run 46804099221. 12/18 provider API-level cases + 2 controlled partial; four unrun provider cases. Formal 0/24 joint acceptance. Evidence ledger, not release authorization. Production remains NO-GO.
+Updated 2026-12-02 after run 46804099221. 13/18 provider API-level cases + 2 controlled partial; three unrun provider cases. Formal 0/24 joint acceptance. Evidence ledger, not release authorization. Production remains NO-GO.
 
 ## Independently verified provider prerequisites
 
@@ -28,7 +28,7 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 | STY | E4 payment failure releases holds | PASS_API_ONLY | [46609319097](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46609319097), 9/9, isolated D1 payment failpoint, released actual ticket hold, no charge, replay, both stocks, trigger removed |
 | STY | E5 partial refund by actual provider policy | PASS_API_ONLY | [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): 755000 refund, exact existing paid order, replay and durable journals |
 | STY | E6 peer outage/unknown confirmation, reconcile without duplicate | PASS_CONTROLLED_RESPONSE_LOSS_PARTIAL | [46611421153](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46611421153), 11/11, two real Wisata lines, one response discarded, GET recovery, same payment, full refund; independent peer outage and scheduler proof pending |
-| TRN | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
+| TRN | E1 primary + two lines per peer, one checkout, vouchers/allocation | PASS_API_ONLY | [46808089945](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46808089945), four actual lines, one payment Rp11,230,000, refund Rp11,209,000, both replays and stock restored; independent Wisata Turso journal and browser/event evidence pending |
 | TRN | E2 sold-out hold and new consent | PASS_API_ONLY | [46646515627](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46646515627), exact sold-out hotel, consent rejection, explicit unpaid abandonment, journal and stocks restored; paid revised checkout not exercised |
 | TRN | E3 any price change requires explicit consent | PASS_API_SCOPED_STALE_QUOTE | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact consumer quote +1, actual hotel hold, price mismatch, renewed consent required, release, unpaid cancellation, cache restored |
 | TRN | E4 payment failure releases holds | PASS_API_ATOMIC_ROLLBACK | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact D1 trigger, actual hotel HOLD released, no payment, replay, trigger removed, both stocks restored |
@@ -246,3 +246,9 @@ Run 46803831080 passed gate and both provider count checks, then rejected the hi
 ## 2 Dec — E1 stopped before booking; credential gate
 
 Run 46806820911, artifact 15569990105 inspected: 503 during consumer capability preflight (provider was not recorded), no new booking or charge; restored=true. Stay closed 77e6de38-0633-4a72-8d72-d4b3125da437, Trans 1823ab7e-8a0e-4f38-90cb-a81d661aa2b9, Wisata dpl_4wAj52f55yRr8DZrqQbz44UygZeu. Previous credential ledger only explicitly proved Trans to Stay booking pairing; event-reader pairs are not booking credentials. New runner validates both provider binding names before redeploy, creates a dedicated Trans/Wisata pair only if both are absent, uses the existing staging-only WISATA_STAGING_TRANSPORT_PARTNER_TOKEN support, never overwrites/decrypts legacy PARTNER_KEYS or existing credentials, verifies actual authenticated capabilities before any new booking, and captures per-provider status. One-sided existing pairing or uncertain install stops safely for review. Root cause 503 not yet confirmed; no E1 PASS. All operations protected staging only.
+
+## 2 Dec — Trans E1 actual PASS, read-only Trip preparation
+
+[46808089945](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46808089945) SUCCESS 2/2, artifact 15569328809 inspected, PASS_API_TRN_E1_FOUR_LINES, RT-7388B81E21, payment PAY-TRN-RT-7388B81E21, 2 lodging lines R0801/R0802 and 2 ticket lines destination 66 (2027-04-16/17), rental Rp210,000, total Rp11,230,000, total refund Rp11,209,000, retained Rp21,000, checkout and cancellation replay, stocks and quota restored. Both provider capability probes 200; existing Trans/Wisata credential pair preserved, no rotation. Closed Stay 9e650f0d-0e02-4cf5-8453-c71dff18a4b4, Trans 171ea86b-1ab2-4500-9f26-4483fa7a52da, Wisata dpl_DMQzg2wfDMwASUyepkZvJgSYcEzU. 13 actual API-level + 2 controlled partial + 3 not run (own 18); formal joint 0/24. E1 evidence does not include independent Wisata Turso journal, browser/event proof. Remaining own E1 Stay/Wisata and E6 Trans + two partial upgrades. No production change.
+
+Trip PR #74 at 490068cca41b481fde4d1a57d1c1894c09374226 requests authenticated GET-only; source candidates add an expiring dedicated token namespace (no writes/flag activation, no secret committed). See PM030-JOGJATRIP-READONLY-PREPARATION.md. CI and deployment still pending. Do not modify Trip repo, issue broader transaction tokens, or mark authenticated results until actual proofs.

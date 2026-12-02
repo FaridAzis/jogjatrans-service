@@ -1,0 +1,43 @@
+# JogjaTrip authenticated GET-only preparation — 2 December 2026
+
+Scope: provider owners, isolated staging only. No HOLD/CONFIRM/RELEASE/CANCEL, actual payment, stock reservation, production changes or transaction feature flag activation for the read-only request. No raw tokens in repository, messages, logs or artifacts.
+
+## Current actual deployment checkpoint
+
+Source/deployment evidence: [Trans E1 PASS 46808089945](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46808089945), artifact 15569328809, restored=true. Previous E5 audit 46804099221 SUCCESS.
+
+| Provider | Origin | Currently deployed source | Closed deployment | New GET-only candidate (CI pending) |
+|---|---|---|---|---|
+| Stay | https://jogjastay-interop-02.jogjawisata.workers.dev | c64d6d953f5461f4ef6e776db41fabd35505475e | 9e650f0d-0e02-4cf5-8453-c71dff18a4b4 | f0d4589c616c43c446459a5de7cdc1f329e45df6 |
+| Trans | https://jogjatrans-interop-02.jogjawisata.workers.dev | 3c1241bcf5e48d629261ba0b8a64ff043cc2db49 | 171ea86b-1ab2-4500-9f26-4483fa7a52da | a2fd970e540860822406a811cca384465a58284f |
+| Wisata | https://jogjawisata-interop-staging.vercel.app | ca843d56bb921c329ab109544a06152b0f45c08d | dpl_DMQzg2wfDMwASUyepkZvJgSYcEzU | a8b95698b86c359adf126c4b4bf7eeda981719a7 |
+
+The new scope regression checks are in provider PRs #28/#27/#8 respectively. No raw tokens issued or configured yet. Actual GET proof with the Trip credential remains pending.
+
+## Secure handoff without sending bearer tokens
+
+Preferred: Trip operator generates three distinct random credentials locally in approved password manager or secret tooling. Format `jtr_ro_` followed by exactly 48 base64url characters (36 cryptographically random bytes). Store the raw value directly in Trip's intended staging Worker secret and GitHub Actions secret; never print or send the value in chat or repository. Share only the three lowercase SHA-256 fingerprints (64 hex characters, hash of full token) with provider operator via approved channel, plus coordinated activation window. Each provider configures its own fingerprint `TRIP_STAGING_READONLY_SHA256` and Unix epoch seconds `TRIP_STAGING_READONLY_EXPIRES_AT` within 24h of use. Credentials are non-reusable for transaction routes and expire by design. No new token is valid until candidate CI, isolated deployment and fingerprint settings are verified. Test exact credential by Trip owner workflow after approval; never use production or another partner's credentials.
+
+| Provider | Trip Worker staging secret | Trip Actions secret |
+|---|---|---|
+| Stay | HOTEL_PARTNER_TOKEN | INTEROP_STAGING_HOTEL_TOKEN |
+| Trans | TRANSPORT_PARTNER_TOKEN | INTEROP_STAGING_TRANSPORT_TOKEN |
+| Wisata | WISATA_PARTNER_TOKEN | INTEROP_STAGING_WISATA_TOKEN |
+
+Read-only authentication does not imply mutation readiness. Separate event feed and transaction credentials need separate scoped setup and acceptance authorization. Existing six provider-to-provider event reader directions verified previously, not Trip readers.
+
+## Fixture/request suggestions, not a reservation guarantee
+
+GET /api/v1/interop/capabilities
+GET /api/v1/interop/offers with startDate/endDate, entityType, quantity=1, limit=20; regionId=diy:kabupaten-sleman where appropriate. Stay dates check-in inclusive/check-out exclusive. Trans rental dates inclusive; optional type=motor&withDriver=false. Wisata visit startDate=endDate; omit region filter if needed and select resourceId 66. Offers are time-limited and must be read afresh. E1 actual 2027-04-16 to 2027-04-18: Stay H08/R0801 stock 25, R0802 stock 6; Trans motor inventory 6 (previous exact Honda Beat HONDA_BEAT fixture; verify current resourceId from actual offers); Wisata destination 66, quota 1 on 2027-04-16 and 2027-04-17. All restored; historical proof only, verify requested future dates at actual read-only run. Trip checker currently queries +14/+16 days from execution date; can use fresh availability if different from historical fixtures.
+
+## Trip checker caveat
+
+PR #74 open at 490068cca41b481fde4d1a57d1c1894c09374226. Its cloudflare/tools/check-phase3-provider-readonly.mjs marks row.passed only if paymentSupported=true and paymentMode=simulated. Closed Stay/Trans may correctly advertise false/none while authenticated GET succeeds. Ask Trip owner to report auth and nonempty offers independently of transaction-ready status; do not enable simulated payment flags to satisfy this read-only check. CI and actual Worker-origin results are separate. Wisata normal provider expiry housekeeping may occur on GET offers; no test-induced hold or stock reservation allowed.
+
+## Next protected actions
+
+1. Verify all new provider CI and security scope tests, then deploy exact reviewed candidates with all existing transaction/canonical/sync gates closed. Install only each provider's approved digest and expiry after operator review, never overwrite prior unrelated credentials.
+2. Coordinate provider and Trip owner GET testing; report response status, contract, durable storage, offer IDs/availability, no secret or signed offer payload in shared proof. Verify read-only token cannot authorize mutation (local regression; no live POST during this read-only phase). Verify settings and counts remain unchanged except ordinary expiry housekeeping.
+3. Trip owner merges its own approved PR #74, configures secrets, runs main workflow. No Trip repo write by provider agent.
+4. Later coordinate separate event feed credentials, exact synthetic resources/dates, one approved staging window per safely combined batch, E1–E6, reconciliation and restore flags after terminal cleanup. On unresolved mutation preserve recovery, stop further cases, no destructive history deletion. 24h monitoring and final PM signoff separate. No production release.
