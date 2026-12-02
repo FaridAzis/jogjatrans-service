@@ -1,0 +1,102 @@
+name: PM030 final staging rollout (closed gates)
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-final-staging-rollout.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  evidence-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify reviewed package, configuration and Trip acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(path){const r=await fetch('https://api.github.com/repos/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          for(const [repo,id,sha] of [
+            ['FaridAzis/jogjatrans-service',46819128613,'066c796c2bf84bdf8597f4dc117a81651f698cea'],
+            ['FaridAzis/jogjatrans-service',46817921561,'188d8eec798cbcf5a92e35482cfc2c57bf3c15e1'],
+            ['Sapexxx/jogjatrip-itinerary',46821677974,'55ff9ee1b8978aba96e271130318093452af3d78']
+          ]){const r=await get(repo+'/actions/runs/'+id);assert.equal(r.head_sha,sha);assert.equal(r.conclusion,'success');}
+          for(const [run,id,name] of [[46819128613,15574447424,'pm030-staging-release-candidates'],[46817921561,15575802496,'pm030-trip-readonly-configured']]){
+            const r=await get('FaridAzis/jogjatrans-service/actions/runs/'+run+'/artifacts');
+            assert.ok(r.artifacts.some(a=>a.id===id&&a.name===name&&!a.expired));
+          }
+          JS
+  deploy-closed:
+    needs: evidence-gate
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-staging-release-candidates
+          path: package
+          run-id: 46819128613
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trip-readonly-configured
+          path: prior
+          run-id: 46817921561
+          github-token: ${{ github.token }}
+      - name: Verify and unpack existing immutable artifacts without deployment secrets
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum --check --strict SHA256SUMS)
+          grep -Fx 'STY 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a' package/candidates.txt
+          grep -Fx 'TRN 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0' package/candidates.txt
+          grep -Fx 'WIS ec5e08df8367fc485ec2e241198b14832986c7de' package/candidates.txt
+          test "$(cat package/wisata/source-sha.txt)" = ec5e08df8367fc485ec2e241198b14832986c7de
+          (cd package/wisata && sha256sum --check --strict SHA256SUMS)
+          unzip -q package/hotel.zip
+          unzip -q package/transport.zip
+          tar -xzf package/build.tar.gz -C transport
+          test -f transport/build/worker/shim.mjs
+          mkdir wisata
+          unzip -q package/wisata/wisata-staging-source.zip -d wisata
+          node --check ops/pm030-final-staging-rollout.mjs
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+      - name: Roll out exact candidates with existing GET-only pairing and all gates closed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TRIP_STAY_SHA256: ${{ secrets.TRIP_STAY_SHA256 }}
+          TRIP_TRANS_SHA256: ${{ secrets.TRIP_TRANS_SHA256 }}
+          TRIP_WISATA_SHA256: ${{ secrets.TRIP_WISATA_SHA256 }}
+        run: node ops/pm030-final-staging-rollout.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-final-staging-rollout
+          path: |
+            pm030-final-staging-rollout.json
+            pm030-final-network.json
+          if-no-files-found: warn
