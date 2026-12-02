@@ -149,8 +149,13 @@ try{
  evidence.fingerprintsConfigured=configured;evidence.expiresAt=configured?new Date(Number(expiry)*1000).toISOString():null;evidence.authenticatedTripGET='RECHECK_REQUIRED_AFTER_ROLLOUT';evidence.result='PASS_FINAL_STAGING_CLOSED';
  // Check ingress headers before accepting the rollout.
  const check=spawnSync(process.execPath,['ops/pm030-staging-network-check.mjs','--require-candidate-headers'],{encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe']});
+ // Save sanitized diagnostics even on failure; never waive the ingress gate.
+ let report;
+ try{report=JSON.parse(check.stdout);}catch{report=null;}
+ const safe={exitCode:check.status,signal:check.signal??null,report:report?{observedAt:report.observedAt,requireCandidateHeaders:report.requireCandidateHeaders,evidence:report.evidence.map(p=>({provider:p.provider,checks:p.checks.map(c=>({path:c.path,status:c.status,pass:c.pass,credentialsExposed:c.credentialsExposed,securityHeaders:c.securityHeaders,durableStorage:c.durableStorage}))}))}:null};
+ writeFileSync('pm030-final-network.json',JSON.stringify(safe,null,2)+'\n');
+ evidence.ingressGate={exitCode:check.status,failedChecks:safe.report?.evidence.flatMap(p=>p.checks.filter(c=>!c.pass).map(c=>({provider:p.provider,path:c.path,status:c.status,securityHeaders:c.securityHeaders,durableStorage:c.durableStorage,credentialsExposed:c.credentialsExposed})))??null};
  assert.equal(check.status,0,'Candidate ingress verification failed');
- writeFileSync('pm030-final-network.json',check.stdout);
 }catch{
  evidence.result='FAIL_FINAL_STAGING_CLOSED';evidence.rollback=[];
  // Roll back only versions created by this exact run. Never touch unknown concurrent deployments.
