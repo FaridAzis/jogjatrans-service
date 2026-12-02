@@ -1040,8 +1040,10 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         response.headers_mut().set("Access-Control-Allow-Methods","GET, POST, OPTIONS")?;
         response.headers_mut().set("Access-Control-Allow-Headers","Content-Type, Idempotency-Key, X-Booking-Token")?;
         response.headers_mut().set("Cache-Control","no-store")?;
-        response.headers_mut().set("X-Content-Type-Options","nosniff")?;
     }
+    response.headers_mut().set("X-Content-Type-Options","nosniff")?;
+    response.headers_mut().set("X-Frame-Options","DENY")?;
+    response.headers_mut().set("Referrer-Policy","strict-origin-when-cross-origin")?;
     Ok(response)
 }
 
