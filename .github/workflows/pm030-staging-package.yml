@@ -16,19 +16,19 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjatrans-service
-          ref: de2ed486825d92b9afcaa90a302a30c583b8910d
+          ref: fb5fb5aceec586a171aba58b93593d859d28d231
           path: transport
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: c64d6d953f5461f4ef6e776db41fabd35505475e
+          ref: 5cd4353bd4e95522d01a4eaf3cedab68a3a0399a
           path: hotel
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: FaridAzis/jogjawisata-service
-          ref: ca843d56bb921c329ab109544a06152b0f45c08d
+          ref: 50442e84425a71079462715dd6e714895264b90f
           path: wisata
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -48,9 +48,9 @@ jobs:
           set -euo pipefail
           OUT="$RUNNER_TEMP/pm030-release"
           mkdir -p "$OUT"
-          test "$(git -C hotel rev-parse HEAD)" = c64d6d953f5461f4ef6e776db41fabd35505475e
-          test "$(git -C transport rev-parse HEAD)" = de2ed486825d92b9afcaa90a302a30c583b8910d
-          test "$(git -C wisata rev-parse HEAD)" = ca843d56bb921c329ab109544a06152b0f45c08d
+          test "$(git -C hotel rev-parse HEAD)" = 5cd4353bd4e95522d01a4eaf3cedab68a3a0399a
+          test "$(git -C transport rev-parse HEAD)" = fb5fb5aceec586a171aba58b93593d859d28d231
+          test "$(git -C wisata rev-parse HEAD)" = 50442e84425a71079462715dd6e714895264b90f
           git -C hotel archive --format=zip --prefix=hotel/ -o "$OUT/stay-source.zip" HEAD
           git -C transport archive --format=zip --prefix=transport/ -o "$OUT/trans-source.zip" HEAD
           git -C wisata archive --format=zip --prefix=wisata/ -o "$OUT/wisata-source.zip" HEAD
@@ -58,7 +58,7 @@ jobs:
           (cd transport && tar -czf "$OUT/trans-worker-build.tar.gz" build)
           (cd hotel && sha256sum db/migrations/*.sql) > "$OUT/stay-migration-checksums.txt"
           (cd transport && sha256sum db/*.sql) > "$OUT/trans-migration-checksums.txt"
-          printf '%s\n' 'stay c64d6d953f5461f4ef6e776db41fabd35505475e' 'trans de2ed486825d92b9afcaa90a302a30c583b8910d' 'wisata ca843d56bb921c329ab109544a06152b0f45c08d' > "$OUT/source-shas.txt"
+          printf '%s\n' 'stay 5cd4353bd4e95522d01a4eaf3cedab68a3a0399a' 'trans fb5fb5aceec586a171aba58b93593d859d28d231' 'wisata 50442e84425a71079462715dd6e714895264b90f' > "$OUT/source-shas.txt"
           (cd "$OUT" && sha256sum *.zip *.tar.gz *.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
