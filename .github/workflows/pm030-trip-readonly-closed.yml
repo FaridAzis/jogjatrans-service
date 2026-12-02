@@ -1,0 +1,148 @@
+name: PM030 closed JogjaTrip GET-only deployment
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-trip-readonly-closed.yml','ops/pm030-trip-readonly-closed.mjs']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Gate on every exact provider CI without staging secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --check ops/pm030-trip-readonly-closed.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const groups=[
+            ['FaridAzis/jogjastay-hotel-service','f0d4589c616c43c446459a5de7cdc1f329e45df6',[46809722861,46809722856,46809715302,46809715128]],
+            ['FaridAzis/jogjatrans-service','a2fd970e540860822406a811cca384465a58284f',[46809747677,46809740264]],
+            ['FaridAzis/jogjawisata-service','a8b95698b86c359adf126c4b4bf7eeda981719a7',[46809777690,46809777736,46809777843,46809777684]]
+          ];
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          let pending=true;
+          for(let attempt=0;attempt<40&&pending;attempt++){
+            pending=false;
+            for(const [repo,sha,ids] of groups)for(const id of ids){
+              const r=await fetch('https://api.github.com/repos/'+repo+'/actions/runs/'+id,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+              assert.equal(r.status,200,repo+' CI API');const j=await r.json();assert.equal(j.head_sha,sha);
+              if(j.status==='completed')assert.equal(j.conclusion,'success',repo+' CI '+id);
+              else pending=true;
+            }
+            if(pending)await sleep(30000);
+          }
+          assert.equal(pending,false,'All provider CI must complete successfully');
+          JS
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: f0d4589c616c43c446459a5de7cdc1f329e45df6
+          path: hotel
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: a2fd970e540860822406a811cca384465a58284f
+          path: transport
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjawisata-service
+          ref: a8b95698b86c359adf126c4b4bf7eeda981719a7
+          path: wisata-reviewed
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build exact green runtime and run focused GET-only regression
+        run: |
+          set -euo pipefail
+          test "$(git -C hotel rev-parse HEAD)" = f0d4589c616c43c446459a5de7cdc1f329e45df6
+          test "$(git -C transport rev-parse HEAD)" = a2fd970e540860822406a811cca384465a58284f
+          test "$(git -C wisata-reviewed rev-parse HEAD)" = a8b95698b86c359adf126c4b4bf7eeda981719a7
+          (cd hotel && node --test test/trip-readonly.test.mjs)
+          (cd transport && cargo test trip_readonly_scope && cargo install worker-build --version 0.8.7 --locked && worker-build --release)
+          python -m py_compile wisata-reviewed/app.py
+          mkdir package
+          git -C hotel archive --format=zip --prefix=hotel/ -o "$PWD/package/hotel.zip" HEAD
+          git -C transport archive --format=zip --prefix=transport/ -o "$PWD/package/transport.zip" HEAD
+          tar -czf package/build.tar.gz -C transport build
+          git -C wisata-reviewed archive --format=tar --prefix=wisata/ HEAD app.py addons.py basket_checkout.py booking_events.py db_turso.py integrations.py interop.py interop_log.py interop_monitor.py mailer.py openapi_spec.py webhooks.py crs-vocabulary.json interop-contract.yaml json-schema requirements.txt vercel.json data/destinations.json public > package/wisata.tar
+          (cd package && sha256sum *.zip *.tar *.tar.gz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pm030-trip-readonly-reviewed-package
+          path: package/
+          if-no-files-found: error
+  deploy-closed:
+    needs: package
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner approval and preceding E1 proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(p){const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/'+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          const a=await get('actions/runs/'+process.env.RUN_ID+'/approvals');assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          const j=await get('actions/runs/46808089945');assert.equal(j.head_sha,'12b5f0f199c48305e6b01bb433b5fca019a5dc9a');assert.equal(j.conclusion,'success');
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-e1-window
+          path: prior
+          run-id: 46808089945
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trip-readonly-reviewed-package
+          path: package
+      - name: Verify and unpack exact package without deployment secrets
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum -c SHA256SUMS)
+          unzip -q package/hotel.zip
+          unzip -q package/transport.zip
+          tar -xzf package/build.tar.gz -C transport
+          tar -xf package/wisata.tar
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+          node --check ops/pm030-trip-readonly-closed.mjs
+      - name: Deploy closed isolated candidates with optional Trip fingerprints
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TRIP_STAY_SHA256: ${{ vars.TRIP_STAY_SHA256 }}
+          TRIP_TRANS_SHA256: ${{ vars.TRIP_TRANS_SHA256 }}
+          TRIP_WISATA_SHA256: ${{ vars.TRIP_WISATA_SHA256 }}
+        run: node ops/pm030-trip-readonly-closed.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trip-readonly-closed
+          path: pm030-trip-readonly-closed.json
+          if-no-files-found: warn
