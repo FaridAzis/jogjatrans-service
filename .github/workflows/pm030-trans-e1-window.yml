@@ -57,6 +57,7 @@ jobs:
           async function get(p){const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/'+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
           const a=await get('actions/runs/'+process.env.RUN_ID+'/approvals');assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
           for(const [id,sha] of [[46804099221,'02971513cea461f8997992efb65e2c2f8bff93ab'],[46768350685,'3c1241bcf5e48d629261ba0b8a64ff043cc2db49'],[46768362756,'3c1241bcf5e48d629261ba0b8a64ff043cc2db49']]){const j=await get('actions/runs/'+id);assert.equal(j.head_sha,sha);assert.equal(j.conclusion,'success');}
+          const failed=await get('actions/runs/46806820911');assert.equal(failed.head_sha,'60e72e4986267974b3c8c1eb44b5ed53f0eb6781');assert.equal(failed.conclusion,'failure');
           JS
       - uses: actions/download-artifact@v4
         with:
@@ -69,6 +70,12 @@ jobs:
           name: pm030-trans-prepaid-reviewed-package
           path: reviewed-package
           run-id: 46801768307
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-e1-window
+          path: failed-e1
+          run-id: 46806820911
           github-token: ${{ github.token }}
       - name: Prepare exact reviewed runtime without deployment credentials
         run: |

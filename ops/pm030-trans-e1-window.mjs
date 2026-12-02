@@ -4,10 +4,10 @@ import {spawnSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 const specs=[
- {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'c64d6d953f5461f4ef6e776db41fabd35505475e',previous:'ac2919a0-23f7-4c50-a349-4c0a89042350',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
- {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'3c1241bcf5e48d629261ba0b8a64ff043cc2db49',priorSha:'5d78180d4438465d51eb28bea7dec5a40197b108',previous:'b8a9c596-354e-49a5-9ed0-c33266409368',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED']}
+ {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'c64d6d953f5461f4ef6e776db41fabd35505475e',previous:'77e6de38-0633-4a72-8d72-d4b3125da437',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
+ {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'3c1241bcf5e48d629261ba0b8a64ff043cc2db49',priorSha:'5d78180d4438465d51eb28bea7dec5a40197b108',previous:'1823ab7e-8a0e-4f38-90cb-a81d661aa2b9',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED']}
 ];
 const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8864-77565c5335c0']);
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
@@ -61,7 +61,7 @@ async function deploy(s,opened){
 }
 async function query(s,sql,params){assert.ok(s.db&&!deny.has(s.db));const r=await cf('/d1/database/'+s.db+'/query','POST',{sql,params});assert.ok(r[0]?.success);return r[0].results;}
 const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',team='team_g40r9bEhsqcHxL9YzC0pyesl';
-const name='jogjawisata-interop-staging',host=name+'.vercel.app',previous='dpl_FHJb2nfaEL1cEh5sX5prvkhEAhqj';
+const name='jogjawisata-interop-staging',host=name+'.vercel.app',previous='dpl_4wAj52f55yRr8DZrqQbz44UygZeu';
 const sha='ca843d56bb921c329ab109544a06152b0f45c08d';
 const vercelToken=process.env.VERCEL_STAGING_TOKEN;
 assert.ok(vercelToken,'Protected Vercel staging token required');
@@ -216,13 +216,25 @@ async function paidCleanup(x){
 }
 try{
  const prior=JSON.parse(readFileSync('prior/pm030-trans-e5-readonly.json','utf8'));assertEq(prior.result,'PASS_API_E5_READONLY_RECONCILIATION');assertEq(prior.restored,true);
+ const failed=JSON.parse(readFileSync('failed-e1/pm030-trans-e1-window.json','utf8'));assertEq(failed.restored,true);assertEq(failed.closedAlias,previous);assertEq(failed.cases.length,1);assertEq(failed.cases[0].stage,'preflight');assert.ok(!failed.cases[0].id&&!failed.cases[0].createConfirmed);
  for(const s of specs){
-  const p=prior.providers.find(v=>v.worker===s.name);assertEq(p.candidate,s.sha);assertEq(s.previous,p.closedVersion);
-  const db=(await cf('/d1/database?name='+encodeURIComponent(s.name+'-demo-db'))).filter(v=>v.name===s.name+'-demo-db');assert.ok(db.length===1&&!deny.has(db[0].uuid));s.db=db[0].uuid;Object.assign(s,await inspect(s,s.previous));s.before=await counts(s);assert.deepEqual(s.before,p.after);s.closedVars={...s.vars,...Object.fromEntries(Object.entries(overrides(s)).filter(([k,v])=>v==='true'&&s.vars[k]===undefined).map(([k])=>[k,'false']))};s.item={worker:s.name,candidate:s.sha,previousVersion:s.previous,before:s.before};evidence.providers.push(s.item);
+  const p=prior.providers.find(v=>v.worker===s.name);assertEq(p.candidate,s.sha);const last=failed.providers.find(v=>v.worker===s.name);assertEq(last.candidate,s.sha);assertEq(last.previousVersion,p.closedVersion);assertEq(s.previous,last.closedVersion);
+  const db=(await cf('/d1/database?name='+encodeURIComponent(s.name+'-demo-db'))).filter(v=>v.name===s.name+'-demo-db');assert.ok(db.length===1&&!deny.has(db[0].uuid));s.db=db[0].uuid;Object.assign(s,await inspect(s,s.previous));s.before=await counts(s);assert.deepEqual(s.before,p.after);assert.deepEqual(s.before,last.before);s.closedVars={...s.vars,...Object.fromEntries(Object.entries(overrides(s)).filter(([k,v])=>v==='true'&&s.vars[k]===undefined).map(([k])=>[k,'false']))};s.item={worker:s.name,candidate:s.sha,previousVersion:s.previous,before:s.before};evidence.providers.push(s.item);
   const meta=await cf('/workers/scripts/'+s.name+'/versions/'+s.previous);assert.ok(meta.annotations?.['workers/message']?.includes(s.sha));
  }
  assertEq(trans.vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
  baseSettings=await verifyProject(false);const old=await getDeployment(host);assertEq(old.id??old.uid,previous);assertEq(old.projectId,project);assertEq(old.readyState,'READY');assertEq(old.meta?.githubCommitSha,sha);
+ // Inspect only metadata. The old controller never checked booking credentials.
+ const consumerKey='WISATA_INTEROP_TOKEN',providerKey='WISATA_STAGING_TRANSPORT_PARTNER_TOKEN';
+ const inbound=baseSettings.filter(v=>v.key===providerKey);assert.ok(inbound.length<=1);
+ const outbound=trans.secretNames.includes(consumerKey);
+ evidence.credentialPreflight={hotelOutboundPresent:trans.secretNames.includes('HOTEL_INTEROP_TOKEN'),wisataOutboundPresent:outbound,wisataDedicatedInboundPresent:inbound.length===1};
+ assert.ok(evidence.credentialPreflight.hotelOutboundPresent,'Missing established Trans to Stay booking secret');
+ if(inbound.length)assert.ok(['encrypted','sensitive','secret'].includes(inbound[0].type)&&inbound[0].target.length===1&&inbound[0].target[0]==='production');
+ // An existing binding is never overwritten or decrypted. A one-sided pair is reported, not guessed.
+ assert.ok(outbound===Boolean(inbound.length),'Incomplete dedicated Trans/Wisata pair; existing credentials require operator reconciliation');
+ let newPairSecret;
+ if(!outbound&&!inbound.length){newPairSecret=randomBytes(48).toString('base64url');evidence.credentialPreflight.action='create_missing_dedicated_pair';}else{evidence.credentialPreflight.action='preserve_existing_pair';}
  const rd=await call(W,'/api/v1/readiness');assertEq(rd.status,200);assert.ok(rd.data.ready&&rd.data.durableStorage&&rd.data.simulation);
  const dest=await call(W,'/api/v1/destinations/66');assertEq(dest.status,200);assertEq(Number(dest.data.id),66);assert.match(dest.data.name,/^000 PM030 batch .* mixed$/);assertEq(dest.data.description,'Isolated PM030 batch fixture');assertEq(dest.data.daily_quota,1);
  const region={'kota-yogyakarta':'Kota Yogyakarta','kabupaten-sleman':'Sleman','kabupaten-bantul':'Bantul','kabupaten-gunungkidul':'Gunungkidul','kabupaten-kulon-progo':'Kulon Progo'}[dest.data.region];assert.ok(region,'Unknown synthetic destination region');
@@ -231,11 +243,31 @@ try{
  const v=(await vehicles(x)).find(v=>v.available&&v.unitsAvailable>=2);assert.ok(v&&Number.isSafeInteger(v.totalPrice));x.vehicleStock=v.unitsAvailable;x.primaryTotal=v.totalPrice;
  const entries=files('wisata');assertEq(entries.length,150);assert.ok(entries.some(f=>f.file==='app.py'));
  for(let i=0;i<entries.length;i+=5)await Promise.all(entries.slice(i,i+5).map(async f=>{const digest=createHash('sha1').update(f.bytes).digest('hex');await api('/v2/now/files',{method:'POST',headers:{'Content-Type':'application/octet-stream','x-vercel-digest':digest},body:f.bytes});refs.push({file:f.file,sha:digest,size:f.bytes.length});}));refs.sort((a,b)=>a.file.localeCompare(b.file));
+ // Provision only a missing dedicated pair, not PARTNER_KEYS, and do not log its value.
+ if(newPairSecret){
+  const fresh=await readSettings();assert.ok(!fresh.some(v=>v.key===providerKey));
+  await inspect(trans,trans.previous);
+  await api('/v10/projects/'+project+'/env',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:providerKey,value:newPairSecret,type:'sensitive',target:['production'],comment:'PM030 dedicated isolated staging transport booking credential'})});
+  evidence.credentialPreflight.providerCreated=true;
+  const created=(await readSettings()).filter(v=>v.key===providerKey);assertEq(created.length,1);assert.ok(['encrypted','sensitive','secret'].includes(created[0].type));
+  try{
+   await cf('/workers/scripts/'+T+'/secrets','PUT',{name:consumerKey,text:newPairSecret,type:'secret_text'});
+   evidence.credentialPreflight.consumerCreated=true;
+   trans.secretNames=[...trans.secretNames,consumerKey].sort();
+   trans.previous=await active(trans);await inspect(trans,trans.previous);trans.item.credentialClosedVersion=trans.previous;
+   assert.deepEqual(await counts(trans),trans.before);
+  }catch(err){evidence.credentialPreflight.pairInstallationUncertain=true;throw err;}
+ }
  // Enable provider cancellation before opening origin checkout, exact isolated staging only.
  changed=true;await setPlain('INTEROP_CANCEL_ENABLED','true',baseSettings.find(v=>v.key==='INTEROP_CANCEL_ENABLED'));openedAlias=await deployWisata(true);evidence.openedAlias=openedAlias;
+ if(newPairSecret){
+  const cap=await fetch(W+'/api/v1/interop/capabilities',{method:'GET',redirect:'error',signal:AbortSignal.timeout(30000),headers:{Accept:'application/json',Authorization:'Bearer '+newPairSecret}});
+  const d=await cap.json();evidence.credentialPreflight.directProviderHttp=cap.status;evidence.credentialPreflight.directProviderCode=safeCode(d);
+  assertEq(cap.status,200,'New dedicated Wisata partner authentication');assertEq(d.provider,'wisata');assertEq(d.durableStorage,true);assertEq(d.paymentSupported,true);assertEq(d.cancelSupported,true);newPairSecret=undefined;
+ }
  for(const s of specs){attempted.push(s);s.item.openVersion=await deploy(s,true);}for(const s of specs)await inspect(s,s.item.openVersion,true);
  const oldRows=await query(trans,"SELECT b.booking_id,b.access_token,b.status,p.payment_status FROM rental_bookings b JOIN rental_booking_options p USING(booking_id) WHERE b.booking_id=? AND b.customer_name=?",['RT-487FECF0D8','PM030-TRN-E2-46646515627']);assertEq(oldRows.length,1);assertEq(oldRows[0].status,'cancelled');assertEq(oldRows[0].payment_status,'unpaid');
- for(const provider of ['hotel','wisata']){const cap=await call(Tbase,endpoint(oldRows[0].booking_id)+'/options','POST',{provider,directAction:'capabilities'},{'X-Booking-Token':oldRows[0].access_token});assertEq(cap.status,200);assertEq(cap.data.ready,true);}
+ evidence.providerCapabilities=[];for(const provider of ['hotel','wisata']){const cap=await call(Tbase,endpoint(oldRows[0].booking_id)+'/options','POST',{provider,directAction:'capabilities'},{'X-Booking-Token':oldRows[0].access_token});evidence.providerCapabilities.push({provider,http:cap.status,code:safeCode(cap.data),ready:cap.data?.ready===true});assertEq(cap.status,200,'Provider capability: '+provider+' '+(safeCode(cap.data)??'UNCLASSIFIED'));assertEq(cap.data.ready,true);}
  // No new reservation until all preflights and provider cancellation activation are verified.
  x.stage='create';started=true;const r=await call(Tbase,'/api/v1/rentals/bookings','POST',{vehicleId:v.id,startDate:x.date,endDate:x.end,withDriver:false,customerName:x.name,customerPhone:'080000000000',paymentMethod:'cash_on_pickup',expectedTotalPrice:v.totalPrice},{'Idempotency-Key':x.key});x.createHttp=r.status;x.createCode=safeCode(r.data);assert.ok([200,201].includes(r.status));assert.ok(r.data?.bookingId&&r.data?.accessToken);x.createConfirmed=true;x.id=r.data.bookingId;
  const row=await own(x);assertEq(row.booking_id,x.id);assertEq(row.status,'recorded');assertEq(row.payment_status,'unpaid');assertEq(r.data.originCheckout,true);assert.ok(['hotel','wisata'].every(p=>r.data.directBookingProviders.includes(p)));
@@ -262,6 +294,7 @@ finally{
   if(started&&x&&!x.cleaned){evidence.manualRecoveryRequired=true;throw Error('Cleanup not verified; keep exact staging recovery available');}
   for(const s of [...attempted].reverse()){const v=await active(s);if(v===s.previous){await inspect(s,v,false);s.item.closedVersion=v;}else{s.item.closedVersion=await deploy(s,false);}}
   if(changed){await restoreSettings();evidence.closedAlias=await deployWisata(false);}
+  for(const s of specs){if(!s.item)continue;if(!s.item.closedVersion){s.item.closedVersion=await active(s);await inspect(s,s.item.closedVersion,false);}if(!started)assert.deepEqual(await counts(s),s.before);}
   evidence.restored=true;
  }finally{writeFileSync('pm030-trans-e1-window.json',JSON.stringify(evidence,null,2)+'\n');}
 }
