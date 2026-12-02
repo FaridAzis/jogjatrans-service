@@ -12,7 +12,7 @@ concurrency:
 jobs:
   evidence-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Verify reviewed package, configuration and Trip acceptance
         env:
@@ -30,6 +30,19 @@ jobs:
             const r=await get('FaridAzis/jogjatrans-service/actions/runs/'+run+'/artifacts');
             assert.ok(r.artifacts.some(a=>a.id===id&&a.name===name&&!a.expired));
           }
+          // Only Wisata changed. Wait for its new exact CI; reuse prior verified Stay/Trans build.
+          for(const id of [46825572008,46825571886,46825571962,46825571912]){
+            let passed=false;
+            for(let i=0;i<90;i++){
+              const r=await get('FaridAzis/jogjawisata-service/actions/runs/'+id);
+              assert.equal(r.head_sha,'e92f389068f1ff1e229451b00fe1cff13e1e9b45');
+              if(r.status==='completed'){assert.equal(r.conclusion,'success');passed=true;break;}
+              await new Promise(r=>setTimeout(r,10000));
+            }
+            assert.ok(passed,'Wisata CI not ready');
+          }
+          const a=await get('FaridAzis/jogjawisata-service/actions/runs/46825571962/artifacts');
+          assert.ok(a.artifacts.some(x=>x.name==='wisata-staging-source'&&!x.expired));
           JS
   deploy-closed:
     needs: evidence-gate
@@ -65,6 +78,13 @@ jobs:
           path: prior
           run-id: 46817921561
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          repository: FaridAzis/jogjawisata-service
+          github-token: ${{ github.token }}
+          run-id: '46825571962'
+          name: wisata-staging-source
+          path: wisata-fixed
       - name: Verify and unpack existing immutable artifacts without deployment secrets
         run: |
           set -euo pipefail
@@ -72,14 +92,15 @@ jobs:
           grep -Fx 'STY 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a' package/candidates.txt
           grep -Fx 'TRN 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0' package/candidates.txt
           grep -Fx 'WIS ec5e08df8367fc485ec2e241198b14832986c7de' package/candidates.txt
-          test "$(cat package/wisata/source-sha.txt)" = ec5e08df8367fc485ec2e241198b14832986c7de
-          (cd package/wisata && sha256sum --check --strict SHA256SUMS)
+          test "$(cat wisata-fixed/source-sha.txt)" = e92f389068f1ff1e229451b00fe1cff13e1e9b45
+          (cd wisata-fixed && sha256sum --check --strict SHA256SUMS)
           unzip -q package/hotel.zip
           unzip -q package/transport.zip
           tar -xzf package/build.tar.gz -C transport
           test -f transport/build/worker/shim.mjs
           mkdir wisata
-          unzip -q package/wisata/wisata-staging-source.zip -d wisata
+          unzip -q wisata-fixed/wisata-staging-source.zip -d wisata
+          node -e 'const c=require("./wisata/vercel.json"); const h=c.headers.find(x=>x.source==="/(.*)").headers; for(const [key,value] of [["X-Content-Type-Options","nosniff"],["X-Frame-Options","DENY"],["Referrer-Policy","strict-origin-when-cross-origin"]]) if(!h.some(x=>x.key===key&&x.value===value)) process.exit(1)'
           node --check ops/pm030-final-staging-rollout.mjs
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
           npm install --prefix transport --ignore-scripts --no-audit --no-fund
