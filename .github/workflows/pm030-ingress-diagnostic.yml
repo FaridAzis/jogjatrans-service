@@ -1,0 +1,44 @@
+name: PM030 diagnose closed rollout ingress (GET only)
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-ingress-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe rolled-back staging aliases and immutable candidate URLs
+        run: |
+          node --input-type=module <<'JS'
+          import {writeFileSync} from 'node:fs';
+          const targets=[
+            ['STY-baseline','https://jogjastay-interop-02.jogjawisata.workers.dev'],
+            ['TRN-baseline','https://jogjatrans-interop-02.jogjawisata.workers.dev'],
+            ['WIS-baseline','https://jogjawisata-interop-staging.vercel.app'],
+            ['STY-preview-unconfirmed','https://87a4454f-jogjastay-interop-02.jogjawisata.workers.dev'],
+            ['TRN-preview-unconfirmed','https://94332482-jogjatrans-interop-02.jogjawisata.workers.dev'],
+            ['WIS-immutable','https://jogjawisata-interop-staging-kckeb6q0i-faridazis0150-1092.vercel.app']
+          ];
+          const results=await Promise.all(targets.flatMap(([provider,url])=>['/','/api/v1/health','/api/v1/interop/capabilities',...(provider.startsWith('WIS')?['/api/v1/readiness']:[])].map(async path=>{
+            const out={provider,path};
+            try{
+              const r=await fetch(url+path,{method:'GET',redirect:'manual',cache:'no-store',headers:{Origin:'https://pm030-audit.invalid'},signal:AbortSignal.timeout(20000)});
+              out.status=r.status;
+              out.securityHeaders={nosniff:r.headers.get('x-content-type-options')==='nosniff',frameDeny:r.headers.get('x-frame-options')==='DENY'||/frame-ancestors\s+'none'/i.test(r.headers.get('content-security-policy')??''),referrerPolicy:r.headers.get('referrer-policy')==='strict-origin-when-cross-origin'};
+              out.credentialsExposed=r.headers.get('access-control-allow-credentials')==='true'&&['*','https://pm030-audit.invalid'].includes(r.headers.get('access-control-allow-origin'));
+              if(path!=='/'){try{const j=await r.json();out.json=true;if(path.endsWith('/health'))out.healthOK=j.status==='ok';if(path.endsWith('/readiness'))out.durableReady=j.ready===true&&j.durableStorage===true;}catch{out.json=false;}}
+              else await r.body?.cancel();
+            }catch(e){out.error=e.name;out.code=e.cause?.code??null;}
+            return out;
+          })));
+          const report={scope:'GET-only, no credentials, no deployment or mutations; preview identities not verified',results};
+          writeFileSync('ingress-diagnostic.json',JSON.stringify(report,null,2));
+          console.log(JSON.stringify(report,null,2));
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pm030-ingress-diagnostic
+          path: ingress-diagnostic.json
