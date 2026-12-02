@@ -63,13 +63,13 @@ async function query(s,sql,params){assert.ok(s.db&&!deny.has(s.db));const r=awai
 const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',team='team_g40r9bEhsqcHxL9YzC0pyesl';
 const name='jogjawisata-interop-staging',host=name+'.vercel.app',previous='dpl_FHJb2nfaEL1cEh5sX5prvkhEAhqj';
 const sha='ca843d56bb921c329ab109544a06152b0f45c08d';
-const token=process.env.VERCEL_STAGING_TOKEN;
-assert.ok(token,'Protected Vercel staging token required');
+const vercelToken=process.env.VERCEL_STAGING_TOKEN;
+assert.ok(vercelToken,'Protected Vercel staging token required');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function api(path,opts={}){
  const url=new URL(path,'https://api.vercel.com');
  assert.equal(url.origin,'https://api.vercel.com');url.searchParams.set('teamId',team);
- const r=await fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+token,Accept:'application/json',...opts.headers}});
+ const r=await fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+vercelToken,Accept:'application/json',...opts.headers}});
  assert.ok(r.ok,'Vercel API HTTP '+r.status+' '+url.pathname);const raw=await r.text();return raw?JSON.parse(raw):{};
 }
 async function getDeployment(id){return api('/v13/deployments/'+encodeURIComponent(id));}
@@ -218,7 +218,7 @@ try{
  const prior=JSON.parse(readFileSync('prior/pm030-trans-e5-readonly.json','utf8'));assertEq(prior.result,'PASS_API_E5_READONLY_RECONCILIATION');assertEq(prior.restored,true);
  for(const s of specs){
   const p=prior.providers.find(v=>v.worker===s.name);assertEq(p.candidate,s.sha);assertEq(s.previous,p.closedVersion);
-  const db=(await cf('/d1/database?name='+encodeURIComponent(s.name+'-demo-db'))).filter(v=>v.name===s.name+'-demo-db');assert.ok(db.length===1&&!deny.has(db[0].uuid));s.db=db[0].uuid;Object.assign(s,await inspect(s,s.previous));s.before=await counts(s);assert.deepEqual(s.before,p.after);s.closedVars=s.vars;s.item={worker:s.name,candidate:s.sha,previousVersion:s.previous,before:s.before};evidence.providers.push(s.item);
+  const db=(await cf('/d1/database?name='+encodeURIComponent(s.name+'-demo-db'))).filter(v=>v.name===s.name+'-demo-db');assert.ok(db.length===1&&!deny.has(db[0].uuid));s.db=db[0].uuid;Object.assign(s,await inspect(s,s.previous));s.before=await counts(s);assert.deepEqual(s.before,p.after);s.closedVars={...s.vars,...Object.fromEntries(Object.entries(overrides(s)).filter(([k,v])=>v==='true'&&s.vars[k]===undefined).map(([k])=>[k,'false']))};s.item={worker:s.name,candidate:s.sha,previousVersion:s.previous,before:s.before};evidence.providers.push(s.item);
   const meta=await cf('/workers/scripts/'+s.name+'/versions/'+s.previous);assert.ok(meta.annotations?.['workers/message']?.includes(s.sha));
  }
  assertEq(trans.vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
