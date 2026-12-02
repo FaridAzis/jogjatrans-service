@@ -53,7 +53,7 @@ async function counts(s){
 const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',team='team_g40r9bEhsqcHxL9YzC0pyesl';
 const name='jogjawisata-interop-staging',host=name+'.vercel.app';
 let previous;
-const sha='ec5e08df8367fc485ec2e241198b14832986c7de';
+const sha='e92f389068f1ff1e229451b00fe1cff13e1e9b45';
 const vercelToken=process.env.VERCEL_STAGING_TOKEN;
 assert.ok(vercelToken,'Protected Vercel staging token required');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
