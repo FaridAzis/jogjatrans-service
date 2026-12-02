@@ -1,0 +1,71 @@
+name: PM030 configure JogjaTrip GET-only fingerprints
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['ops/TRIP-READONLY-ACTIVATION-REQUEST.md']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+  configure-closed:
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner approval and preceding closed deployment proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(p){const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/'+p,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          const a=await get('actions/runs/'+process.env.RUN_ID+'/approvals');assert.ok(a.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          const j=await get('actions/runs/46810490916');assert.equal(j.head_sha,'5afbe6d831eb52102ae242c42bb1e0d0bbf8334f');assert.equal(j.conclusion,'success');
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trip-readonly-closed
+          path: prior
+          run-id: 46810490916
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trip-readonly-reviewed-package
+          path: package
+          run-id: 46810490916
+          github-token: ${{ github.token }}
+      - name: Verify and unpack exact package without deployment secrets
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum -c SHA256SUMS)
+          unzip -q package/hotel.zip
+          unzip -q package/transport.zip
+          tar -xzf package/build.tar.gz -C transport
+          tar -xf package/wisata.tar
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+          node --check ops/pm030-trip-readonly-configure.mjs
+      - name: Configure approved distinct fingerprints on exact closed candidates
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TRIP_STAY_SHA256: ${{ vars.TRIP_STAY_SHA256 }}
+          TRIP_TRANS_SHA256: ${{ vars.TRIP_TRANS_SHA256 }}
+          TRIP_WISATA_SHA256: ${{ vars.TRIP_WISATA_SHA256 }}
+        run: node ops/pm030-trip-readonly-configure.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trip-readonly-configured
+          path: pm030-trip-readonly-configured.json
+          if-no-files-found: warn
