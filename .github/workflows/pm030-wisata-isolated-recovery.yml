@@ -1,0 +1,84 @@
+name: PM030 isolated Wisata staging recovery
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-wisata-isolated-recovery.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  evidence-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify pinned evidence and runner syntax without deployment credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --check ops/pm030-wisata-isolated-recovery.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(path){const r=await fetch('https://api.github.com/repos/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          for(const [repo,id,sha,result] of [
+            ['FaridAzis/jogjatrans-service',46817921561,'188d8eec798cbcf5a92e35482cfc2c57bf3c15e1','success'],
+            ['FaridAzis/jogjatrans-service',46825657387,'3ecb688ec04f93589ca54b03bfc7865370aecb32','failure'],
+            ...[46825572008,46825571886,46825571962,46825571912].map(id=>['FaridAzis/jogjawisata-service',id,'e92f389068f1ff1e229451b00fe1cff13e1e9b45','success'])
+          ]){const r=await get(repo+'/actions/runs/'+id);assert.equal(r.head_sha,sha);assert.equal(r.conclusion,result);}
+          for(const [run,id,name] of [[46817921561,15575802496,'pm030-trip-readonly-configured'],[46825657387,15577808912,'pm030-final-staging-rollout']]){
+            const r=await get('FaridAzis/jogjatrans-service/actions/runs/'+run+'/artifacts');assert.ok(r.artifacts.some(a=>a.id===id&&a.name===name&&!a.expired));
+          }
+          JS
+  recover-wisata-only:
+    needs: evidence-gate
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trip-readonly-configured
+          path: prior
+          run-id: 46817921561
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-staging-rollout
+          path: reuse
+          run-id: 46825657387
+          github-token: ${{ github.token }}
+      - name: Recover only the dedicated Wisata staging alias using existing READY deployment
+        env:
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TRIP_WISATA_SHA256: ${{ secrets.TRIP_WISATA_SHA256 }}
+        run: node ops/pm030-wisata-isolated-recovery.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-wisata-isolated-recovery
+          path: pm030-wisata-isolated-recovery.json
+          if-no-files-found: warn
