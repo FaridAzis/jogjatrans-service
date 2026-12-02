@@ -1,0 +1,122 @@
+name: PM030 activate verified Stay and Trans versions only
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-final-workers-reuse.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  evidence-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact prior results and runner syntax
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --check ops/pm030-final-workers-reuse.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(path){const r=await fetch('https://api.github.com/repos/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(r.status,200);return r.json();}
+          for(const [repo,id,sha,result] of [
+            ['FaridAzis/jogjatrans-service',46819128613,'066c796c2bf84bdf8597f4dc117a81651f698cea','success'],
+            ['FaridAzis/jogjatrans-service',46817921561,'188d8eec798cbcf5a92e35482cfc2c57bf3c15e1','success'],
+            ['FaridAzis/jogjatrans-service',46825657387,'3ecb688ec04f93589ca54b03bfc7865370aecb32','failure'],
+            ['FaridAzis/jogjatrans-service',46828191602,'9b351b0455a3061b9dc6e759421ec8079b9b8a93','success'],
+            ['Sapexxx/jogjatrip-itinerary',46821677974,'55ff9ee1b8978aba96e271130318093452af3d78','success'],
+            ...[46825572008,46825571886,46825571962,46825571912].map(id=>['FaridAzis/jogjawisata-service',id,'e92f389068f1ff1e229451b00fe1cff13e1e9b45','success'])
+          ]){const r=await get(repo+'/actions/runs/'+id);assert.equal(r.head_sha,sha);assert.equal(r.conclusion,result);}
+          for(const [run,id,name] of [[46817921561,15575802496,'pm030-trip-readonly-configured'],[46825657387,15577808912,'pm030-final-staging-rollout']]){
+            const r=await get('FaridAzis/jogjatrans-service/actions/runs/'+run+'/artifacts');assert.ok(r.artifacts.some(a=>a.id===id&&a.name===name&&!a.expired));
+          }
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trip-readonly-configured
+          path: prior
+          run-id: 46817921561
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-staging-rollout
+          path: reuse
+          run-id: 46825657387
+          github-token: ${{ github.token }}
+      - name: Validate evidence before requesting approval
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const a=JSON.parse(readFileSync('prior/pm030-trip-readonly-configured.json','utf8')),b=JSON.parse(readFileSync('reuse/pm030-final-staging-rollout.json','utf8'));
+          assert.equal(a.result,'PASS_TRIP_FINGERPRINT_CONFIGURATION');assert.equal(a.fingerprintsConfigured,true);
+          assert.ok(Date.parse(a.expiresAt)>Date.now()+1800000);
+          assert.equal(b.result,'FAIL_FINAL_STAGING_CLOSED');
+          assert.equal(b.wisata.attempt,'dpl_79prvGtb87XGmbrfQSaCVx6Bqis2');
+          for(const [worker,version,sha] of [['jogjastay-interop-02','749563ab-3b93-4855-8260-055f102c9960','79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a'],['jogjatrans-interop-02','2b452d16-e6fe-4194-a306-d2137e8bf562','3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0']]){
+            const p=b.providers.find(x=>x.worker===worker),old=a.providers.find(x=>x.worker===worker);
+            assert.equal(p.closedVersion,version);assert.equal(p.candidate,sha);assert.equal(p.previousVersion,old.closedVersion);assert.equal(p.phase,'verified-closed');assert.deepEqual(p.countsBefore,p.countsAfter);assert.deepEqual(p.countsBefore,old.countsAfter);
+            assert.ok(b.rollback.some(x=>x.provider===worker&&x.status==='verified-prior-version'));
+          }
+          console.log('PASS: exact existing versions, prior rollback, unchanged counts and expiry window');
+          JS
+  activate-existing-workers:
+    needs: evidence-gate
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trip-readonly-configured
+          path: prior
+          run-id: 46817921561
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-staging-rollout
+          path: reuse
+          run-id: 46825657387
+          github-token: ${{ github.token }}
+      - name: Activate only the two reviewed Worker versions; verify all three providers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TRIP_STAY_SHA256: ${{ secrets.TRIP_STAY_SHA256 }}
+          TRIP_TRANS_SHA256: ${{ secrets.TRIP_TRANS_SHA256 }}
+          TRIP_WISATA_SHA256: ${{ secrets.TRIP_WISATA_SHA256 }}
+        run: node ops/pm030-final-workers-reuse.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-final-workers-reuse
+          path: |
+            pm030-final-staging-rollout.json
+            pm030-final-network.json
+          if-no-files-found: warn
