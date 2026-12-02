@@ -43,6 +43,13 @@ Status awal paket ini: 13 dari 18 kasus API provider PASS, dua parsial, tiga bel
 - Combined actual aggregate: 190 canonical journal rows across three providers. This establishes nonempty current journals, not that every row is a separately identified synthetic fixture, nor authenticated canonical feed, processing or pagination acceptance. No new transaction, secret change, flag activation, database mutation, or deployment. Do not rerun these aggregate checks without a material change.
 - Next blocking inputs remain the secure reader-map handoff, three distinct Trip reader credentials, and approved bounded canonical GET-only window; no use of existing GET-only booking credentials for this feed. PR #76 owner review/merge remains separate. I6 NO-GO.
 
+### Trip coordination checkpoint — 2 December 2026, 15:10 WIB
+
+- Trip PR #75 head 470d2f267617e12437c9afcbd0da1539c8793577 confirms conditional acceptance of the proposed 09:00–11:00 UTC window (16:00–18:00 WIB). PR #76 merged into main at 5f069a2a7e6eb5ae727acb29ec9f40c5ba731afc; live owner-dispatch has not been observed. The condition on nonempty current journals is now satisfied by the two aggregate audits (190 rows total). Historical identified synthetic fixtures remain the source of fixture identity; aggregate counts alone do not prove all rows synthetic.
+- Remaining dependency is secure provisioning of the three distinct reader credentials and complete old reader maps, and explicit owner authorization for actual canonical flag changes. Neither the provider nor Trip Actions secret metadata was accessible through the current connector; no credentials or maps were retrieved or changed. Do not use the live checker until the operators confirm the pairing and canonical flags are enabled on exact authorized staging versions.
+- Minimize further approval cycles: prepare the complete preserved-map changes and rollback baselines first; coordinate one bounded staging activation and one Trip GET dispatch rather than separate retry deployments. Event and catalog sync, scheduler, and every booking transaction gate remain OFF throughout this read-only window. Closing flags and temporary credential handling must follow the approved rollback plan. No new fixture creation; no repeat aggregate/ingress/booking GET tests absent material change.
+- No protected workflow triggered by this checkpoint. Acceptance transaction work must wait for a separate authorized window; prior evidence remains intact. I6 and production NO-GO.
+
 The sections below are historical design and baseline evidence; this checkpoint supersedes their deployment/GET pending statuses.
 
 ## 1. JogjaTrip GET-only — PASS (2 Desember 2026)
