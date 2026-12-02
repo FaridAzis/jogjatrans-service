@@ -1,0 +1,60 @@
+name: PM030 authenticated canonical event GET
+# A separate, deliberate control-file commit is required after both operators confirm provisioning and activation.
+# Adding this workflow alone does NOT trigger a run.
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['ops/pm030-event-live-authorization.json']
+permissions:
+  contents: read
+concurrency:
+  group: pm030-staging-event-live
+  cancel-in-progress: false
+jobs:
+  authorization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate exact approved window and coordination record
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const a=JSON.parse(readFileSync('ops/pm030-event-live-authorization.json','utf8'));
+          assert.deepEqual(Object.keys(a).sort(),['activationConfirmed','credentialsConfirmed','endUtc','mapPreservationConfirmed','scope','startUtc'].sort());
+          assert.equal(a.scope,'GET_ONLY_ISOLATED_STAGING');
+          for(const k of ['activationConfirmed','credentialsConfirmed','mapPreservationConfirmed'])assert.equal(a[k],true);
+          assert.equal(a.startUtc,'2026-12-02T09:00:00Z');
+          assert.equal(a.endUtc,'2026-12-02T11:00:00Z');
+          assert.ok(Date.now()<Date.parse(a.endUtc)-120000,'Approved window expired');
+          JS
+  live-get:
+    needs: authorization
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check live GET only (no activation, transaction, or secret changes)
+        env:
+          PM030_EVENT_GET_APPROVED: 'true'
+          EVENT_WINDOW_START_UTC: '2026-12-02T09:00:00Z'
+          EVENT_WINDOW_END_UTC: '2026-12-02T11:00:00Z'
+          TRIP_EVENT_STAY_TOKEN: ${{ secrets.TRIP_EVENT_STAY_TOKEN }}
+          TRIP_EVENT_TRANS_TOKEN: ${{ secrets.TRIP_EVENT_TRANS_TOKEN }}
+          TRIP_EVENT_WISATA_TOKEN: ${{ secrets.TRIP_EVENT_WISATA_TOKEN }}
+        run: node ops/pm030-trip-event-check.mjs --live
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-authenticated-event-get-redacted
+          path: pm030-trip-event-check.json
+          if-no-files-found: warn
