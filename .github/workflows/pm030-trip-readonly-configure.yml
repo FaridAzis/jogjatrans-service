@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: interop-02-staging
   cancel-in-progress: false
+jobs:
   configure-closed:
     environment: interop-staging
     runs-on: ubuntu-latest
