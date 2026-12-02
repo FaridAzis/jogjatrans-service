@@ -1,4 +1,4 @@
-// Protected staging-only deployment and synthetic paid E5. Never production or historical data deletion.
+// Read-only staging reconciliation. The immutable paid checkout and cancellation journals are distinct.
 import assert from 'node:assert/strict';
 import {writeFileSync,readFileSync,existsSync} from 'node:fs';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
@@ -76,19 +76,21 @@ try {
  }
  const rows=await query(trans,"SELECT b.booking_id,b.access_token,b.status,b.vehicle_id,b.total_price,p.payment_status,p.paid_by FROM rental_bookings b JOIN rental_booking_options p USING(booking_id) WHERE b.booking_id=? AND b.customer_name=? AND b.idempotency_key=?",[x.id,x.name,x.key]);assertEq(rows.length,1);
  const row=rows[0];assertEq(row.status,'cancelled');assertEq(row.total_price,140000);assertEq(row.payment_status,'paid');assertEq(row.paid_by,'origin:'+x.paymentReference);
- const order=await query(trans,'SELECT reference,rental_total,total,state,payment_state,owner FROM rental_origin_orders WHERE booking_id=?',[x.id]);assertEq(order.length,1);assertEq(order[0].reference,x.paymentReference);assertEq(order[0].rental_total,140000);assertEq(order[0].total,x.total);assertEq(order[0].state,'CANCELLED');assertEq(order[0].payment_state,'paid');assertEq(order[0].owner,null);
+ const order=await query(trans,'SELECT reference,rental_total,total,state,payment_state,owner FROM rental_origin_orders WHERE booking_id=?',[x.id]);assertEq(order.length,1);assertEq(order[0].reference,x.paymentReference);assertEq(order[0].rental_total,140000);assertEq(order[0].total,x.total);// The primary cancellation trigger preserves the paid order's CONFIRMED state; origin_view derives CANCELLED from the done primary journal.
+ assertEq(order[0].state,'CONFIRMED');assertEq(order[0].payment_state,'paid');assertEq(order[0].owner,null);
  const journal=await query(trans,'SELECT state,refund_percent,refund_amount,payment_state FROM rental_origin_primary_cancellations WHERE booking_id=?',[x.id]);assertEq(journal.length,1);assertEq(journal[0].state,'done');assertEq(journal[0].refund_percent,90);assertEq(journal[0].refund_amount,126000);assertEq(journal[0].payment_state,'partially_refunded');
- const items=await query(trans,'SELECT item_id,hold_id FROM rental_origin_items WHERE booking_id=?',[x.id]);assertEq(items.length,2);
+ const items=await query(trans,'SELECT item_id,hold_id,state FROM rental_origin_items WHERE booking_id=?',[x.id]);assertEq(items.length,2);assert.ok(items.every(i=>i.state==='CONFIRMED'));
+ const cancellations=await query(trans,'SELECT item_id,state,refund_amount,payment_state FROM rental_origin_cancellations WHERE booking_id=?',[x.id]);assertEq(cancellations.length,2);
  const linkedBookings=[];
  for(const line of x.lines){
-  assert.ok(items.some(i=>i.item_id===line.itemId&&i.hold_id===line.holdId));
+  assert.ok(items.some(i=>i.item_id===line.itemId&&i.hold_id===line.holdId));const local=cancellations.find(c=>c.item_id===line.itemId);assert.ok(local);assertEq(local.state,'done');assertEq(local.refund_amount,line.refund);assertEq(local.payment_state,'refunded');
   const h=await query(stay,"SELECT h.booking_id,h.state,h.total_price,h.room_id,b.status AS booking_status FROM lodging_holds h JOIN bookings b ON b.id=h.booking_id WHERE h.id=?",[line.holdId]);assertEq(h.length,1);assertEq(h[0].state,'cancelled');assertEq(h[0].booking_status,'cancelled');assertEq(h[0].room_id,line.room);assertEq(h[0].total_price,line.paid);linkedBookings.push(h[0].booking_id);
   const p=await query(stay,'SELECT reference,amount FROM lodging_simulated_payments WHERE hold_id=?',[line.holdId]);assertEq(p.length,1);assertEq(p[0].reference,x.paymentReference);assertEq(p[0].amount,line.paid);
   const c=await query(stay,'SELECT refund_amount,payment_state FROM lodging_cancellations WHERE hold_id=?',[line.holdId]);assertEq(c.length,1);assertEq(c[0].refund_amount,line.refund);assertEq(c[0].payment_state,'refunded');
  }
  assertEq(new Set(linkedBookings).size,2);
- const view=await call(Tbase,'/api/v1/rentals/bookings/'+x.id+'/origin-checkout','GET',undefined,{'X-Booking-Token':row.access_token});assertEq(view.status,200);assertEq(view.data.status,'CANCELLED');assertEq(view.data.order.method,'simulated_prepaid');assertEq(view.data.order.refundedTotal,x.refund.total);assertEq(view.data.order.netPaid,x.refund.retained);assertEq(view.data.order.allocatedTotal,x.refund.retained);assertEq(view.data.order.primaryCancellation.refundAmount,126000);
+ const view=await call(Tbase,'/api/v1/rentals/bookings/'+x.id+'/origin-checkout','GET',undefined,{'X-Booking-Token':row.access_token});assertEq(view.status,200);assertEq(view.data.status,'CANCELLED');assertEq(view.data.order.canonical.orderStatus,'cancelled');assertEq(view.data.order.canonical.cancellationState,'done');assertEq(view.data.order.canonical.refundState,'done');assertEq(view.data.order.method,'simulated_prepaid');assertEq(view.data.order.refundedTotal,x.refund.total);assertEq(view.data.order.netPaid,x.refund.retained);assertEq(view.data.order.allocatedTotal,x.refund.retained);assertEq(view.data.order.primaryCancellation.refundAmount,126000);
  assert.deepEqual(await stocks(x),x.stocksBefore);assertEq((await vehicles(x)).find(v=>v.id===row.vehicle_id)?.unitsAvailable,x.vehicleStock);
  for(const s of specs){await inspect(s,s.previous);assert.deepEqual(await counts(s),evidence.providers.find(v=>v.worker===s.name).after);}
- evidence.transaction={id:x.id,paymentReference:x.paymentReference,total:x.total,refund:x.refund,lines:x.lines,linkedBookings,stocksRestored:true,checkoutReplay:x.checkoutReplay,cancelReplay:x.cancelReplay};evidence.restored=true;evidence.result='PASS_API_E5_READONLY_RECONCILIATION';
+ evidence.transaction={id:x.id,paymentReference:x.paymentReference,total:x.total,refund:x.refund,lines:x.lines,linkedBookings,storedOrderState:order[0].state,publicOrderState:view.data.status,primaryJournalState:journal[0].state,stocksRestored:true,checkoutReplay:x.checkoutReplay,cancelReplay:x.cancelReplay};evidence.restored=true;evidence.result='PASS_API_E5_READONLY_RECONCILIATION';
 }finally{writeFileSync('pm030-trans-e5-readonly.json',JSON.stringify(evidence,null,2)+'\n');}
