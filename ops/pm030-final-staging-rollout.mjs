@@ -95,6 +95,21 @@ assert.ok(hashes.every(h=>/^[a-f0-9]{64}$/.test(h))&&new Set(hashes).size===3,'A
 let expiry;
 const oldCandidates=['f0d4589c616c43c446459a5de7cdc1f329e45df6','a2fd970e540860822406a811cca384465a58284f','a8b95698b86c359adf126c4b4bf7eeda981719a7'];
 const changes=[];
+const reuseRun='46825657387';
+const reusedVersions=['749563ab-3b93-4855-8260-055f102c9960','2b452d16-e6fe-4194-a306-d2137e8bf562'];
+const reusedWisata='dpl_79prvGtb87XGmbrfQSaCVx6Bqis2';
+let stage='preflight';
+async function assignStagingAlias(id,expected){
+ assert.ok([previous,reusedWisata].includes(id),'Alias target outside reviewed staging deployments');
+ const current=await getDeployment(host);
+ assert.equal(current.id??current.uid,expected,'Staging alias changed concurrently');
+ const target=await getDeployment(id);
+ assert.equal(target.projectId,project);assert.equal(target.readyState,'READY');
+ const a=await api('/v2/deployments/'+encodeURIComponent(id)+'/aliases',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({alias:host})});
+ assert.equal(a.alias,host);
+ for(let i=0;i<30;i++){if(((await getDeployment(host)).id??(await getDeployment(host)).uid)===id)return;await sleep(2000);}
+ throw Error('Exact staging alias not visible after assignment');
+}
 const keys=['TRIP_STAGING_READONLY_SHA256','TRIP_STAGING_READONLY_EXPIRES_AT'];
 function checkWisataPair(env){for(const [i,k] of keys.entries()){const rows=env.filter(v=>v.key===k);assert.ok(rows.length===1&&rows[0].type==='plain'&&rows[0].value===[hashes[2],expiry][i],'Wisata GET-only configuration differs');}}
 const refs=[];
@@ -111,36 +126,38 @@ try{
   Object.assign(s,await inspect(s,s.previous));const meta=await cf('/workers/scripts/'+s.name+'/versions/'+s.previous);assert.ok(meta.annotations?.['workers/message']?.includes(oldCandidates[i]));
   assert.ok(s.vars[keys[0]]===hashes[i]&&s.vars[keys[1]]===expiry,'Existing GET-only configuration differs; do not overwrite');
   s.before=await counts(s);assert.deepEqual(s.before,p.countsAfter);
-  s.targetVars={...s.vars};
+  s.targetVars={...s.vars};s.reuseVersion=reusedVersions[i];const reused=await cf('/workers/scripts/'+s.name+'/versions/'+s.reuseVersion);assert.equal(reused.annotations?.['workers/message'],'PM030 final staging closed '+s.sha+' '+reuseRun);
   s.item={worker:s.name,previousVersion:s.previous,candidate:s.sha,countsBefore:s.before,phase:'preflight'};evidence.providers.push(s.item);
  }
  assert.equal(specs[1].vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
  const env=await verifyProject();checkWisataPair(env);
  const d=await getDeployment(host);assert.equal(d.id??d.uid,previous);assert.equal(d.projectId,project);assert.equal(d.readyState,'READY');assert.equal(d.meta?.githubCommitSha,oldCandidates[2]);
- const entries=files('wisata');assert.ok(entries.some(f=>f.file==='app.py')&&entries.some(f=>f.file==='public/index.html'));
- for(let i=0;i<entries.length;i+=5)await Promise.all(entries.slice(i,i+5).map(async f=>{const digest=createHash('sha1').update(f.bytes).digest('hex');await api('/v2/now/files',{method:'POST',headers:{'Content-Type':'application/octet-stream','x-vercel-digest':digest},body:f.bytes});refs.push({file:f.file,sha:digest,size:f.bytes.length});}));refs.sort((a,b)=>a.file.localeCompare(b.file));
- // Recheck every target before mutation. No transaction switches are opened.
+ const existing=await getDeployment(reusedWisata);assert.equal(existing.projectId,project);assert.equal(existing.readyState,'READY');assert.equal(existing.meta?.githubCommitSha,sha);assert.equal(String(existing.meta?.pm030Run),reuseRun);
+ // No build, upload, new deployment, env mutation or production-project promotion.
  for(const s of specs){await inspect(s,s.previous);assert.deepEqual(await counts(s),s.before);}
- checkWisataPair(await verifyProject());assert.equal((await getDeployment(host)).id??(await getDeployment(host)).uid,previous);
+ checkWisataPair(await verifyProject());
+ stage='assign-wisata-staging-alias';
+ evidence.wisata={candidate:sha,previousDeployment:previous,attempt:reusedWisata,reused:true};
+ await assignStagingAlias(reusedWisata,previous);evidence.wisata.closedDeployment=reusedWisata;
+ stage='verify-wisata-ingress-before-workers';
+ assert.equal((await probe(W,'/api/v1/health')).http,200);
+ const home=await fetch(W+'/',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000)});
+ assert.equal(home.status,200);assert.equal(home.headers.get('x-content-type-options'),'nosniff');assert.equal(home.headers.get('x-frame-options'),'DENY');assert.equal(home.headers.get('referrer-policy'),'strict-origin-when-cross-origin');await home.body?.cancel();
+ const readiness=await probe(W,'/api/v1/readiness');assert.equal(readiness.http,200);assert.ok(readiness.body.ready&&readiness.body.durableStorage&&readiness.body.simulation);
+ assert.equal((await probe(W,'/api/v1/interop/capabilities')).http,401);
  for(const s of specs){
-  const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,d1_databases:[{binding:'DB',database_name:s.name+'-demo-db',database_id:s.db}],services:[{binding:s.binding,service:s.peer}],vars:s.targetVars,triggers:{crons:[]}};
-  if(s.folder==='hotel')cfg.assets={directory:'./public',binding:'ASSETS',run_worker_first:true};
-  const file='wrangler.pm030-trip-ro.jsonc';writeFileSync(s.folder+'/'+file,JSON.stringify(cfg),{mode:0o600});
-  const label='PM030 final staging closed '+s.sha+' '+run;s.item.phase='deploy-attempted';changes.push(s);
-  const r=spawnSync(resolve(s.folder+'/node_modules/.bin/wrangler'),['deploy','--config',file,'--keep-vars','--message',label],{cwd:s.folder,env:{...process.env,VERCEL_STAGING_TOKEN:undefined},stdio:['ignore','pipe','pipe'],encoding:'utf8',timeout:180000,maxBuffer:4*1024*1024});
-  assert.equal(r.status,0,'Staging deploy failed '+s.name);
-  const ver=await active(s);s.item.closedVersion=ver;assert.equal((await cf('/workers/scripts/'+s.name+'/versions/'+ver)).annotations?.['workers/message'],label);await inspect(s,ver);
+  stage='activate-existing-'+s.name;
+  await inspect(s,s.previous);assert.deepEqual(await counts(s),s.before);
+  s.item.phase='deploy-attempted';changes.push(s);
+  await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:s.reuseVersion,percentage:100}]});
+  const ver=await active(s);assert.equal(ver,s.reuseVersion);s.item.closedVersion=ver;
+  await inspect(s,ver);
   assert.equal((await probe(origin(s.name),'/api/v1/health')).http,200);
   assert.equal((await probe(origin(s.name),'/api/v1/interop/capabilities')).http,401);
   assert.equal((await probe(origin(s.name),'/api/v1/interop/capabilities',{Authorization:'Bearer jtr_ro_'+'x'.repeat(48)})).http,401);
   s.item.countsAfter=await counts(s);assert.deepEqual(s.item.countsAfter,s.before);s.item.phase='verified-closed';
  }
- checkWisataPair(await verifyProject());
- const nd=await api('/v13/deployments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,project,target:'production',files:refs,meta:{githubCommitSha:sha,pm030Scope:'isolated-staging-final-closed',pm030Run:run}})});
- const id=nd.id??nd.uid;assert.match(id??'',/^dpl_/);evidence.wisata={candidate:sha,previousDeployment:previous,attempt:id};let state;
- for(let i=0;i<90;i++){state=await getDeployment(id);if(['READY','ERROR','CANCELED'].includes(state.readyState))break;await sleep(10000);}
- assert.equal(state.readyState,'READY');assert.equal(state.projectId,project);assert.equal(state.meta?.githubCommitSha,sha);
- let alias;for(let i=0;i<24;i++){alias=await getDeployment(host);if((alias.id??alias.uid)===id)break;await sleep(5000);}assert.equal(alias.id??alias.uid,id);evidence.wisata.closedDeployment=id;
+ stage='verify-all-ingress';
  let ready=false;for(let i=0;i<12;i++){try{const r=await probe(W,'/api/v1/readiness');if(r.http===200&&r.body.ready&&r.body.durableStorage&&r.body.simulation){ready=true;break;}}catch{}await sleep(10000);}assert.ok(ready);
  checkWisataPair(await verifyProject());
  assert.equal((await probe(W,'/api/v1/interop/capabilities')).http,401);
@@ -157,19 +174,18 @@ try{
  evidence.ingressGate={exitCode:check.status,failedChecks:safe.report?.evidence.flatMap(p=>p.checks.filter(c=>!c.pass).map(c=>({provider:p.provider,path:c.path,status:c.status,securityHeaders:c.securityHeaders,durableStorage:c.durableStorage,credentialsExposed:c.credentialsExposed})))??null};
  assert.equal(check.status,0,'Candidate ingress verification failed');
 }catch{
- evidence.result='FAIL_FINAL_STAGING_CLOSED';evidence.rollback=[];
+ evidence.result='FAIL_FINAL_STAGING_CLOSED';evidence.failedStage=stage;evidence.rollback=[];
  // Roll back only versions created by this exact run. Never touch unknown concurrent deployments.
  if(evidence.wisata?.attempt){try{
   checkWisataPair(await verifyProject());const current=await getDeployment(host);const id=current.id??current.uid;
   if(id===evidence.wisata.attempt){
-   assert.equal(current.projectId,project);assert.equal(current.meta?.pm030Run,run);
-   await api('/v9/projects/'+project+'/rollback/'+previous,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+   assert.equal(current.projectId,project);assert.equal(String(current.meta?.pm030Run),reuseRun);
+   await assignStagingAlias(previous,reusedWisata);
    for(let i=0;i<30;i++){const v=await getDeployment(host);if((v.id??v.uid)===previous)break;await sleep(5000);}
    const v=await getDeployment(host);assert.equal(v.id??v.uid,previous);
   }else{
    assert.equal(id,previous,'Unexpected alias; manual recovery required');
-   const attempt=await getDeployment(evidence.wisata.attempt);
-   assert.ok(['ERROR','CANCELED'].includes(attempt.readyState),'New deployment may still auto-assign alias; manual recovery required');
+   // This run creates no deployment; the existing READY candidate cannot newly complete a build.
   }
   evidence.rollback.push({provider:'wisata',status:'verified-prior-alias'});
  }catch{evidence.rollback.push({provider:'wisata',status:'manual-recovery-required'});}}
@@ -177,7 +193,7 @@ try{
   const ver=await active(s);
   if(ver!==s.previous){
    const meta=await cf('/workers/scripts/'+s.name+'/versions/'+ver);
-   assert.equal(meta.annotations?.['workers/message'],'PM030 final staging closed '+s.sha+' '+run);
+   assert.equal(ver,s.reuseVersion);assert.equal(meta.annotations?.['workers/message'],'PM030 final staging closed '+s.sha+' '+reuseRun);
    await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:s.previous,percentage:100}]});
   }
   await inspect(s,s.previous);assert.deepEqual(await counts(s),s.before);
