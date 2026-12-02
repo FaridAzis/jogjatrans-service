@@ -1,53 +1,66 @@
-// Read NDJSON emitted by a separately authorized staging observer.
-// Each line records one direction probe and any newly observed event IDs.
+// Read a separately authorized observer's NDJSON and independent authoritative expected-event ledger.
+// Offline reporting only: no network, credentials, scheduler activation, or database writes.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-
-const [path, start, end] = process.argv.slice(2);
-const dayMs = 24 * 60 * 60 * 1000;
-const maxGapMs = 5 * 60 * 1000;
-const apps = ['STY', 'TRN', 'WIS', 'TRP'];
-const started = Date.parse(start);
-const ended = Date.parse(end);
-assert.ok(path && Number.isFinite(started) && ended - started === dayMs && ended <= Date.now(),
-  'Supply NDJSON and an elapsed 24-hour UTC interval');
-const directions = new Map(apps.flatMap(from => apps.filter(to => to !== from)
-  .map(to => [from + '→' + to, { probes: [], events: new Map() }])));
-const lines = (await readFile(path, 'utf8')).split(/\r?\n/).filter(Boolean);
-for (const line of lines) {
-  const { from, to, observedAt, ok, events } = JSON.parse(line);
-  const direction = directions.get(from + '→' + to);
-  const observed = Date.parse(observedAt);
-  assert.ok(direction && observed >= started && observed <= ended && typeof ok === 'boolean' && Array.isArray(events),
-    'Invalid direction probe');
-  assert.ok(ok || events.length === 0, 'A failed probe cannot confirm delivery');
-  direction.probes.push({ observed, ok });
-  for (const { id, committedAt } of events) {
-    const committed = Date.parse(committedAt);
-    assert.ok(typeof id === 'string' && id.length > 0 && Number.isFinite(committed) && committed <= observed,
-      'Invalid event timestamps or ID');
-    if (committed < started) continue;
-    const previous = direction.events.get(id);
-    assert.ok(!previous || previous.committed === committed, 'Conflicting timestamps for an event ID');
-    if (!previous || observed < previous.observed) direction.events.set(id, { committed, observed });
+import {readFile} from 'node:fs/promises';
+const apps=['STY','TRN','WIS','TRP'],dayMs=86400000,maxGapMs=300000;
+const parseTime=s=>{assert.ok(typeof s==='string'&&s.endsWith('Z')&&Number.isFinite(Date.parse(s)),'UTC timestamp required');return Date.parse(s);};
+const opaque=id=>typeof id==='string'&&/^[A-Za-z0-9_.:-]{1,128}$/.test(id);
+const parse=async p=>(await readFile(p,'utf8')).split(/\r?\n/).filter(l=>l.trim()).map(l=>JSON.parse(l));
+function report(probes,expected,start,end){
+ const started=parseTime(start),ended=parseTime(end);
+ assert.ok(ended-started===dayMs&&ended<=Date.now(),'Supply elapsed 24-hour UTC interval');
+ const dirs=new Map(apps.flatMap(from=>apps.filter(to=>to!==from).map(to=>[from+'→'+to,{from,to,probes:[],events:new Map(),expected:new Map()}])));
+ for(const {from,to,id,committedAt} of expected??[]){
+  const d=dirs.get(from+'→'+to),c=parseTime(committedAt);
+  assert.ok(d&&opaque(id)&&c>=started&&c<=ended,'Invalid authoritative expected event');
+  assert.ok(!d.expected.has(id)||d.expected.get(id)===c,'Conflicting expected timestamp');
+  d.expected.set(id,c);
+ }
+ for(const {from,to,observedAt,ok,events} of probes){
+  const d=dirs.get(from+'→'+to),o=parseTime(observedAt);
+  assert.ok(d&&o>=started&&o<=ended&&typeof ok==='boolean'&&Array.isArray(events),'Invalid direction probe');
+  assert.ok(ok||events.length===0,'Failed probe cannot confirm delivery');
+  d.probes.push({o,ok});
+  for(const {id,committedAt} of events){
+   const c=parseTime(committedAt);
+   assert.ok(opaque(id)&&c<=o,'Invalid event observation');
+   if(c<started)continue;
+   const prior=d.events.get(id);assert.ok(!prior||prior.c===c,'Conflicting event timestamp');
+   if(!prior||o<prior.o)d.events.set(id,{c,o});
   }
+ }
+ const rows=[...dirs].map(([direction,d])=>{
+  const gap=times=>{const t=[started,...times.sort((a,b)=>a-b),ended];return Math.max(...t.slice(1).map((x,i)=>x-t[i]));};
+  const largestGapMs=gap(d.probes.map(x=>x.o)),largestSuccessfulGapMs=gap(d.probes.filter(x=>x.ok).map(x=>x.o));
+  const missing=[],unexpected=[],lags=[];
+  for(const [id,c] of d.expected){const v=d.events.get(id);if(!v){missing.push(id);continue;}assert.equal(v.c,c,'Authoritative/receiver commit timestamp mismatch');lags.push(v.o-c);}
+  for(const id of d.events.keys())if(!d.expected.has(id))unexpected.push(id);
+  lags.sort((a,b)=>a-b);
+  const p95Ms=lags.length?lags[Math.ceil(lags.length*.95)-1]:null;
+  const measuredOnly=d.from==='WIS'||d.to==='WIS';
+  return {direction,observations:d.probes.length,failedProbes:d.probes.filter(x=>!x.ok).length,largestGapMs,largestSuccessfulGapMs,expectedEvents:d.expected.size,uniqueDeliveredEvents:d.events.size,matchedEvents:lags.length,missingEventIds:missing,unexpectedEventIds:unexpected,p95Ms,lagAssessment:measuredOnly?'WISATA_ACTUAL_LAG_REVIEW':p95Ms===null?'NO_SAMPLE':p95Ms<=maxGapMs?'WITHIN_5_MIN':'EXCEEDS_5_MIN',complete:expected!==null&&d.expected.size>0&&missing.length===0&&unexpected.length===0&&largestGapMs<=maxGapMs&&largestSuccessfulGapMs<=maxGapMs&&(measuredOnly||p95Ms<=maxGapMs)};
+ });
+ return {start,end,scope:'Offline observation evidence only; separate outage recovery, source provenance, Wisata lag review and PM acceptance remain mandatory',expectedLedgerSupplied:expected!==null,complete:rows.every(r=>r.complete),directions:rows};
 }
-
-const report = Array.from(directions, ([direction, { probes, events }]) => {
-  probes.sort((a, b) => a.observed - b.observed);
-  const timestamps = [started, ...probes.map(({ observed }) => observed), ended];
-  const largestGapMs = Math.max(...timestamps.slice(1).map((time, index) => time - timestamps[index]));
-  const lags = [...events.values()].map(({ committed, observed }) => observed - committed).sort((a, b) => a - b);
-  return {
-    direction,
-    observations: probes.length,
-    failedProbes: probes.filter(probe => !probe.ok).length,
-    largestGapMs,
-    uniqueDeliveredEvents: lags.length,
-    p95Ms: lags.length ? lags[Math.ceil(0.95 * lags.length) - 1] : null,
-    complete: largestGapMs <= maxGapMs && lags.length > 0,
-  };
-});
-const complete = report.every(row => row.complete);
-console.log(JSON.stringify({ start, end, complete, directions: report }, null, 2));
-if (!complete) process.exitCode = 1;
+function selfTest(){
+ const start='2026-01-01T00:00:00.000Z',end='2026-01-02T00:00:00.000Z',base=Date.parse(start),at=m=>new Date(base+m*60000).toISOString();
+ const expected=[],probes=[];
+ for(const from of apps)for(const to of apps.filter(x=>x!==from)){
+  const id=from+'-'+to+'-fixture';
+  expected.push({from,to,id,committedAt:at(1)});
+  for(let m=0;m<=1440;m++)probes.push({from,to,observedAt:at(m),ok:true,events:m===2||m===3?[{id,committedAt:at(1)}]:[]});
+ }
+ const good=report(probes,expected,start,end);assert.equal(good.complete,true);assert.equal(good.directions.length,12);assert.ok(good.directions.every(r=>r.matchedEvents===1&&r.p95Ms===60000));
+ assert.equal(report(probes,null,start,end).complete,false);
+ const missing=report(probes.map(p=>p.from==='STY'&&p.to==='TRN'?{...p,events:[]}:p),expected,start,end);assert.equal(missing.complete,false);assert.equal(missing.directions[0].missingEventIds.length,1);
+ const outage=report(probes.map(p=>p.from==='STY'&&p.to==='TRN'&&Date.parse(p.observedAt)>=base+10*60000&&Date.parse(p.observedAt)<=base+20*60000?{...p,ok:false,events:[]}:p),expected,start,end);assert.equal(outage.complete,false);assert.ok(outage.directions[0].largestSuccessfulGapMs>maxGapMs);
+ const mismatch=expected.map((x,i)=>i===0?{...x,committedAt:at(0)}:x);assert.throws(()=>report(probes,mismatch,start,end));
+ console.log('PASS_OFFLINE_SYNC_REPORT_SELFTEST: 12 directions, deduplication, missing ledger, missing events, prolonged failed probes, timestamp mismatch');
+}
+if(process.argv[2]==='--self-test')selfTest();
+else{
+ const [path,start,end,ledger]=process.argv.slice(2);
+ assert.ok(path&&start&&end,'Usage: pm030-sync-lag-report.mjs probes.ndjson startUTC endUTC expected.ndjson');
+ const r=report(await parse(path),ledger?await parse(ledger):null,start,end);
+ console.log(JSON.stringify(r,null,2));if(!r.complete)process.exitCode=1;
+}
