@@ -2,6 +2,10 @@
 
 Updated 2026-12-02 after run 46804099221. 13/18 provider API-level cases + 2 controlled partial; three unrun provider cases. Formal 0/24 joint acceptance. Evidence ledger, not release authorization. Production remains NO-GO.
 
+## Disposable follow-up on 2 December 2026
+
+[46816599784](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46816599784) passed the focused local E1 Stay/Wisata runners, E6 Trans using the reviewed Worker build plus a local Wisata instance, and E6 Stay/Wisata scheduled fixture checks. Trans confirmed once after response loss and a network outage, then reconciled without charging again and restored both stocks after cancellation. See [finalization and rollback notes](./PM030-FINALIZATION-2026-12-02.md). The staging E1–E6 and four-app acceptance gates below retain their actual evidence status.
+
 ## Independently verified provider prerequisites
 
 | Proof | Stay | Trans | Wisata |

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {writeFileSync,readFileSync,readdirSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
 import {createHash} from 'node:crypto';
@@ -37,7 +38,10 @@ async function inspect(s,version){
  for(const [key,val] of Object.entries(vars))if(/(?:_URL|_ORIGIN)$/.test(key)&&val)assert.ok([origin(s.peer),W].includes(val),'Unexpected non-staging URL: '+key);
  const cron=await cf('/workers/scripts/'+s.name+'/schedules');assert.deepEqual(Array.isArray(cron)?cron:cron.schedules,[],'Existing staging schedules must be closed');
  const secretNames=b.filter(x=>x.type==='secret_text').map(x=>x.name).sort();
- if(s.vars){assert.deepEqual(vars,version===s.previous?s.vars:s.targetVars,'Staging plain bindings changed');assert.deepEqual(secretNames,s.secretNames,'Staging secret names changed');}
+ if(s.vars){
+  assert.ok(isDeepStrictEqual(vars,version===s.previous?s.vars:s.targetVars),'Staging plain bindings changed');
+  assert.ok(isDeepStrictEqual(secretNames,s.secretNames),'Staging secret names changed');
+ }
  return {vars,secretNames};
 }
 async function counts(s){
@@ -128,7 +132,11 @@ try{
  }
  if(configured){
   await api('/v10/projects/'+project+'/env',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(keys.map((key,i)=>({key,value:[hashes[2],expiry][i],type:'plain',target:['production'],comment:'PM030 scoped Trip GET-only digest/expiry '+run})))});
-  const after=await verifyProject();for(const [i,k] of keys.entries()){const rows=after.filter(v=>v.key===k);assert.equal(rows.length,1);assert.equal(rows[0].type,'plain');assert.equal(rows[0].value,[hashes[2],expiry][i]);}
+  const after=await verifyProject();
+  for(const [i,k] of keys.entries()){
+   const rows=after.filter(v=>v.key===k);
+   assert.ok(rows.length===1&&rows[0].type==='plain'&&rows[0].value===[hashes[2],expiry][i],'Wisata staging fingerprint settings differ');
+  }
  }
  const nd=await api('/v13/deployments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,project,target:'production',files:refs,meta:{githubCommitSha:sha,pm030Scope:'isolated-staging-trip-readonly-closed',pm030Run:run}})});
  const id=nd.id??nd.uid;assert.match(id??'',/^dpl_/);evidence.wisata={candidate:sha,previousDeployment:previous,attempt:id};let state;

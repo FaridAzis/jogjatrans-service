@@ -18,8 +18,8 @@ flowchart TB
 | Aplikasi | API contract 0.2.0 dan 0.3.0 | Panduan integrasi | Kandidat QA |
 |---|---|---|---|
 | Stay | [Kontrak](https://github.com/FaridAzis/jogjastay-hotel-service/blob/79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a/interop-contract.yaml) | [Integrasi](https://github.com/FaridAzis/jogjastay-hotel-service/blob/79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a/docs/integration-guide.md) | [PR #28](https://github.com/FaridAzis/jogjastay-hotel-service/pull/28) |
-| Trans | [OpenAPI](https://github.com/FaridAzis/jogjatrans-service/blob/e355dbf9ec45bf907120939ce34061c9c99c87da/web/openapi.json) | [Integrasi](https://github.com/FaridAzis/jogjatrans-service/blob/e355dbf9ec45bf907120939ce34061c9c99c87da/docs/integration-guide.md) | [PR #27](https://github.com/FaridAzis/jogjatrans-service/pull/27) |
-| Wisata | [Kontrak](https://github.com/FaridAzis/jogjawisata-service/blob/9ec81c61c591bb917f6dd877f43608c72070abc6/interop-contract.yaml) | [Integrasi](https://github.com/FaridAzis/jogjawisata-service/blob/9ec81c61c591bb917f6dd877f43608c72070abc6/docs/integration-guide.md) | [PR #8](https://github.com/FaridAzis/jogjawisata-service/pull/8) |
+| Trans | [OpenAPI](https://github.com/FaridAzis/jogjatrans-service/blob/3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0/web/openapi.json) | [Integrasi](https://github.com/FaridAzis/jogjatrans-service/blob/3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0/docs/integration-guide.md) | [PR #27](https://github.com/FaridAzis/jogjatrans-service/pull/27) |
+| Wisata | [Kontrak](https://github.com/FaridAzis/jogjawisata-service/blob/ec5e08df8367fc485ec2e241198b14832986c7de/interop-contract.yaml) | [Integrasi](https://github.com/FaridAzis/jogjawisata-service/blob/ec5e08df8367fc485ec2e241198b14832986c7de/docs/integration-guide.md) | [PR #8](https://github.com/FaridAzis/jogjawisata-service/pull/8) |
 
 ```mermaid
 sequenceDiagram
@@ -60,12 +60,22 @@ sequenceDiagram
 
 [Matriks resmi E1–E6](./PM030-REAL-ACCEPTANCE-MATRIX.md) memuat 13 PASS API, 2 parsial dan 3 belum diuji di staging dalam 18 kasus provider. Acceptance bersama 0/24. Jalur E1/E6 di [workflow disposable](../.github/workflows/pm030-disposable-acceptance.yml) memakai build Trans dari [paket yang direviu](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46810490916/artifacts/15571905114), DB temporer dengan pembatalan terbatas fixture dan tanpa kredensial deployment.
 
+[GitHub Actions 46816599784](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46816599784) lulus. [Artefak 15572499027](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46816599784/artifacts/15572499027) berisi hasil kedua mode disposable. E6 Trans menggunakan build yang sama dengan staging tertutup. E6 Stay dan Wisata menggunakan fixture jaringan yang dikendalikan serta scheduler mereka. Bukti pemulihan stok remote untuk keduanya tetap mengacu pada kasus parsial historis.
+
+Browser fungsional lokal lulus untuk checkout dan bukti simulasi Stay, validasi harga serta ketersediaan sebelum reservasi Trans, dan 38 kasus Wisata termasuk add-on, tinjau ulang, pemulihan serta refund parsial. Perbaikan tambahan mengisolasi satu DB untuk fixture uji scheduler Wisata agar dapat berjalan bersama seluruh suite. Uji API Wisata lokal lulus 217 tes dan 36 subtes. Pada viewport 390×844, smoke Stay dan Trans serta lima kasus basket/refund/navigasi Wisata juga lulus.
+
 Bukti staging yang digunakan kembali adalah [deployment GET-only](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46810490916), [public inventory](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46812897308), [pembayaran dan refund E1 Trans](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46808089945), [rekonsiliasi E5 Trans](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46804099221), [pemulihan E6 Stay](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46611421153) dan [pemulihan E6 Wisata](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46636845466).
+
+| CI kandidat | Workflow |
+|---|---|
+| Stay 79f076e | [Preflight](https://github.com/FaridAzis/jogjastay-hotel-service/actions/runs/46816344051), [browser/deep link](https://github.com/FaridAzis/jogjastay-hotel-service/actions/runs/46816344070) |
+| Trans 3f27621 | [PR SHA](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46816978060), [branch SHA](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46816970368) |
+| Wisata ec5e08d | [API dan browser](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46816976280), [kontrak 0.3](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46816976354), [provider lokal](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46816976300) |
 
 ## Keamanan dan rilis
 
 - [Handoff GET-only](./PM030-JOGJATRIP-READONLY-PREPARATION.md) mendefinisikan hash per provider, kedaluwarsa dan scope hostname/method/path. Staging hanya membuka capabilities/offers untuk kredensial ini setelah konfigurasi disetujui. Token event feed terpisah dari token booking.
-- Stay CLI dan test mengunci WebSocket dev dependency ke versi patched. Audit npm lockfile menunjukkan nol advisory setelah perbaikan. Audit pip pada paket Wisata yang terinstal menemukan nol advisory. Pemeriksaan yang terfokus ini belum mencakup audit lengkap seluruh dependensi runtime Rust dan konfigurasi jaringan.
+- Stay dan Trans mengunci WebSocket dev dependency `ws` ke 8.23.1. Audit npm pada keduanya menunjukkan nol advisory setelah perbaikan. Kandidat Trans dan Wisata menambahkan `nosniff`, proteksi framing dan kebijakan referrer untuk respons utama. Audit pip pada paket Wisata yang terinstal menemukan nol advisory. Pemeriksaan yang terfokus ini belum mencakup audit lengkap seluruh dependensi runtime Rust dan konfigurasi jaringan.
 - Audit otomatis Chromium dilakukan pada viewport 1440 dan 390 dengan GET/HEAD publik. Kandidat HTML/CSS disajikan lokal di atas respons katalog staging. Enam tampilan kandidat memiliki lebar yang sesuai, tanpa page error dan tanpa pelanggaran axe untuk aturan WCAG A/AA yang dijalankan. Browser publik memblokir aset eksternal. Perbaikan kontras dan keyboard belum dideploy.
 - **Rollback fase GET-only.** Cabut konfigurasi fingerprint Trip yang baru atau biarkan kedaluwarsa sesuai jendela yang disetujui. Pertahankan kredensial provider yang ada dan flag transaksi OFF. Jika konfigurasi sebagian berhasil, baca laporan per provider sebelum retry. Gunakan versi tertutup yang tercatat pada [handoff](./PM030-JOGJATRIP-HANDOFF.md).
 - **Rollback fase transaksi yang kelak disetujui.** Hentikan transaksi baru setelah hasil tidak pasti. Rekonsiliasi pesanan sintetis yang tepat, periksa jurnal, payment reference dan stok. Lakukan kompensasi sesuai bukti dan kebijakan. Simpan histori dan pulihkan versi/flag tertutup setelah semua fixture terminal.

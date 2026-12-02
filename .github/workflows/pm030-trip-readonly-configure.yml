@@ -60,9 +60,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
-          TRIP_STAY_SHA256: ${{ vars.TRIP_STAY_SHA256 }}
-          TRIP_TRANS_SHA256: ${{ vars.TRIP_TRANS_SHA256 }}
-          TRIP_WISATA_SHA256: ${{ vars.TRIP_WISATA_SHA256 }}
+          TRIP_STAY_SHA256: ${{ secrets.TRIP_STAY_SHA256 }}
+          TRIP_TRANS_SHA256: ${{ secrets.TRIP_TRANS_SHA256 }}
+          TRIP_WISATA_SHA256: ${{ secrets.TRIP_WISATA_SHA256 }}
         run: node ops/pm030-trip-readonly-configure.mjs
       - uses: actions/upload-artifact@v4
         if: always()
