@@ -8,9 +8,42 @@ fn interop_equal(a:&str,b:&str)->bool{
     let a=Sha256::digest(a.as_bytes()); let b=Sha256::digest(b.as_bytes());
     a.iter().zip(b.iter()).fold(0u8,|v,(x,y)|v|(x^y))==0
 }
+// Reserved token namespace: isolated, expiring hash-only GET authentication.
+fn trip_readonly_valid(token:&str,digest:&str,expires:&str,now:i64,scope:&str,host:&str,method:&str,path:&str)->bool{
+    use sha2::{Digest,Sha256};
+    if scope!="staging"||host!="jogjatrans-interop-02.jogjawisata.workers.dev"||method!="GET"||!matches!(path,"/api/v1/interop/capabilities"|"/api/v1/interop/offers"){return false;}
+    let Some(raw)=token.strip_prefix("jtr_ro_") else{return false;};
+    if raw.len()!=48||!raw.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')||digest.len()!=64||!digest.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))||expires.len()!=10||!expires.bytes().all(|b|b.is_ascii_digit()){return false;}
+    let Ok(exp)=expires.parse::<i64>() else{return false;};
+    if !(1..=86400).contains(&(exp-now)){return false;}
+    interop_equal(&format!("{:x}",Sha256::digest(token.as_bytes())),digest)
+}
+#[test]
+fn trip_readonly_scope(){
+    use sha2::{Digest,Sha256};
+    let token=format!("jtr_ro_{}","a".repeat(48));let digest=format!("{:x}",Sha256::digest(token.as_bytes()));let host="jogjatrans-interop-02.jogjawisata.workers.dev";let now=1796184000;
+    let allowed=|scope,host,method,path,at|trip_readonly_valid(&token,&digest,"1796187600",at,scope,host,method,path);
+    assert!(allowed("staging",host,"GET","/api/v1/interop/capabilities",now));
+    assert!(allowed("staging",host,"GET","/api/v1/interop/offers",now));
+    for path in ["/api/v1/interop/holds","/api/v1/interop/booking-events","/api/v1/interop/offers/"]{assert!(!allowed("staging",host,"GET",path,now));}
+    assert!(!allowed("staging",host,"POST","/api/v1/interop/offers",now));
+    assert!(!allowed("production",host,"GET","/api/v1/interop/offers",now));
+    assert!(!allowed("staging","jogjatrans-service.jogjawisata.workers.dev","GET","/api/v1/interop/offers",now));
+    assert!(!allowed("staging",host,"GET","/api/v1/interop/offers",1796187600));
+    assert!(!trip_readonly_valid(&token,&"0".repeat(64),"1796187600",now,"staging",host,"GET","/api/v1/interop/offers"));
+}
+
 fn interop_auth(req:&Request,env:&Env)->Option<String>{
     let header=req.headers().get("Authorization").ok()??;
     let token=header.strip_prefix("Bearer ")?;
+    if token.starts_with("jtr_ro_"){
+        let u=req.url().ok()?;
+        if u.scheme()!="https"||req.method()!=Method::Get{return None;}
+        let scope=env.var("BOOKING_EVENT_SCOPE").ok()?.to_string();
+        let digest=env.var("TRIP_STAGING_READONLY_SHA256").ok()?.to_string();
+        let expires=env.var("TRIP_STAGING_READONLY_EXPIRES_AT").ok()?.to_string();
+        return trip_readonly_valid(token,&digest,&expires,interop_now()/1000,&scope,u.host_str()?,"GET",u.path()).then(||"trip-readonly".to_owned());
+    }
     if token.len()<24||token.len()>256{return None;}
     // Separate secrets, never a caller-supplied partner name.
     let mut found=None;
