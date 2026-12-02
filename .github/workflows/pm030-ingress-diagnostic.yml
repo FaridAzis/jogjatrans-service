@@ -1,44 +1,46 @@
-name: PM030 diagnose closed rollout ingress (GET only)
+name: PM030 verify Wisata public ingress after isolated promotion
 on:
   push:
     branches: [ops/stage-contract-02-final]
     paths: ['.github/workflows/pm030-ingress-diagnostic.yml']
 permissions:
   contents: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
 jobs:
-  probe:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Probe rolled-back staging aliases and immutable candidate URLs
+      - name: Verify public ingress from independent runner without credentials
         run: |
           node --input-type=module <<'JS'
           import {writeFileSync} from 'node:fs';
-          const targets=[
-            ['STY-baseline','https://jogjastay-interop-02.jogjawisata.workers.dev'],
-            ['TRN-baseline','https://jogjatrans-interop-02.jogjawisata.workers.dev'],
-            ['WIS-baseline','https://jogjawisata-interop-staging.vercel.app'],
-            ['STY-preview-unconfirmed','https://87a4454f-jogjastay-interop-02.jogjawisata.workers.dev'],
-            ['TRN-preview-unconfirmed','https://94332482-jogjatrans-interop-02.jogjawisata.workers.dev'],
-            ['WIS-immutable','https://jogjawisata-interop-staging-kckeb6q0i-faridazis0150-1092.vercel.app']
-          ];
-          const results=await Promise.all(targets.flatMap(([provider,url])=>['/','/api/v1/health','/api/v1/interop/capabilities',...(provider.startsWith('WIS')?['/api/v1/readiness']:[])].map(async path=>{
-            const out={provider,path};
+          const base='https://jogjawisata-interop-staging.vercel.app';
+          const paths=[['/',200],['/api/v1/health',200],['/api/v1/readiness',200],['/api/v1/interop/capabilities',401]];
+          const attempts=[];
+          async function probe(path,expected,bust){
+            const out={path,cacheBuster:bust,expected};
             try{
-              const r=await fetch(url+path,{method:'GET',redirect:'manual',cache:'no-store',headers:{Origin:'https://pm030-audit.invalid'},signal:AbortSignal.timeout(20000)});
-              out.status=r.status;
-              out.securityHeaders={nosniff:r.headers.get('x-content-type-options')==='nosniff',frameDeny:r.headers.get('x-frame-options')==='DENY'||/frame-ancestors\s+'none'/i.test(r.headers.get('content-security-policy')??''),referrerPolicy:r.headers.get('referrer-policy')==='strict-origin-when-cross-origin'};
+              const url=new URL(path,base);if(bust)url.searchParams.set('pm030_probe',String(Date.now()));
+              const r=await fetch(url,{method:'GET',redirect:'manual',cache:'no-store',headers:{Origin:'https://pm030-audit.invalid','Cache-Control':'no-cache'},signal:AbortSignal.timeout(15000)});
+              out.status=r.status;out.cache=r.headers.get('x-vercel-cache');out.age=r.headers.get('age');
+              out.headers={nosniff:r.headers.get('x-content-type-options')==='nosniff',frameDeny:r.headers.get('x-frame-options')==='DENY'||/frame-ancestors\s+'none'/i.test(r.headers.get('content-security-policy')??''),referrerPolicy:r.headers.get('referrer-policy')==='strict-origin-when-cross-origin'};
               out.credentialsExposed=r.headers.get('access-control-allow-credentials')==='true'&&['*','https://pm030-audit.invalid'].includes(r.headers.get('access-control-allow-origin'));
-              if(path!=='/'){try{const j=await r.json();out.json=true;if(path.endsWith('/health'))out.healthOK=j.status==='ok';if(path.endsWith('/readiness'))out.durableReady=j.ready===true&&j.durableStorage===true;}catch{out.json=false;}}
-              else await r.body?.cancel();
-            }catch(e){out.error=e.name;out.code=e.cause?.code??null;}
+              let bodyOK=true;
+              if(path==='/')await r.body?.cancel();else{const j=await r.json();if(path.endsWith('/health'))bodyOK=j.status==='ok';if(path.endsWith('/readiness'))bodyOK=j.ready===true&&j.durableStorage===true&&j.simulation===true;}
+              out.pass=r.status===expected&&Object.values(out.headers).every(Boolean)&&!out.credentialsExposed&&bodyOK;
+            }catch(e){out.error=e.name;out.pass=false;}
             return out;
-          })));
-          const report={scope:'GET-only, no credentials, no deployment or mutations; preview identities not verified',results};
-          writeFileSync('ingress-diagnostic.json',JSON.stringify(report,null,2));
-          console.log(JSON.stringify(report,null,2));
+          }
+          for(let i=0;i<3;i++){const checks=await Promise.all(paths.flatMap(([p,e])=>[probe(p,e,false),probe(p,e,true)]));attempts.push({at:new Date().toISOString(),checks});if(i<2)await new Promise(r=>setTimeout(r,5000));}
+          const pass=attempts.every(a=>a.checks.every(c=>c.pass));
+          const report={scope:'public GET only; no deployment, credentials, or flags changed',candidateExpected:'e92f389068f1ff1e229451b00fe1cff13e1e9b45',pass,attempts};
+          writeFileSync('wisata-public-ingress.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));if(!pass)process.exitCode=1;
           JS
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: pm030-ingress-diagnostic
-          path: ingress-diagnostic.json
+          name: wisata-public-ingress
+          path: wisata-public-ingress.json
