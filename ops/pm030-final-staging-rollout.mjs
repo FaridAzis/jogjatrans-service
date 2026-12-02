@@ -15,7 +15,7 @@ const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
 assert.ok(account&&token,'Protected staging credentials required');
 const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
-const evidence={scope:'JogjaTrip GET-only candidate deployment; no booking writes, no transaction flag changes',result:'PENDING',providers:[]};
+const evidence={scope:'Exact final candidates on isolated staging only; preserve GET-only pairing, no booking writes or transaction flag changes',result:'PENDING',providers:[]};
 async function cf(path,method='GET',body){
  const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  assert.ok(r.ok,'Cloudflare HTTP '+r.status);const j=await r.json();assert.ok(j.success,'Cloudflare operation failed');return j.result;
@@ -146,7 +146,7 @@ try{
  assert.equal((await probe(W,'/api/v1/interop/capabilities')).http,401);
  assert.equal((await probe(W,'/api/v1/interop/capabilities',{Authorization:'Bearer jtr_ro_'+'x'.repeat(48)})).http,401);
  for(const s of specs){await inspect(s,s.item.closedVersion);assert.deepEqual(await counts(s),s.before);}
- evidence.fingerprintsConfigured=configured;evidence.expiresAt=configured?new Date(Number(expiry)*1000).toISOString():null;evidence.authenticatedTripGET='PENDING_TRIP_OWNER';evidence.result='PASS_FINAL_STAGING_CLOSED';
+ evidence.fingerprintsConfigured=configured;evidence.expiresAt=configured?new Date(Number(expiry)*1000).toISOString():null;evidence.authenticatedTripGET='RECHECK_REQUIRED_AFTER_ROLLOUT';evidence.result='PASS_FINAL_STAGING_CLOSED';
  // Check ingress headers before accepting the rollout.
  const check=spawnSync(process.execPath,['ops/pm030-staging-network-check.mjs','--require-candidate-headers'],{encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe']});
  assert.equal(check.status,0,'Candidate ingress verification failed');
@@ -161,7 +161,11 @@ try{
    await api('/v9/projects/'+project+'/rollback/'+previous,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
    for(let i=0;i<30;i++){const v=await getDeployment(host);if((v.id??v.uid)===previous)break;await sleep(5000);}
    const v=await getDeployment(host);assert.equal(v.id??v.uid,previous);
-  }else assert.equal(id,previous,'Unexpected alias; manual recovery required');
+  }else{
+   assert.equal(id,previous,'Unexpected alias; manual recovery required');
+   const attempt=await getDeployment(evidence.wisata.attempt);
+   assert.ok(['ERROR','CANCELED'].includes(attempt.readyState),'New deployment may still auto-assign alias; manual recovery required');
+  }
   evidence.rollback.push({provider:'wisata',status:'verified-prior-alias'});
  }catch{evidence.rollback.push({provider:'wisata',status:'manual-recovery-required'});}}
  for(const s of changes.reverse()){try{
