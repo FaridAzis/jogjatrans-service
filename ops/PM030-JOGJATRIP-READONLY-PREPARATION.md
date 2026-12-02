@@ -57,3 +57,25 @@ Prepared config-only workflow `pm030-trip-readonly-configure.yml`, reuses checks
 ## Configuration workflow validation correction
 
 Run 46811670745 failed workflow parsing before any job because the top-level `jobs:` key was omitted when extracting the config-only workflow. Restore that key. No deployment, credentials, flags or data were changed by the rejected workflow. The activation-marker path remains the only trigger. Do not create the marker until the three fingerprints are available and owner-approved; do not rerun the completed deployment.
+
+## Separate event-feed and joint acceptance handoff (prepared, not activated)
+
+Provider source checks at deployed candidates f0d4589 / a2fd970 / a8b9569 confirm a separate inbound reader map `BOOKING_EVENT_FEED_KEYS` with peer identity `itinerary`. Trip's `cloudflare/src/booking-event-feed.ts` at f06ddfd requires the following distinct outbound secrets:
+
+| Provider | Provider's event-reader identity | Trip staging secret |
+|---|---|---|
+| Stay | itinerary (in BOOKING_EVENT_FEED_KEYS) | BOOKING_EVENT_HOTEL_TOKEN |
+| Trans | itinerary (in BOOKING_EVENT_FEED_KEYS) | BOOKING_EVENT_TRANSPORT_TOKEN |
+| Wisata | itinerary (in BOOKING_EVENT_FEED_KEYS) | BOOKING_EVENT_WISATA_TOKEN |
+
+Use separate random reader credentials (32–256 characters, no whitespace, distinct across peers and from all booking/GET-only/signing/operator secrets). Preserve all existing provider-to-provider reader entries; never replace a write-only secret map using incomplete values. No raw credential in this document. If an operator cannot securely preserve the existing map, stop rather than rotate it. No event credential has been issued for Trip by this handoff. Canonical and scheduler gates stay closed during the current capabilities/offers-only phase. Later, with separate approval, read-only event test uses GET /api/v1/interop/booking-events?after=0&limit=50, verifies cursor pagination and provider identity; canonical stream validation must explicitly distinguish the legacy stream and canonical sequence band starting at 1000000000000. No automatic cursor resets or historical deletion. Trip BOOKING_EVENT_ENABLED remains OFF until its owner authorizes the isolated event testing window.
+
+### Inventory and joint transaction window
+
+Historical actual E1 proof, run 46808089945: R0801 25 units, R0802 6 units, rental stock 6, destination 66 quota 1 each on 2027-04-16 and 2027-04-17, restored. Stay dates 2027-04-16 to 2027-04-18 (exclusive checkout), rental same dates inclusive, Wisata separate single dates. These are candidate fixture dates, not a new availability guarantee. Query fresh offers on execution day; retain IDs, quantities and initial stock, do not reserve during read-only. Trip read-only checker selects execution day +14/+16 (Wisata single date). E1/E6 remaining provider cases stay queued while the joint read-only phase is in effect.
+
+Window A: Trip operator finishes PR #74 review/merge, provides three booking-readonly fingerprints; provider owner activates fingerprint configuration only and checks all closed flags, then Trip runs the authenticated GET workflow. Collect statuses and offer fixture IDs, no signed offers or bearer credentials in group.
+
+Window B (separate explicit authorization): event-reader setup and verification, followed by agreed synthetic E1–E6 acceptance window. Pin current source SHAs/deployment versions, dates and initial quantities, reserve distinct fixtures and agree stop conditions. Before a transaction case, confirm appropriate separate transaction-scoped credentials and all peers' actual capability readiness. E2–E5 and passed E1 API evidence are not automatically formal joint signoff; do not repeat completed provider regression cases simply because configuration changes.
+
+Rollback: on failed read-only setup leave transaction flags OFF, stop tests, disable/expire only the new Trip digest and preserve existing provider credentials. On future paid acceptance stop further writes on unknown outcome; reconcile exact owned order using read/replay, cancel/refund by approved policy only when verified; restore stock and flags after terminal cleanup. Preserve bookings/journals/history. Record exact final deployed versions and counts. No production rollout or global provider outage. Scheduling is not agreed yet; obtain joint owner authorization and dates before the transaction window. 24-hour observation and final signoff remain pending.
