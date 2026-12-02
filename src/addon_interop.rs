@@ -11,6 +11,7 @@ use worker::{Env, Fetch, Headers, Method, Request, RequestInit, RequestRedirect,
 const PREFIX: &str = "/api/v1/interop";
 const HOTEL_PROD: &str = "https://jogjastay-hotel-service.jogjawisata.workers.dev";
 const HOTEL_STAGE: &str = "https://jogjastay-interop-02.jogjawisata.workers.dev";
+const WISATA_STAGE: &str = "https://jogjawisata-interop-staging.vercel.app";
 const WISATA_PROD: &str = "https://jogjawisata-service.vercel.app";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,14 +39,14 @@ fn selected_origin(partner: Partner, source_host: &str, configured: &str) -> Out
         (Partner::Hotel, "jogjatrans-service.jogjawisata.workers.dev") => HOTEL_PROD,
         (Partner::Hotel, "jogjatrans-interop-02.jogjawisata.workers.dev") => HOTEL_STAGE,
         (Partner::Wisata, "jogjatrans-service.jogjawisata.workers.dev") => WISATA_PROD,
-        // No approved Wisata staging origin was provided: never fall back to production.
+        (Partner::Wisata, "jogjatrans-interop-02.jogjawisata.workers.dev") => WISATA_STAGE,
         _ => return Err(Failure::Disabled),
     };
     if configured != expected { return Err(Failure::Disabled); }
     Ok(expected)
 }
 fn ready(p: Partner, data: &Value) -> Outcome<()> {
-    if data["contract"] != "0.2.0" || data["provider"] != p.name() ||
+    if !matches!(data["contract"].as_str(), Some("0.2.0" | "0.3.0")) || data["provider"] != p.name() ||
         data["holds"] != true || data["durableStorage"] != true ||
         data["holdTtlMinutes"].as_u64() != Some(15) ||
         !data["entityTypes"].as_array().is_some_and(|a| a.iter().any(|v| v == p.entity())) ||
@@ -125,7 +126,7 @@ fn response(status: u16, data: Value) -> Outcome<Value> {
     let code = data["code"].as_str().unwrap_or("");
     let known = matches!((status,code),
         (400,"CONSENT_REQUIRED"|"INVALID_HOLD"|"INVALID_CUSTOMER"|"INVALID_QUANTITY"|"BAD_JSON"|"IDEMPOTENCY_REQUIRED") |
-        (401,"UNAUTHORIZED") | (409,"NOT_AVAILABLE"|"HOLD_EXPIRED"|"HOLD_RELEASED"|"HOLD_NOT_ACTIVE"|"IDEMPOTENCY_CONFLICT"|"ALREADY_CONFIRMED") |
+        (401,"UNAUTHORIZED") | (409,"NOT_AVAILABLE"|"HOLD_EXPIRED"|"HOLD_RELEASED"|"HOLD_NOT_ACTIVE"|"IDEMPOTENCY_CONFLICT"|"ALREADY_CONFIRMED"|"CANCEL_NOT_ALLOWED") |
         (415,"UNSUPPORTED_MEDIA_TYPE") | (422,"INVALID_OFFER") | (503,"INTEROP_NOT_CONFIGURED"));
     if known { Err(Failure::Rejected(status,code.into())) } else { Err(Failure::Unknown) }
 }
@@ -160,6 +161,7 @@ pub(crate) struct Client<'a> {
     origin: String,
     local_fixture: bool,
     token: String,
+    trace_correlation: Option<String>,
 }
 impl<'a> Client<'a> {
     pub(crate) fn new(env: &'a Env, partner: Partner, source_host: &str) -> Outcome<Self> {
@@ -174,15 +176,33 @@ impl<'a> Client<'a> {
         }else{selected_origin(partner,source_host,&configured)?.to_string()};
         let token=env.secret(partner.token()).map_err(|_|Failure::Disabled)?.to_string();
         if token.len()<24 || token.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) { return Err(Failure::Disabled); }
-        Ok(Self{env,partner,origin,local_fixture,token})
+        Ok(Self{env,partner,origin,local_fixture,token,trace_correlation:None})
+    }
+    fn with_trace(mut self, correlation:Option<&str>)->Self{
+        self.trace_correlation=correlation.filter(|v|valid_trace_correlation(v)).map(str::to_owned);self
     }
     async fn request(&self, method: Method, suffix: &str, query: &[(&str,&str)], key: Option<&str>, body: Option<Value>) -> Outcome<Value> {
+        let start=super::interop_now();
+        let before=super::log_summary(body.as_ref().unwrap_or(&Value::Null));
+        let trace=self.trace_correlation.as_deref().map(|c|origin_traceparent(c,"1111111111111111")[3..35].to_owned());
+        let op=super::log_operation(suffix,if method==Method::Post{"POST"}else{"GET"});
+        let raw=self.request_raw(method,suffix,query,key,body).await;
+        match raw{
+            Ok((status,data))=>{super::log_outbound(self.env,self.partner.name(),op,Some(status),start,&before,&data,self.trace_correlation.as_deref(),trace.as_deref()).await;response(status,data)},
+            Err(e)=>{super::log_outbound(self.env,self.partner.name(),op,None,start,&before,&Value::Null,self.trace_correlation.as_deref(),trace.as_deref()).await;Err(e)}
+        }
+    }
+    async fn request_raw(&self, method:Method,suffix:&str,query:&[(&str,&str)],key:Option<&str>,body:Option<Value>)->Outcome<(u16,Value)>{
         let unknown = |_| Failure::Unknown;
         let mut url=Url::parse(&format!("{}{}{}",self.origin,PREFIX,suffix)).map_err(|_|Failure::Unknown)?;
         for (k,v) in query { url.query_pairs_mut().append_pair(k,v); }
         let mut headers=Headers::new();
         headers.set("Accept","application/json").map_err(unknown)?;
         headers.set("Authorization",&format!("Bearer {}",self.token)).map_err(unknown)?;
+        if let Some(c)=&self.trace_correlation{
+            headers.set("X-Correlation-ID",c).map_err(unknown)?;
+            headers.set("traceparent",&origin_traceparent(c,&super::Uuid::new_v4().simple().to_string()[..16])).map_err(unknown)?;
+        }
         if let Some(k)=key {
             if k.len()<16 || !valid_id(k,100) { return Err(Failure::InvalidInput); }
             headers.set("Idempotency-Key",k).map_err(unknown)?;
@@ -203,7 +223,7 @@ impl<'a> Client<'a> {
         if !kind.to_ascii_lowercase().contains("application/json") { return Err(Failure::Unknown); }
         let raw=res.bytes().await.map_err(unknown)?;
         if raw.len()>512_000 { return Err(Failure::Unknown); }
-        response(status,serde_json::from_slice(&raw).map_err(|_|Failure::Unknown)?)
+        Ok((status,serde_json::from_slice(&raw).map_err(|_|Failure::Unknown)?))
     }
     pub(crate) async fn capabilities(&self) -> Outcome<()> {
         ready(self.partner,&self.request(Method::Get,"/capabilities",&[],None,None).await?)
@@ -557,13 +577,31 @@ mod tests {
         let stage="jogjatrans-interop-02.jogjawisata.workers.dev";
         assert_eq!(selected_origin(Partner::Hotel,stage,HOTEL_STAGE),Ok(HOTEL_STAGE));
         assert_eq!(selected_origin(Partner::Hotel,stage,HOTEL_PROD),Err(Failure::Disabled));
+        assert_eq!(selected_origin(Partner::Wisata,stage,WISATA_STAGE),Ok(WISATA_STAGE));
+        assert_eq!(selected_origin(Partner::Wisata,"jogjatrans-service.jogjawisata.workers.dev",WISATA_STAGE),Err(Failure::Disabled));
         assert_eq!(selected_origin(Partner::Wisata,stage,WISATA_PROD),Err(Failure::Disabled));
         assert_eq!(selected_origin(Partner::Hotel,"other.example",HOTEL_PROD),Err(Failure::Disabled));
     }
-    #[test] fn durable_capability_required() {
-        let mut d=json!({"contract":"0.2.0","provider":"hotel","holds":true,"durableStorage":true,"holdTtlMinutes":15,"entityTypes":["lodging"],"endDateExclusive":true});
-        assert_eq!(ready(Partner::Hotel,&d),Ok(()));
-        d["durableStorage"]=json!(false); assert_eq!(ready(Partner::Hotel,&d),Err(Failure::NotReady));
+    #[test]
+    fn consumer_accepts_supported_versions_only_with_durable_holds() {
+        for partner in [Partner::Hotel, Partner::Wisata] {
+            let mut cap = json!({
+                "provider": partner.name(), "entityTypes": [partner.entity()],
+                "holds": true, "holdTtlMinutes": 15, "endDateExclusive": true
+            });
+            for version in ["0.2.0", "0.3.0"] {
+                cap["contract"] = json!(version);
+                cap["durableStorage"] = json!(true);
+                assert_eq!(ready(partner, &cap), Ok(()));
+                cap["durableStorage"] = json!(false);
+                assert_eq!(ready(partner, &cap), Err(Failure::NotReady));
+            }
+            cap["durableStorage"] = json!(true);
+            for unsupported in [Value::Null, json!("0.3"), json!("0.4.0"), json!(3)] {
+                cap["contract"] = unsupported;
+                assert_eq!(ready(partner, &cap), Err(Failure::NotReady));
+            }
+        }
     }
     #[test] fn date_semantics_and_consent() {
         for p in [Partner::Hotel,Partner::Wisata] {
@@ -618,4 +656,18 @@ mod tests {
             assert_eq!(snapshot(p,d,Some("hold-1"),"JT-1",&o),Err(Failure::Unknown));
         }
     }
+}
+
+fn valid_trace_correlation(v:&str)->bool{v.starts_with("TRN-")&&(8..=56).contains(&v.len())&&v.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')}
+fn origin_traceparent(c:&str,span:&str)->String{
+ let h=digest(&format!("interop-trace-v1:{c}"));let trace=&h[..32];
+ let trace=if trace.bytes().all(|b|b==b'0'){"00000000000000000000000000000001"}else{trace};
+ let span=if span.bytes().all(|b|b==b'0'){"0000000000000001"}else{span};
+ format!("00-{trace}-{span}-01")
+}
+#[cfg(test)]
+#[test]
+fn traceparent_uses_stable_root_and_distinct_spans(){
+ let a=origin_traceparent("TRN-RT-TEST","1234567890abcdef");let b=origin_traceparent("TRN-RT-TEST","abcdef1234567890");
+ assert_eq!(a.len(),55);assert_eq!(&a[3..35],&b[3..35]);assert_ne!(&a[36..52],&b[36..52]);assert!(valid_trace_correlation("TRN-RT-TEST"));assert!(!valid_trace_correlation("TRN-private_email@example.com"));
 }

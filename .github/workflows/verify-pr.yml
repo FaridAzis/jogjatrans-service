@@ -1,10 +1,11 @@
 name: Verify JogjaTrans pull requests
 on:
   pull_request:
-    branches: [main]
+    branches: [main, prep/pm-030-baseline]
   push:
     branches:
       - feat/crs-health-semantic
+      - feat/pm030-consumer-status
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: FaridAzis/jogjastay-hotel-service
-          ref: 26c1617380ee3204e8b885c8d6ea4392f8bff4ef
+          ref: 0ef74c6ec777c2ffbe9d3d471e50e539f15086d6
           path: qa-hotel
           persist-credentials: false
       - name: Set up Node.js
@@ -29,9 +30,21 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Checkout exact final contract
+        uses: actions/checkout@v4
+        with:
+          repository: Sapexxx/jogjatrip-itinerary
+          ref: 2b6e8f2f830761bbcf41d06a920dc1f538a052c1
+          path: qa-canonical
+          persist-credentials: false
+      - name: Install isolated canonical checker dependencies
+        run: npm ci --prefix qa-canonical/tools --no-audit --no-fund
+      - name: Verify additive schema replay on disposable SQLite
+        run: python3 tools/verify-migration-local.py
       - name: Check frontend and contracts
         run: |
           npm run test:frontend
+          for script in tests/*.mjs; do node --check "$script"; done
           npm run test:contract
       - name: Verify generated OpenAPI against official Contract 0.2 YAML
         run: |
@@ -46,13 +59,15 @@ jobs:
       - name: Test draft partner consumer validation and response fixtures
         run: |
           cargo test --lib addon_interop::tests
+          cargo test --lib origin_cancel_proof_rejects_fabricated_or_legacy_refund
           cargo test --lib booking_event_tests
+          cargo test --lib canonical_log_sanitization_and_trace
       - name: Install Workers build tool
         run: cargo install worker-build --version 0.8.7 --locked
       - name: Build Cloudflare Worker (no deployment)
         run: |
           worker-build --release
-          node tests/interop-durable-smoke.mjs
+          CANONICAL_CHECKER="$PWD/qa-canonical/tools/interop-contract-check.mjs" node tests/interop-durable-smoke.mjs
       - name: Test real rental API on disposable local D1 (no production writes)
         shell: bash
         run: |
@@ -62,6 +77,7 @@ jobs:
           LOG=$(mktemp)
           PID=
           cleanup() {
+            local rc=$?; if [ "$rc" -ne 0 ]; then tail -n 100 "$LOG" || true; fi
             if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; fi
             rm -rf "$STATE" "$CFG" "$LOG"
           }
@@ -73,7 +89,7 @@ jobs:
           export LOCAL_QA_STAFF_PASSWORD="local-ci-fixture-transport-only"
           export LOCAL_QA_INTEROP_HOTEL_TOKEN="local-only-fixture-hotel-partner-token"
           export LOCAL_QA_INTEROP_WISATA_TOKEN="local-only-fixture-wisata-partner-token"
-          npx wrangler dev --config "$CFG" --local --ip 127.0.0.1 --port 8787 --persist-to "$STATE" --var "BOOKING_EVENT_FEED_KEYS:hotel:local-event-fixture-transport-123456789" --var "JOGJATRANS_STAFF_PASSWORD:$LOCAL_QA_STAFF_PASSWORD" --var "INTEROP_PARTNER_HOTEL_TOKEN:$LOCAL_QA_INTEROP_HOTEL_TOKEN" --var "INTEROP_PARTNER_WISATA_TOKEN:$LOCAL_QA_INTEROP_WISATA_TOKEN" --var "INTEROP_OFFER_SIGNING_KEY:local-only-provider-signing-fixture-key" --var "INTEROP_LOCAL_FIXTURE_ONLY:true" --var "HOTEL_DIRECT_BOOKING_ENABLED:true" --var "WISATA_DIRECT_BOOKING_ENABLED:true" --var "HOTEL_API_BASE_URL:http://127.0.0.1:8790" --var "WISATA_API_BASE_URL:http://127.0.0.1:8791" --var "HOTEL_INTEROP_TOKEN:local-fixture-only-hotel-consumer-token" --var "WISATA_INTEROP_TOKEN:local-fixture-only-wisata-consumer-token" > "$LOG" 2>&1 &
+          npx wrangler dev --config "$CFG" --local --ip 127.0.0.1 --port 8787 --persist-to "$STATE" --var "BOOKING_EVENT_FEED_KEYS:hotel:local-event-fixture-transport-123456789,itinerary:local-event-fixture-itinerary-transport-987654321" --var "JOGJATRANS_STAFF_PASSWORD:$LOCAL_QA_STAFF_PASSWORD" --var "INTEROP_PARTNER_HOTEL_TOKEN:$LOCAL_QA_INTEROP_HOTEL_TOKEN" --var "INTEROP_PARTNER_WISATA_TOKEN:$LOCAL_QA_INTEROP_WISATA_TOKEN" --var "INTEROP_OFFER_SIGNING_KEY:local-only-provider-signing-fixture-key" --var "INTEROP_LOCAL_FIXTURE_ONLY:true" --var "HOTEL_DIRECT_BOOKING_ENABLED:true" --var "WISATA_DIRECT_BOOKING_ENABLED:true" --var "HOTEL_API_BASE_URL:http://127.0.0.1:8790" --var "WISATA_API_BASE_URL:http://127.0.0.1:8791" --var "HOTEL_INTEROP_TOKEN:local-fixture-only-hotel-consumer-token" --var "WISATA_INTEROP_TOKEN:local-fixture-only-wisata-consumer-token" > "$LOG" 2>&1 &
           PID=$!
           READY=0
           for i in $(seq 1 120); do
@@ -88,7 +104,7 @@ jobs:
           BASE_URL=http://127.0.0.1:8787 LOCAL_QA_HOTEL_SOURCE="$PWD/qa-hotel" node tests/addon-consumer-http-smoke.mjs
           kill "$PID" 2>/dev/null || true
           wait "$PID" 2>/dev/null || true
-          npx wrangler dev --config "$CFG" --local --ip 127.0.0.1 --port 8788 --persist-to "$STATE" --var "BOOKING_EVENT_FEED_KEYS:hotel:local-event-fixture-transport-123456789" --var "JOGJATRANS_STAFF_PASSWORD:$LOCAL_QA_STAFF_PASSWORD" --var "INTEROP_PARTNER_HOTEL_TOKEN:$LOCAL_QA_INTEROP_HOTEL_TOKEN" --var "INTEROP_PARTNER_WISATA_TOKEN:$LOCAL_QA_INTEROP_WISATA_TOKEN" --var "INTEROP_OFFER_SIGNING_KEY:local-only-provider-signing-fixture-key" --var "RENTAL_ORIGIN_CHECKOUT_ENABLED:true" --var "INTEROP_LOCAL_FIXTURE_ONLY:true" --var "HOTEL_DIRECT_BOOKING_ENABLED:true" --var "WISATA_DIRECT_BOOKING_ENABLED:true" --var "HOTEL_API_BASE_URL:http://127.0.0.1:8790" --var "WISATA_API_BASE_URL:http://127.0.0.1:8791" --var "HOTEL_INTEROP_TOKEN:local-fixture-only-hotel-consumer-token" --var "WISATA_INTEROP_TOKEN:local-fixture-only-wisata-consumer-token" > "$LOG" 2>&1 &
+          npx wrangler dev --config "$CFG" --local --ip 127.0.0.1 --port 8788 --persist-to "$STATE" --var "BOOKING_EVENT_FEED_KEYS:hotel:local-event-fixture-transport-123456789" --var "JOGJATRANS_STAFF_PASSWORD:$LOCAL_QA_STAFF_PASSWORD" --var "INTEROP_PARTNER_HOTEL_TOKEN:$LOCAL_QA_INTEROP_HOTEL_TOKEN" --var "INTEROP_PARTNER_WISATA_TOKEN:$LOCAL_QA_INTEROP_WISATA_TOKEN" --var "INTEROP_OFFER_SIGNING_KEY:local-only-provider-signing-fixture-key" --var "RENTAL_ORIGIN_CHECKOUT_ENABLED:true" --var "RENTAL_ORIGIN_REVIEW_RETRY_ENABLED:true" --var "INTEROP_CORRELATION_ENABLED:true" --var "RENTAL_ORIGIN_CANCEL_ENABLED:true" --var "INTEROP_CANCEL_REFUND_PERCENT:50" --var "INTEROP_LOCAL_FIXTURE_ONLY:true" --var "HOTEL_DIRECT_BOOKING_ENABLED:true" --var "WISATA_DIRECT_BOOKING_ENABLED:true" --var "HOTEL_API_BASE_URL:http://127.0.0.1:8790" --var "WISATA_API_BASE_URL:http://127.0.0.1:8791" --var "HOTEL_INTEROP_TOKEN:local-fixture-only-hotel-consumer-token" --var "WISATA_INTEROP_TOKEN:local-fixture-only-wisata-consumer-token" > "$LOG" 2>&1 &
           PID=$!
           READY=0
           for i in $(seq 1 120); do
@@ -104,3 +120,18 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Test checkout and outbound handoff with mocked writes
         run: node tests/addons-browser-smoke.mjs
+      - name: Verify isolated direct add-on UI
+        run: node tests/direct-addon-browser-smoke.mjs
+      - name: Verify origin checkout, review and receipt in Chromium
+        run: LOCAL_QA_ORIGIN_UI=true node tests/direct-addon-browser-smoke.mjs
+      - name: Upload synthetic candidate browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: transport-candidate-browser-fixtures
+          path: |
+            transport-origin-*.png
+            direct-addon-browser-failure.png
+            addons-browser-failure.png
+          retention-days: 7
+          if-no-files-found: warn

@@ -14,6 +14,7 @@ const MAX_BODY: usize = 64 * 1024;
 include!("rental_extras.rs");
 include!("interop.rs");
 include!("booking_events.rs");
+include!("interop_log.rs");
 mod addon_interop;
 
 #[derive(Clone, Copy)]
@@ -927,6 +928,14 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         r.headers_mut().set("Access-Control-Max-Age","600")?;
         return Ok(r);
     }
+    let log_start=interop_now();
+    let log_op=path.strip_prefix("/api/v1/interop/").and_then(|p|log_operation(p,if req.method()==Method::Post{"POST"}else{"GET"}));
+    let log_peer=if log_enabled(&env)&&log_op.is_some(){if log_op==Some("BOOKING_EVENTS"){booking_event_peer(&req,&env)}else{interop_auth(&req,&env)}}else{None};
+    let log_db=if log_peer.is_some(){env.d1("DB").ok()}else{None};
+    let raw_trace=req.headers().get("traceparent")?.unwrap_or_default();
+    let trace_replaced=!raw_trace.is_empty()&&log_parse_trace(&raw_trace).is_none();
+    let log_trace=log_parse_trace(&raw_trace).map(str::to_owned).unwrap_or_else(||Uuid::new_v4().simple().to_string());
+    let log_key=if log_op==Some("HOLD"){interop_key(&req)}else{None};
     let mut response=Router::new()
         .get("/",|_,_|Response::from_html(include_str!("../web/v2.html")))
         .get("/mobil",|_,_|Response::from_html(include_str!("../web/v2.html")))
@@ -975,6 +984,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .post_async("/api/v1/staff/logout",|req,ctx|async move{staff_logout(req,ctx.env).await})
         .post_async("/api/v1/staff/bookings/:id/status",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_update_status(req,ctx.env,&id).await})
         .post_async("/api/v1/staff/bookings/:id/payment",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();staff_mark_paid(req,ctx.env,&id).await})
+        .get_async("/api/v1/interop/log",|req,ctx|async move{log_page_response(req,ctx.env).await})
         .get_async("/api/v1/interop/catalog-events",|req,ctx|async move{rental_catalog_events(req,ctx.env).await})
         .get_async("/api/v1/interop/booking-events",|req,ctx|async move{rental_booking_events(req,ctx.env).await})
         .get_async("/api/v1/interop/capabilities",|req,ctx|async move{interop_capabilities(req,ctx.env).await})
@@ -983,6 +993,7 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         .get_async("/api/v1/interop/holds/:id",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"get").await})
         .post_async("/api/v1/interop/holds/:id/confirm",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"confirm").await})
         .post_async("/api/v1/interop/holds/:id/release",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"release").await})
+        .post_async("/api/v1/interop/holds/:id/cancel",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();interop_action(req,ctx.env,&id,"cancel").await})
         .get_async("/api/v1/rentals/vehicles",|req,ctx|async move{rental_catalog(req,ctx.env).await})
         .get("/api/v1/rentals/vehicles/:id",|_,ctx|{
             let id=ctx.param("id").map(String::as_str).unwrap_or_default();
@@ -1001,6 +1012,8 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
         })
         .get_async("/api/v1/rentals/bookings/:id/catalog-revisions",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"revisions").await})
         .get_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"status").await})
+        .post_async("/api/v1/rentals/bookings/:id/origin-cancel-all",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"cancel-all").await})
+        .post_async("/api/v1/rentals/bookings/:id/origin-cancel",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"cancel").await})
         .post_async("/api/v1/rentals/bookings/:id/origin-refund",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"refund").await})
         .post_async("/api/v1/rentals/bookings/:id/origin-checkout",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"checkout").await})
         .post_async("/api/v1/rentals/bookings/:id/origin-reconcile",|req,ctx|async move{let id=ctx.param("id").cloned().unwrap_or_default();addon_interop::origin_route(req,ctx.env,&id,"reconcile").await})
@@ -1008,13 +1021,29 @@ pub async fn main(req:Request,env:Env,_ctx:Context)->Result<Response>{
             let id=ctx.param("id").cloned().unwrap_or_default();rental_save_options(req,ctx.env,&id).await
         })
         .run(req,env).await?;
+    if let (Some(db),Some(peer),Some(op))=(log_db,log_peer,log_op){
+        let mut data=Value::Null;
+        if (200..300).contains(&response.status_code()){
+            let id=path.strip_prefix("/api/v1/interop/holds/").and_then(|p|p.split('/').next());
+            let column=if log_key.is_some(){"idempotency_key"}else{"hold_id"};
+            if let Some(value)=log_key.as_deref().or(id){
+                let sql=format!("SELECT hold_id,request_fingerprint,idempotency_key,external_ref,offer_id,vehicle_id,start_date,end_date,with_driver,total_price,state,expires_at_ms,booking_id FROM interop_holds WHERE partner_id=?1 AND {column}=?2");
+                if let Ok(stmt)=db.prepare(&sql).bind(&[d1val(&peer),d1val(value)]){
+                    if let Ok(Some(row))=stmt.first::<InteropHoldRow>(None).await{if let Ok(v)=interop_value(&db,&row).await{data=v;}}
+                }
+            }
+        }
+        let _=log_record(&db,&peer,true,op,Some(response.status_code()),log_start,&Value::Null,&data,None,Some(&log_trace),trace_replaced,None,None).await;
+    }
     if path.starts_with("/api/"){
         response.headers_mut().set("Access-Control-Allow-Origin","*")?;
         response.headers_mut().set("Access-Control-Allow-Methods","GET, POST, OPTIONS")?;
         response.headers_mut().set("Access-Control-Allow-Headers","Content-Type, Idempotency-Key, X-Booking-Token")?;
         response.headers_mut().set("Cache-Control","no-store")?;
-        response.headers_mut().set("X-Content-Type-Options","nosniff")?;
     }
+    response.headers_mut().set("X-Content-Type-Options","nosniff")?;
+    response.headers_mut().set("X-Frame-Options","DENY")?;
+    response.headers_mut().set("Referrer-Policy","strict-origin-when-cross-origin")?;
     Ok(response)
 }
 
@@ -1031,4 +1060,11 @@ mod tests {
     #[test]fn fares_match_original_go_mvp(){let car=vehicle("CAR").unwrap();assert_eq!(fare(car,"Sleman","Sleman",2),180000);assert_eq!(fare(car,"Sleman","Bantul",2),205000);}
     #[test]fn dates_validate_gregorian(){assert!(parsed_day("2028-02-29").is_some());assert!(parsed_day("2027-02-29").is_none());assert!(parsed_day("2026-13-01").is_none());}
     #[test]fn three_vehicle_modes(){assert_eq!(VEHICLES.len(),3);assert_eq!(VEHICLES[0].quota,8);}
+}
+
+#[event(scheduled)]
+pub async fn scheduled(_event:ScheduledEvent,env:Env,_ctx:ScheduleContext){
+    if log_enabled(&env){if let Ok(db)=env.d1("DB"){let _=log_prune(&db).await;}}
+    if scheduled_booking_events(&env).await.is_err(){console_error!("Scheduled booking event sync failed");}
+    if addon_interop::scheduled_origin_recovery(&env).await.is_err(){console_error!("Scheduled origin recovery failed");}
 }

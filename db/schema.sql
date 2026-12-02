@@ -239,3 +239,192 @@ BEGIN
  AND json_extract(i.offer_json,'$.total_price')=NEW.amount)
  THEN RAISE(ABORT,'Refund prerequisites changed') END;
 END;
+
+-- Incoming provider cancellations; preserve original payment receipt and legacy options.
+CREATE TABLE IF NOT EXISTS interop_cancellations (
+  partner_id TEXT NOT NULL,
+  idem_key TEXT NOT NULL,
+  hold_id TEXT NOT NULL UNIQUE REFERENCES interop_holds(hold_id),
+  fingerprint TEXT NOT NULL,
+  refund_amount INTEGER NOT NULL CHECK(refund_amount>=0),
+  payment_state TEXT NOT NULL CHECK(payment_state IN ('paid','refunded','partially_refunded','not_applicable')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(partner_id,idem_key)
+);
+
+-- Durable scheduler state, scoped per partner and environment.
+CREATE TABLE IF NOT EXISTS booking_event_sync_state (
+ scope TEXT NOT NULL, provider TEXT NOT NULL,
+ failures INTEGER NOT NULL DEFAULT 0, next_attempt_ms INTEGER NOT NULL DEFAULT 0,
+ lease_id TEXT, last_attempt_ms INTEGER, last_success_ms INTEGER,
+ sync_state TEXT NOT NULL DEFAULT 'lagging' CHECK(sync_state IN ('current','lagging','failed')),
+ PRIMARY KEY(scope,provider)
+);
+
+-- Separate candidate stream: do not replace legacy cursor or advertise until cutover.
+CREATE TABLE IF NOT EXISTS canonical_booking_event_outbox (
+ sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+ event_type TEXT NOT NULL CHECK(event_type IN ('booking.created','booking.changed')),
+ resource_id TEXT NOT NULL, visit_date TEXT NOT NULL, end_date TEXT,
+ quantity INTEGER NOT NULL CHECK(quantity>0),
+ status TEXT NOT NULL CHECK(status IN ('awaiting_payment','reserved','released','expired','cancelled')),
+ previous_status TEXT CHECK(previous_status IN ('awaiting_payment','reserved','released','expired','cancelled')),
+ previous_date TEXT,
+ payment_state TEXT CHECK(payment_state IN ('unpaid','paid','failed','refunded','partially_refunded','not_applicable')),
+ occurred_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS canonical_hold_insert_v1 AFTER INSERT ON interop_holds
+WHEN NEW.state='awaiting_payment' BEGIN
+ INSERT INTO canonical_booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_status,payment_state,occurred_at) VALUES('booking.created',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,'awaiting_payment',NULL,'unpaid',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS canonical_hold_change_v1 AFTER UPDATE OF state ON interop_holds
+WHEN OLD.state='awaiting_payment' AND NEW.state IN ('reserved','cancelled','expired') BEGIN
+ INSERT INTO canonical_booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_status,payment_state,occurred_at) VALUES('booking.changed',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,CASE WHEN NEW.state='cancelled' THEN 'released' ELSE NEW.state END,'awaiting_payment','unpaid',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS canonical_provider_cancel_v1 AFTER INSERT ON interop_cancellations BEGIN
+ INSERT INTO canonical_booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_status,payment_state,occurred_at)
+ SELECT 'booking.changed',h.vehicle_id,h.start_date,h.end_date,1,'cancelled','reserved',NEW.payment_state,strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ FROM interop_holds h WHERE h.hold_id=NEW.hold_id;
+END;
+CREATE TRIGGER IF NOT EXISTS canonical_direct_booking_insert_v1 AFTER INSERT ON rental_bookings
+WHEN NOT EXISTS(SELECT 1 FROM interop_holds WHERE booking_id=NEW.booking_id) BEGIN
+ INSERT INTO canonical_booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_status,payment_state,occurred_at) VALUES('booking.created',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,CASE WHEN NEW.status='cancelled' THEN 'cancelled' ELSE 'reserved' END,NULL,'unpaid',strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS canonical_booking_change_v1 AFTER UPDATE ON rental_bookings
+WHEN (OLD.status IS NOT NEW.status OR OLD.start_date IS NOT NEW.start_date OR OLD.end_date IS NOT NEW.end_date OR OLD.vehicle_id IS NOT NEW.vehicle_id)
+ AND NOT EXISTS(SELECT 1 FROM interop_holds h JOIN interop_cancellations c ON c.hold_id=h.hold_id WHERE h.booking_id=NEW.booking_id)
+BEGIN
+ INSERT INTO canonical_booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_status,payment_state,occurred_at,previous_date)
+ VALUES('booking.changed',NEW.vehicle_id,NEW.start_date,NEW.end_date,1,CASE WHEN NEW.status='cancelled' THEN 'cancelled' ELSE 'reserved' END,CASE WHEN OLD.status='cancelled' THEN 'cancelled' ELSE 'reserved' END,CASE WHEN COALESCE((SELECT payment_status FROM rental_booking_options WHERE booking_id=NEW.booking_id),'unpaid') IN ('unpaid','paid','failed','refunded','partially_refunded','not_applicable') THEN COALESCE((SELECT payment_status FROM rental_booking_options WHERE booking_id=NEW.booking_id),'unpaid') ELSE NULL END,strftime('%Y-%m-%dT%H:%M:%fZ','now'),OLD.start_date);
+END;
+CREATE TRIGGER IF NOT EXISTS canonical_rental_payment_v1 AFTER UPDATE OF payment_status ON rental_booking_options
+WHEN OLD.payment_status IS NOT NEW.payment_status BEGIN
+ INSERT INTO canonical_booking_event_outbox(event_type,resource_id,visit_date,end_date,quantity,status,previous_status,payment_state,occurred_at)
+ SELECT 'booking.changed',b.vehicle_id,b.start_date,b.end_date,1,CASE WHEN b.status='cancelled' THEN 'cancelled' ELSE 'reserved' END,CASE WHEN b.status='cancelled' THEN 'cancelled' ELSE 'reserved' END,CASE WHEN NEW.payment_status IN ('unpaid','paid','failed','refunded','partially_refunded','not_applicable') THEN NEW.payment_status ELSE NULL END,strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ FROM rental_bookings b WHERE b.booking_id=NEW.booking_id;
+END;
+
+CREATE TABLE IF NOT EXISTS rental_origin_cancellations (
+ booking_id TEXT NOT NULL,item_id TEXT NOT NULL,
+ cancel_key TEXT NOT NULL UNIQUE,reference TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('requested','pending_confirmation','done','rejected','manual_required')),
+ armed INTEGER NOT NULL DEFAULT 0,owner TEXT,lease_until INTEGER NOT NULL DEFAULT 0,
+ refund_amount INTEGER CHECK(refund_amount IS NULL OR refund_amount>=0),payment_state TEXT,error_code TEXT,
+ PRIMARY KEY(booking_id,item_id),FOREIGN KEY(booking_id,item_id) REFERENCES rental_origin_items(booking_id,item_id)
+);
+
+CREATE TABLE IF NOT EXISTS rental_origin_primary_cancellations (
+ booking_id TEXT PRIMARY KEY REFERENCES rental_origin_orders(booking_id), reference TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('requested','done','manual_required')),
+ refund_percent INTEGER NOT NULL CHECK(refund_percent BETWEEN 0 AND 100),
+ refund_amount INTEGER CHECK(refund_amount IS NULL OR refund_amount>=0),payment_state TEXT,error_code TEXT
+);
+CREATE TRIGGER IF NOT EXISTS rental_origin_primary_cancel_v1 BEFORE UPDATE OF state ON rental_origin_primary_cancellations
+WHEN OLD.state<>'done' AND NEW.state='done' BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_origin_orders o ON o.booking_id=b.booking_id
+ JOIN rental_booking_options p ON p.booking_id=b.booking_id
+ WHERE b.booking_id=NEW.booking_id AND b.status IN ('recorded','contacted','confirmed') AND b.start_date>date('now','+7 hours')
+ AND b.total_price=o.rental_total AND o.payment_state='paid' AND o.state='CONFIRMED' AND o.owner IS NULL
+ AND p.payment_status='paid' AND p.paid_at IS NOT NULL AND p.paid_by='origin:'||o.reference
+ AND NEW.refund_amount=o.rental_total*NEW.refund_percent/100)
+ OR NOT EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id)
+ OR EXISTS(SELECT 1 FROM rental_origin_items i LEFT JOIN rental_origin_cancellations c ON c.booking_id=i.booking_id AND c.item_id=i.item_id
+ WHERE i.booking_id=NEW.booking_id AND (i.state<>'CONFIRMED' OR c.state IS NOT 'done'))
+ THEN RAISE(ABORT,'Primary cancellation prerequisites changed') END;
+ UPDATE rental_bookings SET status='cancelled' WHERE booking_id=NEW.booking_id;
+END;
+
+CREATE TABLE IF NOT EXISTS rental_origin_recovery (
+ booking_id TEXT PRIMARY KEY REFERENCES rental_origin_orders(booking_id),
+ started_ms INTEGER NOT NULL, deadline_ms INTEGER NOT NULL, next_attempt_ms INTEGER NOT NULL,
+ lease_id TEXT, lease_until_ms INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','done','manual_required'))
+);
+CREATE INDEX IF NOT EXISTS rental_origin_recovery_due ON rental_origin_recovery(state,next_attempt_ms);
+CREATE TRIGGER IF NOT EXISTS rental_origin_recovery_start_v1 AFTER UPDATE OF payment_state ON rental_origin_orders
+WHEN OLD.payment_state='unpaid' AND NEW.payment_state='paid' BEGIN
+ INSERT INTO rental_origin_recovery(booking_id,started_ms,deadline_ms,next_attempt_ms)
+ VALUES(NEW.booking_id,NEW.updated_ms,NEW.updated_ms+1800000,NEW.updated_ms+120000) ON CONFLICT(booking_id) DO NOTHING;
+END;
+
+-- Preserve original unpaid wire state without rewriting historical replay.
+CREATE TABLE IF NOT EXISTS interop_cancel_wire (
+ hold_id TEXT PRIMARY KEY REFERENCES interop_cancellations(hold_id),
+ payment_state TEXT NOT NULL CHECK(payment_state='unpaid')
+);
+CREATE TRIGGER IF NOT EXISTS interop_cancel_wire_v1 AFTER INSERT ON interop_cancellations
+WHEN NEW.payment_state='not_applicable' BEGIN
+ INSERT INTO interop_cancel_wire(hold_id,payment_state) VALUES(NEW.hold_id,'unpaid');
+END;
+
+CREATE TABLE IF NOT EXISTS interop_log (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, correlation_id TEXT, trace_id TEXT, event_id TEXT,
+ transaction_id TEXT, request_id TEXT, source TEXT NOT NULL,target TEXT NOT NULL,direction TEXT NOT NULL,
+ operation TEXT NOT NULL,contract_version TEXT NOT NULL,http_status INTEGER,business_status TEXT,
+ latency_ms INTEGER,retry_count INTEGER NOT NULL,error_code TEXT,before_json TEXT,after_json TEXT,
+ receiver_action TEXT,created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS interop_log_correlation ON interop_log(correlation_id,seq);
+CREATE INDEX IF NOT EXISTS interop_log_created ON interop_log(created_at);
+
+CREATE TABLE IF NOT EXISTS rental_origin_review_history (
+ booking_id TEXT NOT NULL, prior_reference TEXT PRIMARY KEY, new_reference TEXT NOT NULL UNIQUE,
+ order_snapshot TEXT NOT NULL,item_snapshot TEXT NOT NULL,price_snapshot TEXT NOT NULL,created_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rental_origin_review_history_booking ON rental_origin_review_history(booking_id);
+CREATE TABLE IF NOT EXISTS rental_origin_review_prices (
+ booking_id TEXT NOT NULL,item_id TEXT NOT NULL,observed_total INTEGER NOT NULL CHECK(observed_total>=0),PRIMARY KEY(booking_id,item_id)
+);
+-- An empty basket may be paid only after an explicit, archived unpaid revision.
+DROP TRIGGER IF EXISTS rental_origin_pay_v1;
+CREATE TRIGGER IF NOT EXISTS rental_origin_pay_v2 BEFORE UPDATE OF payment_state ON rental_origin_orders
+WHEN OLD.payment_state='unpaid' AND NEW.payment_state='paid'
+BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_booking_options o ON o.booking_id=b.booking_id
+  WHERE b.booking_id=NEW.booking_id AND b.status IN ('recorded','contacted','confirmed') AND b.total_price=NEW.rental_total AND o.payment_status='unpaid' AND o.payment_method=NEW.method)
+  OR (NOT EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id) AND
+      (NEW.total!=NEW.rental_total OR NOT EXISTS(SELECT 1 FROM rental_origin_review_history WHERE booking_id=NEW.booking_id AND new_reference=NEW.reference)))
+  OR EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id AND (state!='HELD' OR expires_ms IS NULL OR expires_ms<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)+30000))
+  THEN RAISE(ABORT,'origin payment prerequisites changed') END;
+ UPDATE rental_booking_options SET payment_status='paid',paid_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+  paid_by='origin:'||NEW.reference,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE booking_id=NEW.booking_id;
+END;
+
+CREATE TABLE IF NOT EXISTS rental_origin_primary_cancellations (
+ booking_id TEXT PRIMARY KEY REFERENCES rental_origin_orders(booking_id), reference TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('requested','done','manual_required')),
+ refund_percent INTEGER NOT NULL CHECK(refund_percent BETWEEN 0 AND 100),
+ refund_amount INTEGER CHECK(refund_amount IS NULL OR refund_amount>=0),payment_state TEXT,error_code TEXT
+);
+DROP TRIGGER IF EXISTS rental_origin_primary_cancel_v1;
+CREATE TRIGGER IF NOT EXISTS rental_origin_primary_cancel_v2 BEFORE UPDATE OF state ON rental_origin_primary_cancellations
+WHEN OLD.state<>'done' AND NEW.state='done' BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_origin_orders o ON o.booking_id=b.booking_id
+ JOIN rental_booking_options p ON p.booking_id=b.booking_id
+ WHERE b.booking_id=NEW.booking_id AND b.status IN ('recorded','contacted','confirmed') AND b.start_date>date('now','+7 hours')
+ AND b.total_price=o.rental_total AND o.payment_state='paid' AND o.state IN ('CONFIRMED','PARTIAL') AND o.owner IS NULL
+ AND p.payment_status='paid' AND p.paid_at IS NOT NULL AND p.paid_by='origin:'||o.reference
+ AND NEW.refund_amount=o.rental_total*NEW.refund_percent/100)
+ OR EXISTS(SELECT 1 FROM rental_origin_items i LEFT JOIN rental_origin_cancellations c ON c.booking_id=i.booking_id AND c.item_id=i.item_id
+ WHERE i.booking_id=NEW.booking_id AND NOT ((i.state='CONFIRMED' AND c.state IS 'done') OR (i.state='CONFIRM_FAILED' AND EXISTS(SELECT 1 FROM rental_origin_refunds f WHERE f.booking_id=i.booking_id AND f.item_id=i.item_id AND f.amount=json_extract(i.offer_json,'$.total_price')))))
+ THEN RAISE(ABORT,'Primary cancellation prerequisites changed') END;
+ UPDATE rental_bookings SET status='cancelled' WHERE booking_id=NEW.booking_id;
+END;
+
+DROP TRIGGER IF EXISTS rental_origin_pay_v1;
+DROP TRIGGER IF EXISTS rental_origin_pay_v2;
+CREATE TRIGGER IF NOT EXISTS rental_origin_pay_v3 BEFORE UPDATE OF payment_state ON rental_origin_orders
+WHEN OLD.payment_state='unpaid' AND NEW.payment_state='paid'
+BEGIN
+ SELECT CASE WHEN NEW.state<>'PAID_CONFIRMING' OR OLD.state<>'PREPARING' OR NEW.owner IS NULL OR NEW.owner IS NOT OLD.owner
+ OR NEW.total<>NEW.rental_total+COALESCE((SELECT SUM(json_extract(offer_json,'$.total_price')) FROM rental_origin_items WHERE booking_id=NEW.booking_id),0)
+ OR EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id AND (json_extract(offer_json,'$.total_price') IS NULL OR typeof(json_extract(offer_json,'$.total_price'))<>'integer' OR json_extract(offer_json,'$.total_price')<0))
+ OR NOT EXISTS(SELECT 1 FROM rental_bookings b JOIN rental_booking_options o ON o.booking_id=b.booking_id
+  WHERE b.booking_id=NEW.booking_id AND b.status IN ('recorded','contacted','confirmed') AND b.total_price=NEW.rental_total AND o.payment_status='unpaid' AND o.payment_method=NEW.method)
+  OR (NOT EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id) AND
+      (NEW.total!=NEW.rental_total OR NOT EXISTS(SELECT 1 FROM rental_origin_review_history WHERE booking_id=NEW.booking_id AND new_reference=NEW.reference)))
+  OR EXISTS(SELECT 1 FROM rental_origin_items WHERE booking_id=NEW.booking_id AND (state!='HELD' OR hold_id IS NULL OR expires_ms IS NULL OR expires_ms<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)+30000))
+  THEN RAISE(ABORT,'origin payment prerequisites changed') END;
+ UPDATE rental_booking_options SET payment_status='paid',paid_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+  paid_by='origin:'||NEW.reference,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE booking_id=NEW.booking_id;
+END;

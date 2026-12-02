@@ -27,11 +27,11 @@ await page.route('**/static/v2.js*',route=>route.fulfill({
   status:200,contentType:'application/javascript; charset=utf-8',
   body:readFileSync('web/v2.js','utf8')
 }));
-await page.route('**/api/v1/rentals/vehicles*',route=>{
+await page.route(url=>url.origin===new URL(base).origin&&/^\/api\/v1\/rentals\/vehicles(?:\/[^/]+)?$/.test(url.pathname),route=>{
   const path=new URL(route.request().url()).pathname;
   return route.fulfill(json(path.endsWith('/BRIO')?vehicle:{vehicles:[{...vehicle,totalPrice:priceOverride??vehicle.totalPrice,available:stockOverride??vehicle.available}]}));
 });
-await page.route('**/api/v1/rentals/bookings**',async route=>{
+await page.route(url=>url.origin===new URL(base).origin&&/^\/api\/v1\/rentals\/bookings(?:\/[^/]+\/options)?$/.test(url.pathname),async route=>{
   try {
   const req=route.request(),url=new URL(req.url());
   console.log('MOCK API',req.method(),url.pathname,'has token',Boolean(req.headers()['x-booking-token']));
