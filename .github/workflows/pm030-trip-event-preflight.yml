@@ -1,0 +1,29 @@
+name: PM030 Trip event reader preflight
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-trip-event-preflight.yml', 'ops/pm030-trip-event-check.mjs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check new event verifier locally
+        run: node ops/pm030-trip-event-check.mjs --self-test
+      - name: Verify new event endpoint denies anonymous and unrecognized readers
+        run: node ops/pm030-trip-event-check.mjs --public
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trip-event-public-preflight
+          path: pm030-trip-event-check.json
+          if-no-files-found: warn
