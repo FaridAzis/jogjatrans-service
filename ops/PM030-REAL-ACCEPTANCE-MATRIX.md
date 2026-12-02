@@ -1,6 +1,6 @@
 # PM030 real acceptance matrix — staging only
 
-Updated 2026-12-01 after run 46611421153. Evidence ledger, not release authorization. Production remains NO-GO.
+Updated 2026-12-02 after run 46804099221. 12/18 provider API-level cases + 2 controlled partial; four unrun provider cases. Formal 0/24 joint acceptance. Evidence ledger, not release authorization. Production remains NO-GO.
 
 ## Independently verified provider prerequisites
 
@@ -8,7 +8,7 @@ Updated 2026-12-01 after run 46611421153. Evidence ledger, not release authoriza
 |---|---|---|---|
 | Last-unit 30-way hold race and recovery | [PASS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46448762839) | [PASS + closure](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46448762839) | [PASS + recovery](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46455359500) |
 | Direct vs partner last unit | [PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46457105052) | [PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46571858041) | [PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
-| Simulated payment and cancellation | [35/35 PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46572681058) | [24/24 PASS HTTPS — checker-only 50% fixture](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46585623328); actual refund percent still unapproved/unconfigured | [33/33 batch PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
+| Simulated payment and cancellation | [35/35 PASS HTTPS](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46572681058) | [24/24 PASS HTTPS — checker-only 50% fixture](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46585623328); actual 90% origin refund now verified in [46804099221](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46804099221); provider-side 50% fixture is not policy | [33/33 batch PASS Turso loopback](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46570516019) |
 | Canonical event reception | [PASS canonical from Trans and Wisata](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46587256377) | [PASS canonical from Stay and Wisata](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46587256377) | [PASS actual HTTPS on-demand from both](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46598834334) |
 
 Latest dedicated Wisata Vercel alias verified READY: dpl_7JNjcJpDhmy5UtR36jK2j4mUCFku, candidate ac67fe7, temporary gates closed.
@@ -32,7 +32,7 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 | TRN | E2 sold-out hold and new consent | PASS_API_ONLY | [46646515627](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46646515627), exact sold-out hotel, consent rejection, explicit unpaid abandonment, journal and stocks restored; paid revised checkout not exercised |
 | TRN | E3 any price change requires explicit consent | PASS_API_SCOPED_STALE_QUOTE | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact consumer quote +1, actual hotel hold, price mismatch, renewed consent required, release, unpaid cancellation, cache restored |
 | TRN | E4 payment failure releases holds | PASS_API_ATOMIC_ROLLBACK | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact D1 trigger, actual hotel HOLD released, no payment, replay, trigger removed, both stocks restored |
-| TRN | E5 partial refund by actual provider policy | PENDING_NOT_RUN | — |
+| TRN | E5 partial refund by actual provider policy | PASS_API_READONLY_RECONCILIATION | [46802947889](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46802947889) actual transaction; [46804099221](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46804099221) successful final read-only audit, 90% rental refund, one payment, two hotel refunds, replay and stocks restored |
 | TRN | E6 peer outage/unknown confirmation, reconcile without duplicate | PENDING_NOT_RUN | — |
 | WIS | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
 | WIS | E2 sold-out hold and new consent | PASS_API_ONLY | [46637771567](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46637771567): actual R0802 last-unit competition, Rp4,010,000 revised to Rp10,000 with explicit consent, refund and stock restored |
@@ -238,3 +238,7 @@ Run 46802947889 artifact 15566874928 inspected: RT-761CD8F46D, one payment Rp5,6
 ## 2 Dec — read-only audit semantic correction
 
 Run 46803831080 passed gate and both provider count checks, then rejected the historical order state CONFIRMED while expecting CANCELLED. Source `db/origin-primary-cancellations.sql` and `src/origin_checkout.rs` at 3c1241b explicitly retain CONFIRMED checkout state and derive the public CANCELLED status from a done primary cancellation journal. Correct the audit to require CONFIRMED internally plus done primary and both line cancellation journals, cancelled linked bookings, canonical cancelled public status and refund totals. This is an audit assertion defect, not a new transaction failure; preserve prior actual E5 evidence. No new paid transaction or deployment, no production changes.
+
+## 2 December — Package 1 complete
+
+[46804099221](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46804099221) SUCCESS 2/2; downloaded artifact 15568538327 `PASS_API_E5_READONLY_RECONCILIATION`, restored=true. RT-761CD8F46D, PAY-TRN-RT-761CD8F46D, Rp5,640,000 paid, Rp5,626,000 refunded, Rp14,000 retained. Both linked hotel bookings HB-08E24B57323DA36F and HB-F492751E72E91963 cancelled, primary journal done, historical state CONFIRMED and public CANCELLED, both replay proofs and stocks restored. Closed Stay ac2919a0-23f7-4c50-a349-4c0a89042350, Trans b8a9c596-354e-49a5-9ed0-c33266409368, Wisata dpl_FHJb2nfaEL1cEh5sX5prvkhEAhqj unchanged by E5. No additional booking/deploy in audit. Remaining package 2: E1 all three, TRN E6 and independent outage/scheduler upgrades STY/WIS E6. E1/E6 require four lines, both peers and exact provider policy; E5 is not full E1. No release authorization.
