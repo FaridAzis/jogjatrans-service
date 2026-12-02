@@ -1,0 +1,28 @@
+name: PM030 public Trip inventory preflight (GET only)
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['ops/pm030-trip-public-preflight.mjs','.github/workflows/pm030-trip-public-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  public-get:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check isolated public inventory and anonymous authorization boundary
+        run: |
+          node --check ops/pm030-trip-public-preflight.mjs
+          node ops/pm030-trip-public-preflight.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trip-public-preflight
+          path: pm030-trip-public-preflight.json
+          if-no-files-found: error
