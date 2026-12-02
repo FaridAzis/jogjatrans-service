@@ -13,11 +13,37 @@ fn booking_event_keys(env:&Env)->Option<Vec<(String,String)>>{
     }
     if keys.is_empty(){None}else{Some(keys)}
 }
+// Separate inbound reader for the approved staging-only canonical GET window.
+fn itinerary_event_scope(scope:&str,canonical:bool,scheme:&str,host:&str,method:&str,path:&str,start:&str,end:&str,now:i64)->bool{
+    if scope!="staging"||!canonical||scheme!="https"||host!="jogjatrans-interop-02.jogjawisata.workers.dev"||method!="GET"||path!="/api/v1/interop/booking-events"||start.len()!=10||end.len()!=10||!start.bytes().all(|b|b.is_ascii_digit())||!end.bytes().all(|b|b.is_ascii_digit()){return false;}
+    matches!((start.parse::<i64>(),end.parse::<i64>()),(Ok(s),Ok(e)) if s<=now&&now<e&&e-s<=86400)
+}
+fn itinerary_event_token_valid(secret:&str,token:&str,keys:&[(String,String)])->bool{
+    secret.len()==64&&secret.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))
+        &&keys.iter().any(|(p,_)|p=="hotel")&&keys.iter().any(|(p,_)|p=="wisata")
+        &&!keys.iter().any(|(p,v)|p=="itinerary"||interop_equal(v,secret))&&interop_equal(secret,token)
+}
+fn itinerary_event_reader(req:&Request,env:&Env,token:&str)->bool{
+    let Ok(url)=req.url() else{return false;};
+    let scope=env.var("BOOKING_EVENT_SCOPE").ok().map(|v|v.to_string()).unwrap_or_default();
+    let canonical=env.var("BOOKING_EVENT_CANONICAL_ENABLED").ok().is_some_and(|v|v.to_string()=="true");
+    let start=env.var("BOOKING_EVENT_ITINERARY_READER_START_AT").ok().map(|v|v.to_string()).unwrap_or_default();
+    let end=env.var("BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT").ok().map(|v|v.to_string()).unwrap_or_default();
+    if req.method()!=Method::Get||!itinerary_event_scope(&scope,canonical,url.scheme(),url.host_str().unwrap_or_default(),"GET",url.path(),&start,&end,interop_now()/1000){return false;}
+    let Ok(secret)=env.secret("BOOKING_EVENT_ITINERARY_READER_TOKEN") else{return false;};
+    let secret=secret.to_string();
+    let Some(keys)=booking_event_keys(env) else{return false;};
+    if !itinerary_event_token_valid(&secret,token,&keys){return false;}
+    for name in ["INTEROP_PARTNER_HOTEL_TOKEN","INTEROP_PARTNER_WISATA_TOKEN","INTEROP_STAGING_WISATA_PARTNER_TOKEN","INTEROP_PARTNER_ITINERARY_TOKEN","INTEROP_CHECKER_A_TOKEN","INTEROP_CHECKER_B_TOKEN","INTEROP_LOG_READ_TOKEN","INTEROP_OFFER_SIGNING_KEY","HOTEL_INTEROP_TOKEN","WISATA_INTEROP_TOKEN","BOOKING_EVENT_HOTEL_TOKEN","BOOKING_EVENT_WISATA_TOKEN","BOOKING_EVENT_ITINERARY_TOKEN","JOGJATRANS_STAFF_PASSWORD"]{
+        if env.secret(name).is_ok_and(|v|interop_equal(&secret,&v.to_string())){return false;}
+    }
+    true
+}
 fn booking_event_authorized(req:&Request,env:&Env)->bool{
     let Ok(Some(header))=req.headers().get("Authorization") else{return false;};
     let Some(token)=header.strip_prefix("Bearer ") else{return false;};
     if !(32..=256).contains(&token.len()){return false;}
-    booking_event_keys(env).is_some_and(|keys|keys.iter().fold(false,|found,(_,key)|found|interop_equal(key,token)))
+    itinerary_event_reader(req,env,token)||booking_event_keys(env).is_some_and(|keys|keys.iter().fold(false,|found,(_,key)|found|interop_equal(key,token)))
 }
 async fn canonical_booking_feed_ready(env:&Env,db:&D1Database)->bool{
     if !env.var("BOOKING_EVENT_CANONICAL_ENABLED").ok().is_some_and(|v|v.to_string()=="true")||booking_event_keys(env).is_none(){return false;}
@@ -29,6 +55,7 @@ fn booking_event_peer(req:&Request,env:&Env)->Option<String>{
  if !booking_event_authorized(req,env){return None;}
  let header=req.headers().get("Authorization").ok()??;
  let token=header.strip_prefix("Bearer ")?;
+ if itinerary_event_reader(req,env,token){return Some("itinerary".to_owned());}
  let raw=env.secret("BOOKING_EVENT_FEED_KEYS").ok()?.to_string();
  raw.split(',').filter_map(|v|v.trim().split_once(':')).find(|(_,v)|interop_equal(token,v.trim())).map(|(peer,_)|peer.to_owned())
 }
@@ -232,6 +259,29 @@ async fn staff_booking_events(req:Request,env:Env,sync:bool,catalog:bool)->Resul
 #[cfg(test)]
 mod booking_event_tests{
     use super::*;
+    #[test]
+    fn dedicated_itinerary_reader_scope_and_collision(){
+        let host="jogjatrans-interop-02.jogjawisata.workers.dev";
+        let allowed=|scope,canonical,scheme,host,method,path,now|itinerary_event_scope(scope,canonical,scheme,host,method,path,"1796184000","1796187600",now);
+        let path="/api/v1/interop/booking-events";
+        assert!(allowed("staging",true,"https",host,"GET",path,1796184000));
+        assert!(!allowed("staging",true,"https",host,"GET",path,1796187600));
+        assert!(!allowed("staging",true,"https",host,"GET",path,1796183999));
+        assert!(!allowed("production",true,"https",host,"GET",path,1796184000));
+        assert!(!allowed("staging",false,"https",host,"GET",path,1796184000));
+        assert!(!allowed("staging",true,"http",host,"GET",path,1796184000));
+        assert!(!allowed("staging",true,"https","other.example","GET",path,1796184000));
+        assert!(!allowed("staging",true,"https",host,"POST",path,1796184000));
+        assert!(!allowed("staging",true,"https",host,"GET","/api/v1/interop/catalog-events",1796184000));
+        let a="a".repeat(64);let b="b".repeat(64);let c="c".repeat(64);
+        let mut keys=vec![("hotel".to_owned(),a.clone()),("wisata".to_owned(),b.clone())];
+        assert!(itinerary_event_token_valid(&c,&c,&keys));
+        assert!(!itinerary_event_token_valid(&a,&a,&keys));
+        assert!(!itinerary_event_token_valid(&c,&b,&keys));
+        keys.push(("itinerary".to_owned(),b.clone()));
+        assert!(!itinerary_event_token_valid(&c,&c,&keys));
+    }
+
     #[test]
     fn canonical_event_schema_validates_separate_states(){
         let e=json!({"eventId":"hotel:1","sequence":1,"provider":"hotel","type":"booking.changed","schemaVersion":"1","resourceId":"R1","visitDate":"2027-01-01","quantity":1,"status":"cancelled","previousStatus":"reserved","paymentState":"partially_refunded","occurredAt":"2026-11-29T06:00:00.000Z","private":"discard"});

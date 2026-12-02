@@ -45,6 +45,7 @@ fn interop_auth(req:&Request,env:&Env)->Option<String>{
         return trip_readonly_valid(token,&digest,&expires,interop_now()/1000,&scope,u.host_str()?,"GET",u.path()).then(||"trip-readonly".to_owned());
     }
     if token.len()<24||token.len()>256{return None;}
+    if env.secret("BOOKING_EVENT_ITINERARY_READER_TOKEN").is_ok_and(|v|interop_equal(token,&v.to_string())){return None;}
     // Separate secrets, never a caller-supplied partner name.
     let mut found=None;
     for (id,key) in [("hotel","INTEROP_PARTNER_HOTEL_TOKEN"),("wisata","INTEROP_PARTNER_WISATA_TOKEN"),("itinerary","INTEROP_PARTNER_ITINERARY_TOKEN")]{
