@@ -1,4 +1,4 @@
-name: PM030 actual prepaid Trans E5 and closed candidate deployment
+name: PM030 prepaid E5 diagnostic guarded retry using reviewed build
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -28,53 +28,10 @@ jobs:
           const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46651551527',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
           assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'71947e083743f4266ef6f49d6ca5a516a11b37cc');assert.equal(j.conclusion,'success');
           const p=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46653969555',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(p.status,200);const d=await p.json();assert.equal(d.head_sha,'e901aa7cdebc61af202bf8054e4e4bf4be366bb6');assert.equal(d.conclusion,'success');
+          const f=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/46801768307',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});assert.equal(f.status,200);const failed=await f.json();assert.equal(failed.head_sha,'06adf5a63da40fe8d8cca22d400cf08bcd6e9eb1');assert.equal(failed.conclusion,'failure');
           JS
-  package:
-    needs: gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: FaridAzis/jogjatrans-service
-          ref: 3c1241bcf5e48d629261ba0b8a64ff043cc2db49
-          path: transport
-          persist-credentials: false
-      - name: Verify both exact candidate CI runs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          for(const id of [46768362756,46768350685]){
-            const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+id,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
-            assert.equal(r.status,200);const j=await r.json();assert.equal(j.head_sha,'3c1241bcf5e48d629261ba0b8a64ff043cc2db49');assert.equal(j.conclusion,'success');
-          }
-          JS
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - name: Build exact green candidate without deployment credentials
-        working-directory: transport
-        run: |
-          test "$(git rev-parse HEAD)" = 3c1241bcf5e48d629261ba0b8a64ff043cc2db49
-          cargo install worker-build --version 0.8.7 --locked
-          worker-build --release
-      - name: Package exact source and build
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/trans-reviewed"
-          git -C transport archive --format=zip --prefix=transport/ -o "$RUNNER_TEMP/trans-reviewed/source.zip" HEAD
-          test -f transport/build/worker/shim.mjs
-          tar -czf "$RUNNER_TEMP/trans-reviewed/build.tar.gz" -C transport build
-          (cd "$RUNNER_TEMP/trans-reviewed" && sha256sum *.zip *.tar.gz > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pm030-trans-prepaid-reviewed-package
-          path: ${{ runner.temp }}/trans-reviewed/
-          if-no-files-found: error
   execute:
-    needs: package
+    needs: gate
     environment: interop-staging
     if: github.ref == 'refs/heads/ops/stage-contract-02-final'
     runs-on: ubuntu-latest
@@ -118,12 +75,22 @@ jobs:
         with:
           name: pm030-trans-prepaid-reviewed-package
           path: reviewed-package
+          run-id: 46801768307
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-trans-e5-window
+          path: failed-e5
+          run-id: 46801768307
+          github-token: ${{ github.token }}
       - name: Prepare reviewed packages without credentials
         run: |
           set -euo pipefail
           (cd reviewed-package && sha256sum -c SHA256SUMS)
           unzip -q reviewed-package/source.zip
           tar -xzf reviewed-package/build.tar.gz -C transport
+          grep -aq 'PREPAID_METHOD_REQUIRED' transport/build/index_bg.wasm
+          grep -aq 'simulated_prepaid' transport/build/index_bg.wasm
           test "$(git -C hotel rev-parse HEAD)" = c64d6d953f5461f4ef6e776db41fabd35505475e
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
           npm install --prefix transport --ignore-scripts --no-audit --no-fund
