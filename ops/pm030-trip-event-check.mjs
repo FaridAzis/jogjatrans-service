@@ -43,7 +43,7 @@ function selfTest(){
  console.log('PASS_EVENT_CHECKER_SELFTEST: 11 assertions (canonical schema, cursor, replay and data-minimization validation)');
 }
 async function request(target,path,token){
- const url=new URL(path,target.origin);assert.equal(url.origin,target.origin);
+ const url=new URL(path,target.origin);assert.equal(url.origin,target.origin);assert.ok(['/api/v1/interop/booking-events','/api/v1/interop/capabilities'].includes(url.pathname));if(mode==='--live')assert.ok(Date.now()<Date.parse(process.env.EVENT_WINDOW_END_UTC??''),'Approved UTC window expired');
  const r=await fetch(url,{method:'GET',redirect:'manual',cache:'no-store',headers:{Accept:'application/json','User-Agent':'JogjaTrip-PM030-event-verifier',...(token?{Authorization:'Bearer '+token}:{})},signal:AbortSignal.timeout(20000)});
  // Never include response bodies in logs/artifacts; even unexpected errors may contain sensitive data.
  if(r.status!==200){await r.body?.cancel();return {status:r.status};}
@@ -63,6 +63,8 @@ else{
   let tokens=[];
   if(mode==='--live'){
    assert.equal(process.env.PM030_EVENT_GET_APPROVED,'true');
+   const start=Date.parse(process.env.EVENT_WINDOW_START_UTC??''),end=Date.parse(process.env.EVENT_WINDOW_END_UTC??'');
+   assert.ok(Number.isFinite(start)&&Number.isFinite(end)&&start<=Date.now()&&end-Date.now()>=120000&&end-start<=86400000,'Approved bounded UTC window required');
    tokens=targets.map(t=>process.env[t.secret]??'');
    assert.ok(tokens.every(v=>/^[\x21-\x7e]{32,256}$/.test(v))&&new Set(tokens).size===3,'Three distinct approved event credentials required');
   }
@@ -74,7 +76,7 @@ else{
    await status('anonymous',feed+'?after=0&limit=2',null,401);
    await status('unrecognized-token',feed+'?after=0&limit=2',bogus,401);
    if(mode==='--public')continue;
-   for(let j=0;j<tokens.length;j++)if(i!==j)await status('other-provider-reader-'+j,feed+'?after=0&limit=2',tokens[j],401);
+   // Never transmit an actual credential to a different provider. Unknown-token denial is tested above.
    await status('reader-not-booking-auth','/api/v1/interop/capabilities',tokens[i],401);
    await status('invalid-cursor',feed+'?after=-1&limit=2',tokens[i],400);
    const first=await status('canonical-first-page',feed+'?after=0&limit=2',tokens[i],200);
