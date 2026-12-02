@@ -1,0 +1,77 @@
+name: PM030 remaining acceptance on disposable providers
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths:
+      - '.github/workflows/pm030-disposable-acceptance.yml'
+      - 'ops/pm030-disposable-acceptance.sh'
+      - 'ops/pm030-e1-local-providers.mjs'
+      - 'ops/pm030-local-d1.mjs'
+      - 'ops/pm030-trans-e6-local.mjs'
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  loopback-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a
+          path: hotel
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: a2fd970e540860822406a811cca384465a58284f
+          path: transport
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjawisata-service
+          ref: 9ec81c61c591bb917f6dd877f43608c72070abc6
+          path: wisata
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recover and check the exact reviewed Trans binary
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46810490916'
+          name: pm030-trip-readonly-reviewed-package
+          path: reviewed
+      - name: Prepare verified build and fixture dependencies
+        run: |
+          set -euo pipefail
+          (cd reviewed && sha256sum -c SHA256SUMS && tar -xzf build.tar.gz)
+          mkdir fixture-env
+          unzip -q reviewed/transport.zip 'transport/src/*' -d fixture-env
+          diff -qr fixture-env/transport/src transport/src
+          npm ci --prefix hotel --no-audit --no-fund
+          ln -s hotel/node_modules node_modules
+          python3 -m pip install -r wisata/requirements.txt
+      - name: Run pending E1 and E6 cases in isolated databases
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          status=0
+          bash ops/pm030-disposable-acceptance.sh e1 hotel transport wisata reviewed/build | tee evidence/e1.txt || status=1
+          bash ops/pm030-disposable-acceptance.sh e6 hotel transport wisata reviewed/build | tee evidence/e6.txt || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-disposable-acceptance-evidence
+          path: evidence/*.txt
+          if-no-files-found: ignore
