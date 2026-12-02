@@ -1,0 +1,111 @@
+name: PM030 staging release candidate package
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths:
+      - .github/workflows/pm030-release-candidate-package.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check pinned candidate CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const candidates = [
+            ['jogjastay-hotel-service','79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a',[46816344051,46816344070,46816336337,46816336325]],
+            ['jogjatrans-service','3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0',[46816978060,46816970368]],
+            ['jogjawisata-service','ec5e08df8367fc485ec2e241198b14832986c7de',[46816976354,46816976280,46816976314,46816976300]],
+          ];
+          await Promise.all(candidates.flatMap(([name,sha,runs])=>runs.map(async id=>{
+            const response=await fetch('https://api.github.com/repos/FaridAzis/'+name+'/actions/runs/'+id,{
+              headers:{Authorization:'Bearer '+process.env.GH_TOKEN},redirect:'error',
+            });
+            assert.ok(response.ok, `Cannot verify ${name} run ${id}`);
+            const run=await response.json();
+            assert.equal(run.head_sha,sha);
+            assert.equal(run.conclusion,'success');
+          })));
+          JS
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjastay-hotel-service
+          ref: 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a
+          path: hotel
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: FaridAzis/jogjatrans-service
+          ref: 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0
+          path: transport
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: FaridAzis/jogjawisata-service
+          github-token: ${{ github.token }}
+          run-id: '46816976280'
+          name: wisata-staging-source
+          path: wisata-artifact
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build exact Trans candidate and assemble immutable package
+        run: |
+          set -euo pipefail
+          test "$(git -C hotel rev-parse HEAD)" = 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a
+          test "$(git -C transport rev-parse HEAD)" = 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0
+          test "$(cat wisata-artifact/source-sha.txt)" = ec5e08df8367fc485ec2e241198b14832986c7de
+          (cd wisata-artifact && sha256sum --check --strict SHA256SUMS)
+          cargo install worker-build --version 0.8.7 --locked
+          (cd transport && worker-build --release && test -f Cargo.lock)
+          mkdir package
+          git -C hotel archive --format=zip --prefix=hotel/ -o "$PWD/package/hotel.zip" HEAD
+          git -C transport archive --format=zip --prefix=transport/ -o "$PWD/package/transport.zip" HEAD
+          tar -czf package/build.tar.gz -C transport build
+          cp transport/Cargo.lock package/transport.Cargo.lock
+          cp -a wisata-artifact package/wisata
+          cat >package/candidates.txt <<'SHAS'
+          STY 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a
+          TRN 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0
+          WIS ec5e08df8367fc485ec2e241198b14832986c7de
+          SHAS
+          (cd package && find . -type f -print0 | sort -z | xargs -0 sha256sum > ../SHA256SUMS)
+          mv SHA256SUMS package/
+          (cd package && sha256sum --check --strict SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pm030-staging-release-candidates
+          path: package/
+          if-no-files-found: error
+  rust-audit:
+    runs-on: ubuntu-latest
+    needs: package
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-staging-release-candidates
+          path: package
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Audit the exact lockfile used for the packaged Worker
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum --check --strict SHA256SUMS)
+          cargo install cargo-audit --version 0.23.0 --locked
+          mkdir evidence
+          cargo audit --file package/transport.Cargo.lock --json > evidence/rust-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-trans-rustsec
+          path: evidence/rust-audit.json
+          if-no-files-found: ignore
