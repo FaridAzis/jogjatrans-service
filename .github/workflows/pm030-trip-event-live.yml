@@ -1,47 +1,46 @@
-name: PM030 authenticated canonical event GET
-# A separate, deliberate control-file commit is required after both operators confirm provisioning and activation.
-# Adding this workflow alone does NOT trigger a run.
+name: PM030 canonical staging GET-only window
 on:
   push:
     branches: [ops/stage-contract-02-final]
-    paths: ['ops/pm030-event-live-authorization.json']
+    paths: ['ops/pm030-event-window-request.json']
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: pm030-staging-event-live
+  group: interop-02-staging
   cancel-in-progress: false
 jobs:
-  authorization:
+  evidence-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
-    outputs:
-      start: ${{ steps.window.outputs.start }}
-      end: ${{ steps.window.outputs.end }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Validate bounded approved window and coordination record
-        id: window
+      - name: Verify exact successful packaging runs and artifact identities
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import {readFileSync,appendFileSync} from 'node:fs';
-          const a=JSON.parse(readFileSync('ops/pm030-event-live-authorization.json','utf8'));
-          assert.deepEqual(Object.keys(a).sort(),['activationConfirmed','credentialsConfirmed','endUtc','mapPreservationConfirmed','scope','startUtc'].sort());
-          assert.equal(a.scope,'GET_ONLY_ISOLATED_STAGING');
-          for(const k of ['activationConfirmed','credentialsConfirmed','mapPreservationConfirmed'])assert.equal(a[k],true);
-          const utc=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().replace('.000Z','Z')===s;
-          assert.ok(utc(a.startUtc)&&utc(a.endUtc),'Exact UTC bounds required');
-          const start=Date.parse(a.startUtc),end=Date.parse(a.endUtc);
-          assert.ok(start<=Date.now()&&end-Date.now()>=120000&&end-start>0&&end-start<=7200000,'Approved window must be open, unexpired and at most two hours');
-          appendFileSync(process.env.GITHUB_OUTPUT,'start='+a.startUtc+'\nend='+a.endUtc+'\n');
+          async function get(path) {
+            const r=await fetch('https://api.github.com/repos/FaridAzis/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+            assert.equal(r.status,200);
+            return r.json();
+          }
+          for (const [repo,run,sha,id,name] of [
+            ['jogjatrans-service',46925851008,'af77c2210ba6046d083014b9434c8a3199d5bcd9',15628619813,'pm030-final-reviewed-staging-packages'],
+            ['jogjawisata-service',46921166500,'50442e84425a71079462715dd6e714895264b90f',15628180958,'wisata-staging-source']
+          ]) {
+            const r=await get(repo+'/actions/runs/'+run);
+            assert.equal(r.head_sha,sha);
+            assert.equal(r.conclusion,'success');
+            const a=await get(repo+'/actions/runs/'+run+'/artifacts');
+            assert.deepEqual(a.artifacts.filter(x=>x.name===name&&!x.expired).map(x=>x.id),[id]);
+          }
           JS
-  live-get:
-    needs: authorization
+  canonical-window:
+    needs: evidence-gate
     environment: interop-staging
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 185
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -49,18 +48,66 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check live GET only (no activation, transaction, or secret changes)
+      - name: Verify explicit owner approval
         env:
-          PM030_EVENT_GET_APPROVED: 'true'
-          EVENT_WINDOW_START_UTC: ${{ needs.authorization.outputs.start }}
-          EVENT_WINDOW_END_UTC: ${{ needs.authorization.outputs.end }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);
+          assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-reviewed-staging-packages
+          path: package
+          run-id: '46925851008'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          repository: FaridAzis/jogjawisata-service
+          name: wisata-staging-source
+          path: wisata-package
+          run-id: '46921166500'
+          github-token: ${{ github.token }}
+      - name: Verify and unpack reviewed artifacts without credentials
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum --check --strict SHA256SUMS)
+          grep -Fx 'stay 5cd4353bd4e95522d01a4eaf3cedab68a3a0399a' package/source-shas.txt
+          grep -Fx 'trans fb5fb5aceec586a171aba58b93593d859d28d231' package/source-shas.txt
+          grep -Fx 'wisata 50442e84425a71079462715dd6e714895264b90f' package/source-shas.txt
+          (cd wisata-package && sha256sum --check --strict SHA256SUMS)
+          test "$(cat wisata-package/source-sha.txt)" = 50442e84425a71079462715dd6e714895264b90f
+          unzip -q package/stay-source.zip
+          unzip -q package/trans-source.zip
+          tar -xzf package/trans-worker-build.tar.gz -C transport
+          test -f transport/build/worker/shim.mjs
+          test -f transport/build/index_bg.wasm
+          unzip -q wisata-package/wisata-staging-source.zip -d wisata
+          test -f wisata/app.py
+          node --check ops/pm030-canonical-window.mjs
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+      - name: Open only the approved canonical window, verify GET and restore closed versions
+        env:
+          PM030_JOINT_GET_WINDOW_APPROVED: 'true'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
           TRIP_EVENT_STAY_TOKEN: ${{ secrets.TRIP_EVENT_STAY_TOKEN }}
           TRIP_EVENT_TRANS_TOKEN: ${{ secrets.TRIP_EVENT_TRANS_TOKEN }}
           TRIP_EVENT_WISATA_TOKEN: ${{ secrets.TRIP_EVENT_WISATA_TOKEN }}
-        run: node ops/pm030-trip-event-check.mjs --live
+        run: node ops/pm030-canonical-window.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pm030-authenticated-event-get-redacted
-          path: pm030-trip-event-check.json
+          name: pm030-canonical-window-evidence
+          path: |
+            pm030-canonical-window.json
+            pm030-canonical-live-get.json
+            pm030-canonical-closed-get.json
           if-no-files-found: warn

@@ -1,12 +1,11 @@
 # PM030 · Jendela canonical booking event GET-only
 
-Jendela usulan 3 Desember 2026 pukul 18.00–20.00 WIB menggunakan
-`2026-12-03T11:00:00Z` sampai `2026-12-03T13:00:00Z`.
-Nilai konfigurasi staging masing-masing provider adalah
-`BOOKING_EVENT_ITINERARY_READER_START_AT=1796295600` dan
-`BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT=1796302800`.
-Status jendela saat checkpoint ini dicatat adalah **usulan**.
-Gunakan batas baru yang disetujui kedua operator bila jendela ini terlewat.
+Jendela yang dikonfirmasi bersama JogjaTrip adalah **3 Desember 2026 pukul
+19.00–21.00 WIB**, dari `2026-12-03T12:00:00Z` sampai
+`2026-12-03T14:00:00Z`. Epoch reader `1796299200` dan `1796306400`.
+Aktivasi memerlukan approval `interop-staging`. Workflow menunggu waktu mulai,
+membuka hanya canonical booking-event GET, memeriksa ketiga reader, lalu
+mengembalikan versi tertutup pada expiry atau saat pemeriksaan gagal.
 
 ## Bukti rotasi dan usulan pengganti
 
@@ -17,15 +16,7 @@ pada 3 Desember 2026, 11.26.02–11.26.32 WIB dan tiga fingerprint terkait pada
 fingerprint 3/3 cocok. Halaman pengaturan secret JogjaTrip mengembalikan 404 bagi
 akun pemeriksa. Gabungan bukti ini mengonfirmasi pembaruan dan kecocokan saat
 rollout. Bukti bahwa nilai lama yang terpapar telah diganti pada kedua sisi
-dan dicabut belum tersedia. Pemilik proyek kemudian mengonfirmasi keamanan ketiga dedicated reader. Pemeriksaan ulang dan provisioning tidak diperlukan. Aktivasi masih menunggu pencatatan waktu yang disepakati bersama JogjaTrip.
-
-Usulan pengganti **4 Desember 2026 pukul 18.00–20.00 WIB**, dengan batas
-`2026-12-04T11:00:00Z` sampai `2026-12-04T13:00:00Z` dan epoch
-`1796382000` sampai `1796389200`. Ini belum disepakati atau diterapkan.
-Setelah operator kedua sisi mengonfirmasi jendela, kelompokkan
-aktivasi tiga provider, authenticated GET dan penutupan pada satu approval
-`interop-staging` bila prosedur operator mengizinkan. Catat versi tertutup
-sebelum membuka dan pastikan yang berwenang menutup tersedia hingga expiry.
+dan dicabut belum tersedia. Pemilik proyek kemudian mengonfirmasi keamanan ketiga dedicated reader. Pemeriksaan ulang dan provisioning tidak diperlukan. Waktu yang disepakati dicatat pada request workflow; status deployment dan hasil GET dibuktikan oleh artifact setelah eksekusi.
 
 ## Sebelum pembukaan
 
@@ -39,11 +30,11 @@ sebelum membuka dan pastikan yang berwenang menutup tersedia hingga expiry.
    `BOOKING_EVENT_CANONICAL_ENABLED` dan dua batas dedicated reader. Jangan
    gunakan jalur aktivasi sync yang juga mengubah scheduler. Selama jendela,
    booking-event sync, catalog-event sync, scheduler dan flag transaksi OFF.
-4. Setelah aktivasi nyata dan terverifikasi pada tiga provider, buat catatan
-   otorisasi yang memicu workflow `pm030-trip-event-live.yml`. Artifact
-   `pm030-authenticated-event-get-redacted` mencakup autentikasi, scope,
-   schema, replay, cursor dan jumlah canonical per provider. Checker GET tidak
-   menyimpan body event.
+4. Workflow `pm030-trip-event-live.yml` memakai satu request waktu dan approval
+   untuk ketiga provider. Workflow hanya menjalankan checker setelah aktivasi.
+   Artifact `pm030-canonical-window-evidence` mencakup status aktivasi, autentikasi,
+   scope, schema, replay, cursor, jumlah canonical per provider dan penutupan.
+   Checker GET tidak menyimpan body event.
 
 ## Penutupan dan pemulihan
 
