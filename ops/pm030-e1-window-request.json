@@ -1,6 +1,7 @@
 {
   "scope": "INTERNAL_E1_ISOLATED_STAGING",
   "canonicalRun": 47094956393,
+  "canonicalRecoveryRun": 47123794788,
   "stayDates": ["2027-02-21", "2027-02-23"],
   "wisataDate": "2027-02-25"
 }
