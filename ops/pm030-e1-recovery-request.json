@@ -3,5 +3,6 @@
   "predecessorRun": 47146603530,
   "predecessorAttempt": 2,
   "evidenceGateJob": 144469344918,
-  "protectedJob": 144469344346
+  "protectedJob": 144469344346,
+  "rolledBackActivationRun": 47172432502
 }

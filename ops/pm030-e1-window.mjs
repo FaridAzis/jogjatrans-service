@@ -27,24 +27,26 @@ async function active(s){
  const v=[...(d.deployments??d)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
  assert.ok(v?.length===1&&v[0].percentage===100,'Single active staging version required');return v[0].version_id;
 }
-async function inspect(s,version,opened=false){
- assert.equal(await active(s),version,'Unexpected active version; stop without further changes');
+async function inspect(s,version,opened=false,requireActive=true){
+ if(requireActive)assert.equal(await active(s),version,'Unexpected active version; stop without further changes');
  const versionMeta=await cf('/workers/scripts/'+s.name+'/versions/'+version);
  assert.equal(versionMeta.id,version,'Version identity mismatch');
  const b=versionMeta.resources?.bindings;
  assert.ok(Array.isArray(b),'Version-specific bindings missing');
- assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db));
- assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer));
- assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)));
+ assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db),'Worker D1 binding differs');
+ assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer),'Worker service binding differs');
+ assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)),'Unexpected Worker binding type');
  const vars=Object.fromEntries(b.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]));
- assert.equal(vars.BOOKING_EVENT_SCOPE,'staging');
+ assert.equal(vars.BOOKING_EVENT_SCOPE,'staging','Worker booking event scope differs');
  for(const key of [...s.off,'BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','INTEROP_CANCEL_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','INTEROP_CROSS_TEST_APPROVED','INTEROP_LOCAL_FIXTURE_ONLY','HOTEL_ORIGIN_REVIEW_RETRY_ENABLED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED'])assert.ok(opened&&Object.hasOwn(workerOverrides(s),key)?vars[key]===workerOverrides(s)[key]:key===canonical?vars[key]==='false':vars[key]===undefined||vars[key]==='false','Unexpected staging gate: '+key);
  for(const [key,val] of Object.entries(s.urls))assert.equal(vars[key],val,'Unexpected peer URL: '+key);
  for(const [key,val] of Object.entries(vars))if(/(?:_URL|_ORIGIN)$/.test(key)&&val)assert.ok([origin(s.peer),W].includes(val),'Unexpected non-staging URL: '+key);
  const cron=await cf('/workers/scripts/'+s.name+'/schedules');assert.deepEqual(Array.isArray(cron)?cron:cron.schedules,[],'Existing staging schedules must be closed');
  const secretNames=b.filter(x=>x.type==='secret_text').map(x=>x.name).sort();
  if(s.vars){
-  same(vars,opened?{...s.vars,...workerOverrides(s)}:s.vars,'Staging plain bindings changed');
+  const expected=opened?{...s.vars,...workerOverrides(s)}:s.vars;
+  const changed=Object.keys({...expected,...vars}).filter(key=>vars[key]!==expected[key]);
+  assert.ok(changed.length===0,'Staging plain bindings changed: '+changed.filter(key=>/^[A-Z][A-Z0-9_]{0,80}$/.test(key)).sort().join(','));
   same(secretNames,s.secretNames,'Staging secret names changed');
  }
  return {vars,secretNames};
@@ -203,24 +205,43 @@ let transactionEnd;
 function requireTime(){
  assert.ok(transactionEnd-Date.now()>=15*60000,'Insufficient time remains for execution and cleanup');
 }
-async function activateWorker(s){
+async function stageWorker(s){
  await inspect(s,s.previous);
  requireTime();
- same(await workerJournal(s),s.beforeJournal,'Journal changed before activation');
- attempted.push(s);
- const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,
+ same(await workerJournal(s),s.beforeJournal,'Journal changed before upload');
+ const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,keep_vars:true,
   d1_databases:[{binding:'DB',database_name:s.name+'-demo-db',database_id:s.db}],
-  services:[{binding:s.binding,service:s.peer}],vars:{...s.vars,...workerOverrides(s)},triggers:{crons:[]}};
+  services:[{binding:s.binding,service:s.peer}],vars:{...s.vars,...workerOverrides(s)}};
  if(s.name===S)cfg.assets={directory:'./public',binding:'ASSETS',run_worker_first:true};
  const config='wrangler.pm030-e1.jsonc';
  writeFileSync(join(s.folder,config),JSON.stringify(cfg),{mode:0o600,flag:'wx'});
- await promisify(execFile)(resolve(s.folder,'node_modules/.bin/wrangler'),['deploy','--config',config,'--keep-vars','--message',label(s)],{
+ const uploaded=await promisify(execFile)(resolve(s.folder,'node_modules/.bin/wrangler'),['versions','upload','--config',config,'--message',label(s)],{
   cwd:s.folder,timeout:180000,maxBuffer:4*1024*1024,env:{PATH:process.env.PATH,HOME:process.env.HOME,CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:token},
  });
- const version=await active(s);
- assert.equal((await cf('/workers/scripts/'+s.name+'/versions/'+version)).annotations?.['workers/message'],label(s));
+ const version=uploaded.stdout.match(/(?:Worker )?Version ID:\s*([a-f0-9-]{36})/i)?.[1]
+   ?? uploaded.stdout.match(/["']version_id["']\s*:\s*["']([a-f0-9-]{36})["']/i)?.[1];
+ assert.match(version??'',/^[a-f0-9-]{36}$/,'Could not identify staged Worker version');
+ assert.equal((await cf('/workers/scripts/'+s.name+'/versions/'+version)).annotations?.['workers/message'],label(s),'Unexpected staged Worker annotation');
+ s.item.stagedVersion=version;
+ await inspect(s,version,true,false);
+ assert.equal(await active(s),s.previous,'Worker changed during upload');
+ return version;
+}
+async function activateWorker(s,version){
+ await inspect(s,s.previous);
+ await inspect(s,version,true,false);
+ requireTime();
+ same(await workerJournal(s),s.beforeJournal,'Journal changed before activation');
+ attempted.push(s);
+ await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:version,percentage:100}]});
  s.item.openedVersion=version;
  await inspect(s,version,true);
+}
+function activationDiagnostic(row,target){
+ if(row.status==='fulfilled')return {target,ok:true};
+ const message=row.reason?.message??'';
+ const known=/^(Unexpected staging gate: [A-Z_]+|Unexpected peer URL: [A-Z_]+|Staging plain bindings changed: [A-Z0-9_,]*|Worker (?:service|D1|booking event scope) differs|Version-specific bindings missing|Unexpected Worker binding type|Staging secret names changed|Existing staging schedules must be closed|Could not identify staged Worker version|Unexpected staged Worker annotation|Worker changed during upload)$/;
+ return {target,ok:false,check:known.test(message)?message:row.reason?.name==='AssertionError'?'other-assertion':'operation-failed'};
 }
 async function restoreWorker(s){
  const version=await active(s);
@@ -370,16 +391,26 @@ async function execute(){
   assert.ok(originalWisataEnv.some(row=>row.key===key&&['encrypted','sensitive','secret'].includes(row.type)));
  wisataJournalBefore=await wisataJournal();
  assert.equal(wisataJournalBefore.count,57);
+ stage='compare-prior-worker-activation';
+ const priorVersions=['aa4f86dd-f8ee-4475-aa49-d6d7cd94a8c4','8ff6bd39-8165-4dbc-bde5-f4c4f1d47aa5'];
+ const prior=await Promise.allSettled(specs.map((s,i)=>inspect(s,priorVersions[i],true,false)));
+ evidence.priorWorkerActivation=prior.map((row,i)=>activationDiagnostic(row,specs[i].name));
  stage='verify-inbox-cursors-after-closure';
  await verifyInboxCursor();
  stage='stage-reviewed-wisata-files';
  const refs=await prepareWisataFiles();
  const openedAt=Date.now();
  transactionEnd=openedAt+60*60000;
+ stage='stage-worker-versions';
+ const staged=await Promise.allSettled(specs.map(stageWorker));
+ evidence.workerStaging=staged.map((row,i)=>activationDiagnostic(row,specs[i].name));
+ assert.ok(staged.every(row=>row.status==='fulfilled'),'Worker staging checks failed before activation');
  stage='activate-isolated-e1';
- const activation=await Promise.allSettled([...specs.map(activateWorker),activateWisata(refs)]);
- evidence.activation=activation.map((row,i)=>({target:i===2?name:specs[i].name,ok:row.status==='fulfilled'}));
- assert.ok(activation.every(row=>row.status==='fulfilled'),'Activation failed');
+ const activation=await Promise.allSettled(specs.map((s,i)=>activateWorker(s,staged[i].value)));
+ evidence.activation=activation.map((row,i)=>activationDiagnostic(row,specs[i].name));
+ assert.ok(activation.every(row=>row.status==='fulfilled'),'Worker activation failed');
+ await activateWisata(refs);
+ evidence.activation.push({target:name,ok:true});
  stage='stay-e1';
  const outcomes=[];
  try{await runCase('STY',...scope.stayDates,openedAt);outcomes.push(true);}

@@ -7,17 +7,21 @@ const request = {
   predecessorRun:47146603530,
   predecessorAttempt:2,
   evidenceGateJob:144469344918,
-  protectedJob:144469344346
+  protectedJob:144469344346,
+  rolledBackActivationRun:47172432502
 };
 
 export async function verifyPredecessor(manifest, get) {
   assert.deepEqual(manifest,request);
   const runPath='/actions/runs/'+request.predecessorRun;
-  const [run,first,second,artifacts]=await Promise.all([
+  const failedPath='/actions/runs/'+request.rolledBackActivationRun;
+  const [run,first,second,artifacts,failedActivation,failedArtifacts]=await Promise.all([
     get(runPath),
     get(runPath+'/attempts/1/jobs'),
     get(runPath+'/attempts/'+request.predecessorAttempt+'/jobs'),
-    get(runPath+'/artifacts')
+    get(runPath+'/artifacts'),
+    get(failedPath),
+    get(failedPath+'/artifacts')
   ]);
   assert.equal(run.head_sha,'9863cf28a6ddea0dcb705fb8847dc6b3e2519c19');
   assert.equal(run.head_branch,'ops/stage-contract-02-final');
@@ -39,6 +43,10 @@ export async function verifyPredecessor(manifest, get) {
     assert.ok(gate.steps.some(step=>step.name===name&&step.conclusion==='success'));
   }
   assert.deepEqual(artifacts.artifacts,[],'Unexpected evidence from a prior transaction job');
+  assert.equal(failedActivation.head_sha,'30fe631c5c00ba796d09bbfd5dab601cf98931f1');
+  assert.equal(failedActivation.conclusion,'failure');
+  assert.ok(failedArtifacts.artifacts.some(entry=>entry.id===15757908667&&
+    entry.name==='pm030-e1-staging-evidence'&&!entry.expired),'Missing prior activation and rollback evidence');
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
