@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
-import {readWisataRecovery} from './pm030-sync-inbox-observer.mjs';
+import {verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 
 const hosts={
   hotel:'https://jogjastay-interop-02.jogjawisata.workers.dev',
@@ -338,13 +338,10 @@ async function proveStagingIsolation(run,wisataRecovery){
   const names=['jogjastay-interop-02','jogjatrans-interop-02'];
   for(const name of names){
     const root='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/'+name;
-    const [configuration,schedules,deployed]=await Promise.all([
-      get(root+'/settings',cloudflare),get(root+'/schedules',cloudflare),get(root+'/deployments',cloudflare),
+    const [schedules,deployed]=await Promise.all([
+      get(root+'/schedules',cloudflare),get(root+'/deployments',cloudflare),
     ]);
-    assert.ok(configuration.success&&schedules.success&&deployed.success);
-    const variables=Object.fromEntries(configuration.result.bindings.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text]));
-    assert.equal(variables.BOOKING_EVENT_SCOPE,'staging');
-    for(const flag of eventFlags)assert.equal(variables[flag],'false');
+    assert.ok(schedules.success&&deployed.success);
     assert.deepEqual(Array.isArray(schedules.result)?schedules.result:schedules.result.schedules,[]);
     const latest=[...(deployed.result.deployments??deployed.result)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0];
     assert.equal(latest.versions.length,1);
@@ -354,6 +351,10 @@ async function proveStagingIsolation(run,wisataRecovery){
     assert.match(expected??'',/^[a-f0-9-]{36}$/);
     assert.equal(id,expected);
     const version=await get(root+'/versions/'+id,cloudflare);
+    assert.ok(version.success&&version.result.id===id&&Array.isArray(version.result.resources?.bindings));
+    const variables=Object.fromEntries(version.result.resources.bindings.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text]));
+    assert.equal(variables.BOOKING_EVENT_SCOPE,'staging');
+    for(const flag of eventFlags)assert.equal(variables[flag],'false');
     const sha=name===names[0]?'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a':'fb5fb5aceec586a171aba58b93593d859d28d231';
     assert.equal(version.result.annotations?.['workers/message'],'PM030 acceptance staging '+sha+' '+run);
   }
@@ -411,7 +412,7 @@ async function main(){
     const name='PM030-'+provider+'-'+scenario+'-'+run+(e6?'':'-'+randomBytes(4).toString('hex'));
     const context={stay,wisata,date,nextDate,identity:{name,email:name.toLowerCase()+'@example.test'},evidence:report,
       beforePayment:()=>assert.ok(end-Date.now()>=(e6?15:10)*60000,'Insufficient time for recovery and cancellation'),
-      ...(e6?{recovery:(initial,read,id)=>observeWisataRecovery(initial,read,()=>readWisataRecovery(id),
+      ...(e6?{recovery:(initial,read,id)=>observeWisataRecovery(initial,read,()=>verifyWisataRecoveryQueue(id),
         deadline=>Date.now()<Math.min(deadline,end-5*60000))}:{})};
     report.result='STARTED';
     await (provider==='STY'?runStay(context):runWisata(context));

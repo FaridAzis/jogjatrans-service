@@ -14,6 +14,7 @@ const catalogInbox="SELECT sequence,json_extract(payload,'$.eventId') AS eventId
 const catalogLatest="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox ORDER BY sequence DESC LIMIT 20";
 const catalogBySequence="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND sequence>=? AND sequence<=? ORDER BY sequence LIMIT 1001";
 const catalogOutboxIdentity="SELECT sequence,event_type AS type,occurred_at AS committedAt,resource_id AS resourceId FROM catalog_event_outbox WHERE sequence=?";
+const catalogFixtureRange="SELECT sequence,event_type AS type,occurred_at AS committedAt,resource_id AS resourceId FROM catalog_event_outbox WHERE resource_id=? AND sequence>? AND julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 2";
 const wisataRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM basket_recovery WHERE booking_code=?";
 const syncTelemetrySql="SELECT provider, failures, next_attempt_ms AS nextAttemptMs, last_attempt_ms AS lastAttemptMs, last_success_ms AS lastSuccessMs, sync_state AS syncState FROM booking_event_sync_state WHERE scope='staging' AND provider=?";
 const stayRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM hotel_origin_recovery WHERE booking_id=?";
@@ -21,7 +22,7 @@ const transRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,d
 const otherStayRecoverySql="SELECT COUNT(*) AS n FROM hotel_origin_recovery WHERE state='pending' AND booking_id<>?";
 const otherTransRecoverySql="SELECT COUNT(*) AS n FROM rental_origin_recovery WHERE state='pending' AND booking_id<>?";
 const otherWisataRecoverySql="SELECT COUNT(*) AS n FROM basket_recovery WHERE state='pending' AND booking_code<>?";
-const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql]);
+const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,catalogFixtureRange,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -294,6 +295,39 @@ async function catalogBaseline(file){
  if(!report.complete)process.exitCode=1;
 }
 
+const catalogResource={STY:'R0802',TRN:'SCOOPY',WIS:'66'};
+
+export async function prepareCatalogFixtureManifest(approval,read,now=Date.now()){
+ const {startUtc,endUtc,scope,after}=approval;
+ const start=Date.parse(startUtc),end=Date.parse(endUtc);
+ assert.equal(scope,'INTERNAL_CATALOG_SYNTHETIC_HTTPS');
+ assert.ok(iso(startUtc)&&iso(endUtc)&&start<=now&&end-now>=120000&&end-start<=7200000);
+ assert.deepEqual(Object.keys(after).sort(),Object.keys(catalogResource).sort());
+ const entries=await Promise.all(Object.entries(catalogResource).map(async ([code,resourceId])=>{
+  const cursor=after[code];
+  assert.ok(Number.isSafeInteger(cursor)&&cursor>=0,'Expected pre-fixture cursor for '+code);
+  const rows=await read(code,resourceId,cursor,startUtc,endUtc);
+  assert.equal(rows.length,1,'Expected exactly one approved fixture outbox event for '+code);
+  const row=rows[0];
+  assert.equal(row.resourceId,resourceId);
+  return [code,{after:cursor,sequence:row.sequence,eventId:providers[code]+':catalog:'+row.sequence,
+   resourceId,type:row.type,occurredAt:new Date(utcMillis(row.committedAt)).toISOString()}];
+ }));
+ const manifest={startUtc,endUtc,scope,fixtures:Object.fromEntries(entries)};
+ approvedFixtures(manifest,start,end);
+ return manifest;
+}
+
+async function writeCatalogFixtureManifest(file,authorization){
+ assert.equal(process.env.PM030_CATALOG_INBOX_APPROVED,'true','Operator authorization required');
+ const approval=JSON.parse(readFileSync(authorization,'utf8'));
+ const manifest=await prepareCatalogFixtureManifest(approval,async (code,...args)=>{
+  const read=await (code==='WIS'?wisataReader():d1Reader(code));
+  return read(catalogFixtureRange,args);
+ });
+ writeFileSync(file,JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o600});
+}
+
 async function catalogExactFixtures(file,manifest){
  assert.equal(process.env.PM030_CATALOG_INBOX_APPROVED,'true');
  const request=JSON.parse(readFileSync(manifest,'utf8'));
@@ -329,11 +363,13 @@ if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
  const readCatalog=args[0]==='--catalog';
  const catalogSample=args[0]==='--catalog-baseline';
  const catalogFixture=args[0]==='--catalog-fixtures';
+ const catalogPrepare=args[0]==='--prepare-catalog-fixtures';
  const bookingSample=args[0]==='--booking-baseline';
- const [file,auth]=readCatalog||catalogSample||bookingSample||catalogFixture?args.slice(1):args;
- assert.ok(file&&(catalogSample||bookingSample||auth),'Usage: node pm030-sync-inbox-observer.mjs [--catalog|--catalog-baseline|--catalog-fixtures|--booking-baseline] evidence-file [approved-window.json]');
+ const [file,auth]=readCatalog||catalogSample||bookingSample||catalogFixture||catalogPrepare?args.slice(1):args;
+ assert.ok(file&&(catalogSample||bookingSample||auth),'Usage: node pm030-sync-inbox-observer.mjs [--catalog|--catalog-baseline|--catalog-fixtures|--prepare-catalog-fixtures|--booking-baseline] evidence-file [approved-window.json]');
  if(catalogSample)await catalogBaseline(file);
  else if(catalogFixture)await catalogExactFixtures(file,auth);
+ else if(catalogPrepare)await writeCatalogFixtureManifest(file,auth);
  else if(bookingSample)await bookingBaseline(file);
  else await (readCatalog?catalog(file,auth):tick(file,auth));
 }

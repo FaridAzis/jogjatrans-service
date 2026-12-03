@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import {observeScheduledRecovery} from './pm030-staging-e1.mjs';
+
+// The protected rollout owns booking creation, deployment and cleanup of any
+// unpaid fixture. This lifecycle only settles the approved, pre-armed booking.
+export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,
+ readRecovery,beforeDeadline,evidence}) {
+ const {id,date,endDate,vehicleId,roomStock,rentalStock,ticketStock}=fixture;
+ assert.match(id,/^RT-[A-F0-9]{10}$/);
+ assert.match(run,/^\d{1,20}$/);
+ assert.match(bookingToken,/^[A-Za-z0-9_-]{16,256}$/);
+ assert.ok(['HONDA_VARIO_125','NMAX','SCOOPY'].includes(vehicleId));
+ assert.match(date,/^\d{4}-\d{2}-\d{2}$/);
+ assert.match(endDate,/^\d{4}-\d{2}-\d{2}$/);
+ assert.ok(endDate>date&&[roomStock,rentalStock,ticketStock].every(n=>Number.isSafeInteger(n)&&n>0));
+ assert.equal(ticketStock,1);
+
+ const root='/rentals/bookings/'+id;
+ const auth={'X-Booking-Token':bookingToken};
+ const send=(suffix,body)=>trans(root+suffix,{method:'POST',headers:auth,body});
+ const read=(suffix='')=>trans(root+suffix,{headers:auth});
+ const booking=await read();
+ assert.equal(booking.bookingId,id);
+ assert.equal(booking.customerName,'PM030-TRN-E6-'+run);
+ assert.equal(booking.vehicleId,vehicleId);
+ assert.equal(booking.startDate,date);
+ assert.equal(booking.endDate,endDate);
+ const primary=booking.totalPrice;
+ assert.ok(Number.isSafeInteger(primary)&&primary>0);
+ assert.equal((await read('/origin-checkout')).status,'NONE');
+
+ async function stock(delta){
+  const fleet='/rentals/vehicles?'+new URLSearchParams({startDate:date,endDate,type:'motor',withDriver:'false'});
+  const rooms='/rooms?'+new URLSearchParams({checkIn:date,checkOut:endDate});
+  const ticket='/destinations/66/availability?'+new URLSearchParams({date,qty:'1'});
+  const [vehicles,hotel,quota]=await Promise.all([trans(fleet),stay(rooms),wisata(ticket)]);
+  assert.equal(vehicles.vehicles.find(row=>row.id===vehicleId)?.unitsAvailable??0,rentalStock-delta);
+  assert.equal(hotel.find(row=>row.roomId==='R0802')?.unitsAvailable,roomStock-delta);
+  assert.equal(quota.remaining,ticketStock-delta);
+ }
+
+ const choices=[];
+ for(const [provider,resourceId,last] of [['hotel','R0802',endDate],['wisata','66',date]]){
+  const {offers}=await send('/options',{provider,directAction:'offers',region:'Sleman',startDate:date,endDate:last,quantity:1});
+  const choice=offers.filter(row=>row.resourceId===resourceId);
+  assert.equal(choice.length,1,'One approved offer required per provider');
+  assert.ok(typeof choice[0].offerKey==='string'&&Number.isSafeInteger(choice[0].totalPrice)&&choice[0].totalPrice>0);
+  choices.push({provider,offerKey:choice[0].offerKey,expectedTotalPrice:choice[0].totalPrice});
+ }
+ const payload={method:'simulated_prepaid',consent:true,email:'pm030-trn-e6-'+run+'@example.test',addons:choices};
+ const checkout=()=>send('/origin-checkout',payload);
+ const readStatus=()=>read('/origin-checkout');
+ const reference='PAY-TRN-'+id;
+ const expected=primary+choices.reduce((sum,item)=>sum+item.expectedTotalPrice,0);
+ const cancel=()=>send('/origin-cancel-all',{consent:true,cancelAll:true});
+ Object.assign(evidence,{bookingId:id,correlationId:reference.slice(4),result:'STARTED'});
+ try{
+  assert.ok(beforeDeadline(Number.MAX_SAFE_INTEGER),'Insufficient time to settle the synthetic rental');
+  const initial=await checkout();
+  assert.equal(initial.status,'UNKNOWN');
+  assert.equal(initial.order?.paymentReference,reference);
+  assert.equal(initial.order.totalPrice,expected);
+  assert.equal(initial.addons.find(line=>line.provider==='hotel')?.state,'CONFIRMED');
+  await stock(1);
+  const replay=await checkout();
+  assert.equal(replay.order?.paymentReference,reference);
+  assert.deepEqual(replay.addons.map(line=>line.itemId),initial.addons.map(line=>line.itemId));
+  const {view,attempts}=await observeScheduledRecovery({initial,read:readStatus,
+   state:()=>readRecovery(id),beforeDeadline,expectedUnknownPeer:'wisata'});
+  assert.equal(view.order.allocatedTotal,expected);
+  assert.deepEqual(view.addons.map(line=>[line.provider,line.totalPrice]).sort(),
+   choices.map(choice=>[choice.provider,choice.expectedTotalPrice]).sort());
+  assert.ok(view.addons.every(line=>line.voucherCode));
+  assert.equal(new Set(view.addons.map(line=>line.voucherCode)).size,2);
+  const refunded=await cancel();
+  assert.equal(refunded.status,'CANCELLED');
+  assert.equal(refunded.order.primaryCancellation.refundAmount,Math.floor(primary*90/100));
+  assert.equal(refunded.order.refundedTotal,Math.floor(primary*90/100)+expected-primary);
+  assert.ok(refunded.addons.every(line=>line.state==='CANCELLED'&&line.refund?.amount===line.totalPrice));
+  assert.deepEqual(await cancel(),refunded);
+  await stock(0);
+  Object.assign(evidence,{result:'PASS_TRN_E6_HTTP_FLOW',scheduledRecoveryAttempts:attempts,restored:true});
+ }catch(error){
+  // Do not retry payment or release an ambiguous provider hold. Preserve its
+  // journal for the protected workflow's owned recovery and rollback.
+  evidence.result='FAIL_TRN_E6_HTTP_FLOW';
+  evidence.requiresOwnedRecovery=true;
+  throw error;
+ }
+ return evidence;
+}
