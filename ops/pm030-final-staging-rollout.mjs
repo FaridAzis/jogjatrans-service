@@ -7,7 +7,7 @@ import {resolve,join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 const specs=[
  {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',priorSha:'79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a',previous:'749563ab-3b93-4855-8260-055f102c9960',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
  {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'fb5fb5aceec586a171aba58b93593d859d28d231',priorSha:'3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0',previous:'2b452d16-e6fe-4194-a306-d2137e8bf562',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED','INTEROP_CROSS_TEST_APPROVED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED','INTEROP_LOCAL_FIXTURE_ONLY']}
@@ -76,10 +76,13 @@ async function verifyProject(){
  const {envs}=await api('/v10/projects/'+project+'/env?decrypt=false');
  assert.ok(Array.isArray(envs));const selected=envs.filter(x=>x.target?.includes('production'));
  const plain=key=>{const a=selected.filter(x=>x.key===key);assert.equal(a.length,1,'Missing or ambiguous setting '+key);assert.equal(a[0].type,'plain');return a[0].value;};
- const required={...windowVars,WISATA_STAGING_ONLY:'true',TURSO_DATABASE_URL:'libsql://jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io',HOTEL_API_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',TRANSPORT_API_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',ADDON_HOTEL_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',ADDON_TRANSPORT_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',BOOKING_EVENT_SCOPE:'staging',BOOKING_EVENT_STAGING_DIAGNOSTICS:'false',ADDON_ENABLED:'false',INTEROP_CANCEL_ENABLED:'false',BASKET_CANCEL_ENABLED:'false',BASKET_REVIEW_RETRY_ENABLED:'false',INTEROP_CORRELATION_ENABLED:'false',BOOKING_EVENT_CANONICAL_ENABLED:'false',BOOKING_EVENT_SYNC_ENABLED:'false',CATALOG_EVENT_SYNC_ENABLED:'false',BASKET_RECOVERY_ENABLED:'false'};
+ const required={WISATA_STAGING_ONLY:'true',TURSO_DATABASE_URL:'libsql://jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io',HOTEL_API_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',TRANSPORT_API_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',ADDON_HOTEL_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',ADDON_TRANSPORT_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',BOOKING_EVENT_SCOPE:'staging',BOOKING_EVENT_STAGING_DIAGNOSTICS:'false',ADDON_ENABLED:'false',INTEROP_CANCEL_ENABLED:'false',BASKET_CANCEL_ENABLED:'false',BASKET_REVIEW_RETRY_ENABLED:'false',INTEROP_CORRELATION_ENABLED:'false',BOOKING_EVENT_CANONICAL_ENABLED:'false',BOOKING_EVENT_SYNC_ENABLED:'false',CATALOG_EVENT_SYNC_ENABLED:'false',BASKET_RECOVERY_ENABLED:'false'};
  for(const [key,value] of Object.entries(required))assert.ok(plain(key)===value,'Unexpected staging setting '+key);
  for(const key of ['TURSO_AUTH_TOKEN','SECRET_KEY','INTEROP_OFFER_SIGNING_KEY','PARTNER_KEYS','BOOKING_EVENT_FEED_KEYS'])assert.ok(selected.some(x=>x.key===key&&['encrypted','sensitive','secret'].includes(x.type)),'Missing existing protected binding '+key);
  for(const item of selected.filter(x=>/STAGING_E[46]|FAILPOINT|WEBHOOK_URLS/.test(x.key)))assert.ok(item.type==='plain'&&['','false'].includes(item.value),'Unexpected fault or webhook setting '+item.key);
+ const windows=selected.filter(x=>windowKeys.includes(x.key));
+ assert.ok(windows.length===0||(windows.length===2&&windows.every(x=>x.type==='plain')),'Unexpected reader window settings');
+ verifyInactiveWindow(obj(windows));
  return selected;
 }
 function files(dir,base=''){
@@ -92,12 +95,13 @@ function files(dir,base=''){
 
 
 const reader='BOOKING_EVENT_ITINERARY_READER_TOKEN';
-const windowVars={BOOKING_EVENT_ITINERARY_READER_START_AT:'1796230800',BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT:'1796238000'};
+const windowKeys=['BOOKING_EVENT_ITINERARY_READER_START_AT','BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT'];
 const bookingExpiry=String(Date.parse('2026-12-03T05:54:37Z')/1000);
 const envPath='/v10/projects/'+project+'/env';
 const tursoHost='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
 const journalSql='SELECT COUNT(*) AS n, COALESCE(MAX(sequence),0) AS upper FROM canonical_booking_event_outbox';
 const readerSecrets=['TRIP_EVENT_STAY_TOKEN','TRIP_EVENT_TRANS_TOKEN','TRIP_EVENT_WISATA_TOKEN'];
+const readerFingerprints=['TRIP_EVENT_STAY_SHA256','TRIP_EVENT_TRANS_SHA256','TRIP_EVENT_WISATA_SHA256'];
 const bookingFingerprints=['TRIP_STAY_SHA256','TRIP_TRANS_SHA256','TRIP_WISATA_SHA256'];
 const run=process.env.GITHUB_RUN_ID;
 const sha256=value=>createHash('sha256').update(value).digest('hex');
@@ -108,10 +112,17 @@ const obj=rows=>Object.fromEntries(rows.map(v=>[v.key,v.value]));
 const snapshot=rows=>rows.filter(v=>v.key!==reader).map(v=>[v.id,v.key,v.type,v.target,v.updatedAt]).sort((a,b)=>a[0].localeCompare(b[0]));
 let stage='protected-inputs',wisataRequest=false,wisataId,secretId,originalWisataEnv;
 const attempted=[];
-const protectedSettings=['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN','VERCEL_STAGING_TOKEN','TURSO_STAGING_AUTH_TOKEN',...readerSecrets,...bookingFingerprints];
+const protectedSettings=['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN','VERCEL_STAGING_TOKEN','TURSO_STAGING_AUTH_TOKEN',...readerSecrets,...readerFingerprints,...bookingFingerprints];
 async function probe(base,path,headers={}){
  const r=await fetch(base+path,{redirect:'error',signal:AbortSignal.timeout(30000),cache:'no-store',headers:{Accept:'application/json',...headers}});
  return {status:r.status,body:await r.json()};
+}
+// A closed rollout preserves the current bindings. Scheduling a future window is a separate operation.
+function verifyInactiveWindow(vars){
+ const [start,end]=windowKeys.map(key=>vars[key]);
+ if(start===undefined&&end===undefined)return;
+ assert.ok([start,end].every(value=>/^\d{10}$/.test(value))&&Number(start)<Number(end)&&Number(end)*1000<=Date.now(),
+  'A configured reader window has not ended or is invalid');
 }
 function verifyBookingPair(vars,hash){
  assert.ok(vars.TRIP_STAGING_READONLY_SHA256===hash&&vars.TRIP_STAGING_READONLY_EXPIRES_AT===bookingExpiry,'Existing booking GET-only configuration differs');
@@ -151,7 +162,12 @@ async function checkRuntime(base,tok){
  assert.equal(home.headers.get('x-content-type-options'),'nosniff');
  assert.equal(home.headers.get('x-frame-options'),'DENY');
  await home.body?.cancel();
- const feed=await probe(base,'/api/v1/interop/booking-events?after=0&limit=2',{Authorization:'Bearer '+tok});
+ const feedPath='/api/v1/interop/booking-events?after=0&limit=2';
+ const anonymous=await probe(base,feedPath);
+ assert.equal(anonymous.status,401,'Anonymous feed request was not rejected');
+ const wrong=await probe(base,feedPath,{Authorization:'Bearer '+randomBytes(32).toString('hex')});
+ assert.equal(wrong.status,401,'Unrecognized reader credential was not rejected');
+ const feed=await probe(base,feedPath,{Authorization:'Bearer '+tok});
  assert.equal(feed.status,401,'Dedicated reader unexpectedly works while canonical is closed');
  const caps=await probe(base,'/api/v1/interop/capabilities',{Authorization:'Bearer '+tok});
  assert.equal(caps.status,401,'Dedicated reader accepted outside its scope');
@@ -211,17 +227,15 @@ try{
  assert.match(run??'',/^\d+$/);
  evidence.missingSettings=protectedSettings.filter(k=>!process.env[k]);
  assert.equal(evidence.missingSettings.length,0,'Missing protected staging setting');
- assert.ok(Date.now()<Number(windowVars.BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT)*1000-15*60_000,'Insufficient time in agreed window');
  const secrets=readerSecrets.map(k=>process.env[k]??'');
  const fingerprints=bookingFingerprints.map(k=>process.env[k]??'');
  assert.ok([...secrets,...fingerprints].every(x=>/^[a-f0-9]{64}$/.test(x))&&new Set([...secrets,...fingerprints]).size===6,'Missing, malformed or repeated protected credential');
  const digests=secrets.map(sha256);
  assert.ok(digests.every(h=>!fingerprints.includes(h)),'Dedicated reader must differ from the existing booking credential');
- // An independently shared dedicated digest, when supplied, is stronger than recording a fingerprint of the protected input.
- evidence.readerFingerprintChecks=secrets.map((_,i)=>{
-  const expected=process.env[readerSecrets[i].replace('_TOKEN','_SHA256')];
-  if(expected)assert.ok(/^[a-f0-9]{64}$/.test(expected)&&expected===digests[i],'Dedicated reader fingerprint mismatch');
-  return {provider:['stay','trans','wisata'][i],fingerprintPrefix:digests[i].slice(0,12),independentMatch:expected?true:null};
+ evidence.readerFingerprintChecks=readerFingerprints.map((key,i)=>{
+  const expected=process.env[key];
+  assert.ok(/^[a-f0-9]{64}$/.test(expected)&&expected===digests[i],'Dedicated reader fingerprint mismatch');
+  return {provider:['stay','trans','wisata'][i],independentMatch:true};
  });
  stage='preflight-wisata';
  const env=await verifyProject();
@@ -240,7 +254,8 @@ try{
   Object.assign(s,await inspect(s,s.previous));
   assert.ok(s.secretNames.includes('BOOKING_EVENT_FEED_KEYS')&&!s.secretNames.includes(reader),'Existing reader configuration requires operator reconciliation');
   verifyBookingPair(s.vars,fingerprints[i]);
-  s.targetVars={...s.vars,...windowVars,BOOKING_EVENT_CANONICAL_ENABLED:'false'};
+  verifyInactiveWindow(s.vars);
+  s.targetVars={...s.vars,BOOKING_EVENT_CANONICAL_ENABLED:'false'};
   s.before=await counts(s);s.journalBefore=await workerJournal(s);
   s.item={worker:s.name,candidate:s.sha,previousVersion:s.previous,countsBefore:s.before,journalBefore:s.journalBefore};
   evidence.providers.push(s.item);
@@ -312,9 +327,10 @@ try{
  await alias(wisataId,sha);
  evidence.wisata.journalAfter=await wisataJournal();
  same(evidence.wisata.journalAfter,journalBefore,'Wisata journal parity failed');
- evidence.window=windowVars;
+ evidence.activationWindow='PENDING_JOINT_APPROVAL';
  evidence.expiresAt=new Date(Number(bookingExpiry)*1000).toISOString();
  evidence.fingerprintsConfigured=true;
+ evidence.bookingReadOnlyExpired=Date.now()>=Number(bookingExpiry)*1000;
  evidence.canonicalActive=false;
  evidence.authenticatedCanonicalGET='PENDING_WINDOW_ACTIVATION_AND_VERIFICATION';
  evidence.result='PASS_FINAL_STAGING_CLOSED';
