@@ -60,29 +60,71 @@ const priorWisataSha='e92f389068f1ff1e229451b00fe1cff13e1e9b45';
 const vercelToken=process.env.VERCEL_STAGING_TOKEN;
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function api(path,opts={}){
+let vercelCheck;
+const vercelErrorCodes=new Set(['forbidden','unauthorized','not_found','project_not_found','team_not_found','rate_limited','invalid_token','token_expired','bad_request']);
+async function api(path,{operation,...opts}={}){
  const url=new URL(path,'https://api.vercel.com');
  assert.equal(url.origin,'https://api.vercel.com');url.searchParams.set('teamId',team);
- const r=await fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+vercelToken,Accept:'application/json',...opts.headers}});
- assert.ok(r.ok,'Vercel API HTTP '+r.status+' '+url.pathname);const raw=await r.text();return raw?JSON.parse(raw):{};
+ const check={check:operation??'other-vercel-request',method:opts.method??'GET'};
+ vercelCheck=check;
+ if(process.env.PM030_PREFLIGHT_ONLY==='true')assert.equal(check.method,'GET','Read-only Vercel preflight');
+ let r;
+ try{
+  r=await fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+vercelToken,Accept:'application/json',...opts.headers}});
+ }catch(error){
+  check.kind=['TimeoutError','AbortError'].includes(error?.name)?'timeout':'transport-or-redirect';
+  throw Error('Vercel request did not complete');
+ }
+ check.httpStatus=r.status;
+ let data;
+ try{
+  const raw=await r.text();
+  data=raw?JSON.parse(raw):{};
+ }catch{
+  check.kind=r.ok?'invalid-response':'http';
+  throw Error('Vercel response did not contain expected JSON');
+ }
+ if(!r.ok){
+  check.kind='http';
+  const code=data?.error?.code;
+  if(vercelErrorCodes.has(code))check.apiCode=code;
+  throw Error('Vercel request rejected');
+ }
+ return data;
 }
-async function getDeployment(id){return api('/v13/deployments/'+encodeURIComponent(id));}
+function verifyVercel(check,passed,setting){
+ vercelCheck={check,kind:'assertion',...(setting?{setting}:{})};
+ assert.ok(passed,'Vercel project validation failed');
+}
+async function getDeployment(id){return api('/v13/deployments/'+encodeURIComponent(id),{operation:'deployment'});}
 async function verifyProject(){
- const p=await api('/v9/projects/'+project);
- assert.equal(p.id,project);assert.equal(p.name,name);assert.equal(p.accountId,team);
- const d=await api('/v9/projects/'+project+'/domains');
- assert.ok(Array.isArray(d.domains)&&d.domains.some(x=>x.name===host));
- assert.ok(d.domains.every(x=>x.name===host||(x.name.startsWith(name+'-')&&x.name.endsWith('.vercel.app'))),'Unexpected public domain; stop');
- const {envs}=await api('/v10/projects/'+project+'/env?decrypt=false');
- assert.ok(Array.isArray(envs));const selected=envs.filter(x=>x.target?.includes('production'));
- const plain=key=>{const a=selected.filter(x=>x.key===key);assert.equal(a.length,1,'Missing or ambiguous setting '+key);assert.equal(a[0].type,'plain');return a[0].value;};
+ const p=await api('/v9/projects/'+project,{operation:'project'});
+ verifyVercel('project-id',p?.id===project);
+ verifyVercel('project-name',p?.name===name);
+ verifyVercel('project-team',p?.accountId===team);
+ const d=await api('/v9/projects/'+project+'/domains',{operation:'domains'});
+ verifyVercel('domains-shape',Array.isArray(d?.domains)&&!d.pagination?.next);
+ verifyVercel('staging-domain',d.domains.some(x=>x.name===host));
+ verifyVercel('allowed-domains',d.domains.every(x=>typeof x.name==='string'&&(x.name===host||(x.name.startsWith(name+'-')&&x.name.endsWith('.vercel.app')))));
+ const env=await api('/v10/projects/'+project+'/env?decrypt=false',{operation:'environment-metadata'});
+ verifyVercel('environment-shape',Array.isArray(env?.envs));
+ const selected=env.envs.filter(x=>x.target?.includes('production'));
+ evidence.wisataEnvironmentVisibility={stagingTargetRows:selected.length,
+  hiddenRows:Number.isSafeInteger(env.hiddenProductionEnvCount)?env.hiddenProductionEnvCount:null};
  const required={WISATA_STAGING_ONLY:'true',TURSO_DATABASE_URL:'libsql://jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io',HOTEL_API_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',TRANSPORT_API_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',ADDON_HOTEL_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',ADDON_TRANSPORT_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',BOOKING_EVENT_SCOPE:'staging',BOOKING_EVENT_STAGING_DIAGNOSTICS:'false',ADDON_ENABLED:'false',INTEROP_CANCEL_ENABLED:'false',BASKET_CANCEL_ENABLED:'false',BASKET_REVIEW_RETRY_ENABLED:'false',INTEROP_CORRELATION_ENABLED:'false',BOOKING_EVENT_CANONICAL_ENABLED:'false',BOOKING_EVENT_SYNC_ENABLED:'false',CATALOG_EVENT_SYNC_ENABLED:'false',BASKET_RECOVERY_ENABLED:'false'};
- for(const [key,value] of Object.entries(required))assert.ok(plain(key)===value,'Unexpected staging setting '+key);
- for(const key of ['TURSO_AUTH_TOKEN','SECRET_KEY','INTEROP_OFFER_SIGNING_KEY','PARTNER_KEYS','BOOKING_EVENT_FEED_KEYS'])assert.ok(selected.some(x=>x.key===key&&['encrypted','sensitive','secret'].includes(x.type)),'Missing existing protected binding '+key);
- for(const item of selected.filter(x=>/STAGING_E[46]|FAILPOINT|WEBHOOK_URLS/.test(x.key)))assert.ok(item.type==='plain'&&['','false'].includes(item.value),'Unexpected fault or webhook setting '+item.key);
+ for(const [key,value] of Object.entries(required)){
+  const rows=selected.filter(x=>x.key===key);
+  verifyVercel('configuration-count',rows.length===1,key);
+  verifyVercel('configuration-type',rows[0].type==='plain',key);
+  verifyVercel('configuration-value',rows[0].value===value,key);
+ }
+ for(const key of ['TURSO_AUTH_TOKEN','SECRET_KEY','INTEROP_OFFER_SIGNING_KEY','PARTNER_KEYS','BOOKING_EVENT_FEED_KEYS'])verifyVercel('protected-binding',selected.some(x=>x.key===key&&['encrypted','sensitive','secret'].includes(x.type)),key);
+ for(const item of selected.filter(x=>/STAGING_E[46]|FAILPOINT|WEBHOOK_URLS/.test(x.key)))verifyVercel('fault-and-webhook-flags',item.type==='plain'&&['','false'].includes(item.value));
  const windows=selected.filter(x=>windowKeys.includes(x.key));
- assert.ok(windows.length===0||(windows.length===2&&windows.every(x=>x.type==='plain')),'Unexpected reader window settings');
+ verifyVercel('reader-window-shape',windows.length===0||(windows.length===2&&windows.every(x=>x.type==='plain')));
+ vercelCheck={check:'inactive-reader-window',kind:'assertion'};
  verifyInactiveWindow(obj(windows));
+ vercelCheck=undefined;
  return selected;
 }
 function files(dir,base=''){
@@ -229,7 +271,7 @@ async function rollbackWorker(s){
  await inspect(s,s.previous);
  same(await workerJournal(s),s.journalBefore,'Journal parity failed after rollback');
 }
-try{
+async function rollout(){
  assert.match(run??'',/^\d+$/);
  evidence.missingSettings=protectedSettings.filter(k=>!process.env[k]);
  assert.equal(evidence.missingSettings.length,0,'Missing protected staging setting');
@@ -271,6 +313,10 @@ try{
   evidence.providers.push(s.item);
  }
  assert.equal(specs[1].vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
+ if(process.env.PM030_PREFLIGHT_ONLY==='true'){
+  evidence.result='PASS_STAGING_READ_ONLY_PREFLIGHT';
+  return;
+ }
  stage='upload-wisata-source';
  const entries=files('wisata'),refs=[];
  assert.ok(entries.some(f=>f.file==='app.py')&&entries.some(f=>f.file==='public/index.html'));
@@ -344,8 +390,12 @@ try{
  evidence.canonicalActive=false;
  evidence.authenticatedCanonicalGET='PENDING_WINDOW_ACTIVATION_AND_VERIFICATION';
  evidence.result='PASS_FINAL_STAGING_CLOSED';
+}
+try{
+ await rollout();
 }catch{
  evidence.result='FAIL_FINAL_STAGING_CLOSED';evidence.failedStage=stage;evidence.rollback=[];
+ if(stage==='preflight-wisata-project-settings'&&vercelCheck)evidence.vercelDiagnostic=vercelCheck;
  for(const s of attempted.reverse()){
   try{await rollbackWorker(s);evidence.rollback.push({provider:s.name,status:'verified-prior-version'});}
   catch{evidence.rollback.push({provider:s.name,status:'manual-review-required'});}
@@ -357,5 +407,5 @@ try{
  process.exitCode=1;
 }finally{
  writeFileSync('pm030-final-staging-rollout.json',JSON.stringify(evidence,null,2)+'\n');
- console.log(JSON.stringify({result:evidence.result,failedStage:evidence.failedStage,rollback:evidence.rollback}));
+ console.log(JSON.stringify({result:evidence.result,failedStage:evidence.failedStage,vercelDiagnostic:evidence.vercelDiagnostic,rollback:evidence.rollback}));
 }

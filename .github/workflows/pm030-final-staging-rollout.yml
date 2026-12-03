@@ -39,6 +39,9 @@ jobs:
   deploy-closed:
     needs: evidence-gate
     environment: interop-staging
+    env:
+      # This run inspects the protected runner credential and performs read-only checks only.
+      PM030_PREFLIGHT_ONLY: 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -60,12 +63,14 @@ jobs:
           assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
           JS
       - uses: actions/download-artifact@v4
+        if: env.PM030_PREFLIGHT_ONLY != 'true'
         with:
           name: pm030-final-reviewed-staging-packages
           path: package
           run-id: '46925851008'
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        if: env.PM030_PREFLIGHT_ONLY != 'true'
         with:
           repository: FaridAzis/jogjawisata-service
           name: wisata-staging-source
@@ -73,6 +78,7 @@ jobs:
           run-id: '46921166500'
           github-token: ${{ github.token }}
       - name: Verify and unpack reviewed artifacts without credentials
+        if: env.PM030_PREFLIGHT_ONLY != 'true'
         run: |
           set -euo pipefail
           (cd package && sha256sum --check --strict SHA256SUMS)
@@ -92,7 +98,7 @@ jobs:
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
           npm install --prefix transport --ignore-scripts --no-audit --no-fund
       # Retain prior time bounds and defer any activation to the separately approved live GET window.
-      - name: Provision verified readers and deploy staging with all activation gates closed
+      - name: Check protected staging credentials and exact targets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
