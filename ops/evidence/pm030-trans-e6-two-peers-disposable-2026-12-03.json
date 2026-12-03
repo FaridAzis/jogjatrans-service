@@ -1,0 +1,16 @@
+{
+  "scope": "DISPOSABLE_TWO_PEER_TRANS_E6_ON_REVIEWED_CANDIDATES",
+  "approvedPackageArtifact": 15628619813,
+  "observedAt": "2026-12-03T11:23:11.381Z",
+  "result": "PASS_DISPOSABLE_TRN_E6_TWO_PEERS",
+  "bookingId": "RT-4A1FCFD2E1",
+  "correlationId": "TRN-RT-4A1FCFD2E1",
+  "schedulerAttempts": 2,
+  "providerConfirmations": 2,
+  "providerCancellations": 2,
+  "simulatedPayments": 1,
+  "rentalRefundPercent": 90,
+  "ticketStockRestored": true,
+  "rentalStockRestored": true,
+  "roomStockRestored": true
+}
