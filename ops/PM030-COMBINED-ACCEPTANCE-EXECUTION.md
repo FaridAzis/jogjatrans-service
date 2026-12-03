@@ -24,6 +24,44 @@ Before queuing protected approval, the live drivers must still prove scoped
 peer failure, real recovery and per-case cancellation, inventory restoration,
 and rollback on the active versions. No transaction run has been queued.
 
+## Driver HTTPS dan bukti yang masih diperlukan
+
+- `node ops/pm030-staging-e1.mjs STY <admission.json> 2027-02-21 2027-02-23`
+  memakai R0801, dua model Trans yang diaudit, dan dua tanggal berbeda untuk
+  kuota Wisata #66. `node ops/pm030-staging-e1.mjs WIS <admission.json> 2027-02-25`
+  memakai tiket #66, R0801/R0802 dan dua model Trans. Driver menjalankan checkout,
+  replay, alokasi, cek bukti voucher, pembatalan dengan refund Trans 90% dan
+  pemulihan stok. Driver hanya dapat dijalankan setelah runner terlindungi
+  memverifikasi metadata deployment sementara, flag event OFF, window transaksi,
+  dan menyediakan kredensial control plane dari environment. Lamanya jendela
+  maksimal dua jam dengan waktu minimum 10 menit untuk cleanup sebelum bayar.
+  Tes lokal pada adaptor HTTP memakai respons sintetis. Evidence HTTPS driver
+  perlu dilengkapi jurnal transaksi/rollback sebelum matriks berubah.
+- Stay E6 memakai existing response-loss hook yang mengikat booking terseleksi,
+  khususnya baris pertama Wisata #66. Legacy runner memanggil rekonsiliasi manual
+  dan mematok alias lama. Untuk bukti recovery terjadwal, siapkan versi sementara
+  setelah booking ID diketahui, verifikasi queue hanya berisi booking sintetis,
+  kemudian cocokkan lease/attempt dan hasil sebelum cleanup.
+- Wisata E6 hook produksi staging hanya aktif pada tepat dua baris hotel dengan
+  fixture #66 dan tag run yang sesuai. Endpoint cron memproses beberapa job;
+  buktikan tidak ada recovery milik pengguna lain sebelum memanggilnya atau
+  gunakan deployment dan basis data terisolasi. Capture state/attempt recovery
+  sebelum dan sesudah. Test disposable yang sudah lulus tetap bukti lokal.
+- Trans E6 memakai gangguan provider yang disuntikkan oleh harness disposable.
+  Kandidat staging saat ini tidak mengekspos fixture gangguan setara yang dapat
+  dibatasi ke satu reservasi. Gunakan jalur recovery terisolasi yang dapat
+  membuktikan scope sebelum memasukkan kasus ini ke paket approval.
+- `node ops/pm030-sync-inbox-observer.mjs --catalog <evidence.json> <approval.json>`
+  mencocokkan outbox dengan inbox untuk enam arah melalui SELECT D1/Turso.
+  Scope approval `INTERNAL_PROVIDER_CATALOG_INBOX_READ_ONLY`, jendela lampau
+  maksimal dua jam, dan `PM030_CATALOG_INBOX_APPROVED=true` diperlukan.
+  Bukti delivery tidak menggantikan uji GET peer HTTPS dan scope enam identitas.
+- Independence formal masih memerlukan eksekusi tiga alur tanpa JogjaTrip.
+  Pertahankan enam PNG asli di artifact 15688469020 untuk PM. Ambil bukti browser
+  transaksi saat window yang disetujui. Gunakan collector enam arah internal
+  dan reporter untuk observasi 24 jam setelah scope disetujui; empat aplikasi
+  memerlukan data tambahan JogjaTrip dan ledger sumber untuk 12 arah.
+
 ## Historical checkpoint — 2 Dec 2026, 15:40 WIB
 
 - Use only final closed staging candidates Stay 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a / Worker version 749563ab-3b93-4855-8260-055f102c9960; Trans 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0 / Worker version 2b452d16-e6fe-4194-a306-d2137e8bf562; Wisata e92f389068f1ff1e229451b00fe1cff13e1e9b45 / dpl_79prvGtb87XGmbrfQSaCVx6Bqis2. Rollout 46828609812 PASS. Reuse reviewed artifact 15574447424; no redundant build or previous successful test. Verify runtime identity before any change. Existing legacy window scripts pin older versions, expect different flag states and rebuild; **do not execute as-is**.

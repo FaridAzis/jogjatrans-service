@@ -8,6 +8,25 @@ Nilai konfigurasi staging masing-masing provider adalah
 Status jendela saat checkpoint ini dicatat adalah **usulan**.
 Gunakan batas baru yang disetujui kedua operator bila jendela ini terlewat.
 
+## Bukti rotasi dan usulan pengganti
+
+GitHub Environment `interop-staging` mencatat pembaruan tiga dedicated reader
+pada 3 Desember 2026, 11.26.02–11.26.32 WIB dan tiga fingerprint terkait pada
+11.26.46–11.27.17 WIB. Metadata Vercel mencatat pemasangan reader Wisata pada
+11.55.44 WIB di project staging. Artifact rollout 15686614588 menunjukkan
+fingerprint 3/3 cocok. Halaman pengaturan secret JogjaTrip mengembalikan 404 bagi
+akun pemeriksa. Gabungan bukti ini mengonfirmasi pembaruan dan kecocokan saat
+rollout. Bukti bahwa nilai lama yang terpapar telah diganti pada kedua sisi
+dan dicabut belum tersedia. Status aktivasi **NO-GO**.
+
+Usulan pengganti **4 Desember 2026 pukul 18.00–20.00 WIB**, dengan batas
+`2026-12-04T11:00:00Z` sampai `2026-12-04T13:00:00Z` dan epoch
+`1796382000` sampai `1796389200`. Ini belum disepakati atau diterapkan.
+Setelah operator kedua sisi mengonfirmasi rotasi dan jendela, kelompokkan
+aktivasi tiga provider, authenticated GET dan penutupan pada satu approval
+`interop-staging` bila prosedur operator mengizinkan. Catat versi tertutup
+sebelum membuka dan pastikan yang berwenang menutup tersedia hingga expiry.
+
 ## Sebelum pembukaan
 
 1. Konfirmasi kedua operator menyetujui jendela dan kedua sisi telah menggunakan

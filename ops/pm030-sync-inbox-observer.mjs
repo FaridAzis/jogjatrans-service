@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {appendFileSync,readFileSync} from 'node:fs';
+import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
 const providers={STY:'hotel',TRN:'transport',WIS:'wisata'};
 const receiverByName={STY:'jogjastay-interop-02',TRN:'jogjatrans-interop-02'};
 const tursoHost='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
@@ -8,7 +8,9 @@ const cutoff=1_000_000_000_000;
 const iso=value=>typeof value==='string'&&value.endsWith('Z')&&Number.isFinite(Date.parse(value));
 const sqlCursor="SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>?";
 const sqlEvents="SELECT sequence,json_extract(payload,'$.occurredAt') AS committedAt FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) ORDER BY sequence LIMIT 1001";
-const approvedSql=new Set([sqlCursor,sqlEvents]);
+const catalogOutbox="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox WHERE julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 1001";
+const catalogInbox="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) AND julianday(json_extract(payload,'$.occurredAt'))<julianday(?) ORDER BY sequence LIMIT 1001";
+const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -101,8 +103,77 @@ async function tick(file,authorization){
  if(rows.length!==6||rows.some(r=>!r.ok))process.exitCode=1;
 }
 
+const catalogTypes=new Set(['catalog.created','catalog.changed','catalog.deleted']);
+function utcMillis(stamp){
+ assert.equal(typeof stamp,'string');
+ const normalized=/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?$/.test(stamp)?stamp.replace(' ','T')+'Z':stamp;
+ assert.match(normalized,/(?:Z|[+-]\d\d:\d\d)$/);
+ const ms=Date.parse(normalized);
+ assert.ok(Number.isFinite(ms));
+ return ms;
+}
+
+export function compareCatalogDelivery(from,to,published,received,observedAt){
+ assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
+ const publisher=new Map(),inbox=new Map(),maximum=utcMillis(observedAt);
+ for(const [rows,out] of [[published,publisher],[received,inbox]]){
+  assert.ok(Array.isArray(rows)&&rows.length<=1000,'Reduce observation interval to stay within row limit');
+  for(const row of rows){
+   assert.ok(Number.isSafeInteger(row.sequence)&&row.sequence>0&&!out.has(row.sequence)&&catalogTypes.has(row.type));
+   out.set(row.sequence,{type:row.type,at:utcMillis(row.committedAt),eventId:row.eventId,arrival:row.receivedAt});
+  }
+ }
+ const missing=[],unexpected=[],lags=[];
+ for(const [sequence,event] of publisher){
+  const receipt=inbox.get(sequence);
+  if(!receipt){missing.push(sequence);continue;}
+  assert.equal(receipt.eventId,providers[from]+':catalog:'+sequence);
+  assert.equal(receipt.at,event.at);
+  assert.equal(receipt.type,event.type);
+  const arrival=utcMillis(receipt.arrival);
+  // SQLite's default CURRENT_TIMESTAMP stores second precision.
+  assert.ok(arrival>=Math.floor(event.at/1000)*1000&&arrival<=maximum);
+  lags.push(Math.max(0,arrival-event.at));
+ }
+ for(const sequence of inbox.keys())if(!publisher.has(sequence))unexpected.push(sequence);
+ lags.sort((a,b)=>a-b);
+ const result=missing.length||unexpected.length?'INCOMPLETE_DELIVERY':published.length?'PASS_PERSISTED_DELIVERY':'NO_SOURCE_SAMPLE';
+ return {from,to,published:published.length,received:received.length,matched:lags.length,missing,unexpected,
+  p95ReceiptLagMs:lags.length?lags[Math.ceil(lags.length*.95)-1]:null,result};
+}
+
+async function catalog(file,authorization){
+ const {startUtc,endUtc,scope}=JSON.parse(readFileSync(authorization,'utf8'));
+ const observedAt=new Date().toISOString();
+ const start=Date.parse(startUtc),end=Date.parse(endUtc);
+ assert.equal(scope,'INTERNAL_PROVIDER_CATALOG_INBOX_READ_ONLY');
+ assert.ok(iso(startUtc)&&iso(endUtc)&&start<end&&end-start<=7200000&&end<=Date.parse(observedAt));
+ assert.equal(process.env.PM030_CATALOG_INBOX_APPROVED,'true','Operator authorization required');
+ const readers=Object.fromEntries(await Promise.all(Object.keys(providers).map(async code=>[
+  code,await (code==='WIS'?wisataReader():d1Reader(code)).catch(()=>null),
+ ])));
+ const published=Object.fromEntries(await Promise.all(Object.keys(providers).map(async code=>[
+  code,await readers[code]?.(catalogOutbox,[startUtc,endUtc]).catch(()=>null),
+ ])));
+ const directions=await Promise.all(Object.keys(providers).flatMap(to=>
+  Object.keys(providers).filter(from=>from!==to).map(async from=>{
+   try{
+    assert.ok(readers[to]&&published[from]);
+    const inbox=await readers[to](catalogInbox,[providers[from],startUtc,endUtc]);
+    return compareCatalogDelivery(from,to,published[from],inbox,new Date().toISOString());
+   }catch{return {from,to,result:'UNVERIFIED_QUERY_OR_EVIDENCE'};}
+  })));
+ const report={scope,observedAt,startUtc,endUtc,directions,
+  complete:directions.every(row=>row.result==='PASS_PERSISTED_DELIVERY')};
+ writeFileSync(file,JSON.stringify(report,null,2)+'\n',{mode:0o600});
+ console.log(JSON.stringify({complete:report.complete,directions:directions.map(({from,to,result})=>({from,to,result}))}));
+ if(!report.complete)process.exitCode=1;
+}
+
 if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
- const [file,auth]=process.argv.slice(2);
- assert.ok(file&&auth,'Usage: node pm030-sync-inbox-observer.mjs probes.ndjson approved-window.json');
- await tick(file,auth);
+ const args=process.argv.slice(2);
+ const readCatalog=args[0]==='--catalog';
+ const [file,auth]=readCatalog?args.slice(1):args;
+ assert.ok(file&&auth,'Usage: node pm030-sync-inbox-observer.mjs [--catalog] evidence-file approved-window.json');
+ await (readCatalog?catalog(file,auth):tick(file,auth));
 }
