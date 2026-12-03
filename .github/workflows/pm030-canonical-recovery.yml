@@ -1,0 +1,100 @@
+name: PM030 recover and verify expired canonical window
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-canonical-recovery.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  evidence-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate recovery decision without credentials
+        run: |
+          node --check ops/pm030-canonical-recovery.mjs
+          node ops/pm030-canonical-recovery.mjs --self-test
+      - name: Verify source runs and immutable artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(path){
+            const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+            assert.equal(r.status,200);return r.json();
+          }
+          for(const [run,sha,conclusion,id,name] of [
+           [47038256490,'4aa49f2bdb0dcdfa9debc3bbaa3239c3e899b1e2','success',15686614588,'pm030-final-staging-rollout'],
+           [47094956393,'ebb870469c3e90edcf5ff8111ad51ce780074dc2','failure',15730246571,'pm030-canonical-window-evidence']
+          ]){
+           const r=await get(String(run));assert.equal(r.head_sha,sha);assert.equal(r.conclusion,conclusion);
+           const a=await get(run+'/artifacts');assert.deepEqual(a.artifacts.filter(x=>x.name===name&&!x.expired).map(x=>x.id),[id]);
+          }
+          assert.equal((await get('47108023012')).conclusion,'failure');
+          JS
+  recover-closed-only:
+    needs: evidence-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: interop-staging
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);
+          assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-staging-rollout
+          path: prior-rollout
+          run-id: '47038256490'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-canonical-window-evidence
+          path: failed-window
+          run-id: '47094956393'
+          github-token: ${{ github.token }}
+      - name: Restore only exact closed Worker versions if necessary and verify all three
+        env:
+          PM030_CLOSURE_RECOVERY_APPROVED: 'true'
+          PM030_PREFLIGHT_ONLY: 'true'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+          TRIP_EVENT_STAY_TOKEN: ${{ secrets.TRIP_EVENT_STAY_TOKEN }}
+          TRIP_EVENT_TRANS_TOKEN: ${{ secrets.TRIP_EVENT_TRANS_TOKEN }}
+          TRIP_EVENT_WISATA_TOKEN: ${{ secrets.TRIP_EVENT_WISATA_TOKEN }}
+        run: node ops/pm030-canonical-recovery.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-canonical-recovery-evidence
+          path: |
+            pm030-canonical-recovery.json
+            pm030-canonical-closed-get.json
+          if-no-files-found: warn
