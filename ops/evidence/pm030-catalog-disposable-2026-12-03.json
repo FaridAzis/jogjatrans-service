@@ -1,0 +1,200 @@
+{
+  "scope": "DISPOSABLE_ACTUAL_CATALOG_PEER_DELIVERY",
+  "approvedPackageArtifact": 15628619813,
+  "observedAt": "2026-12-03T11:14:01.814Z",
+  "directions": [
+    {
+      "sender": "STY",
+      "receiver": "TRN",
+      "checks": [
+        {
+          "key": "invalid-cursor",
+          "pass": true
+        },
+        {
+          "key": "authenticated-schema",
+          "pass": true
+        },
+        {
+          "key": "same-cursor-replay",
+          "pass": true
+        },
+        {
+          "key": "replay-consistent-prefix",
+          "pass": true
+        },
+        {
+          "key": "next-page-monotonic",
+          "pass": true
+        }
+      ],
+      "delivery": "PASS_PERSISTED_DISPOSABLE_INBOX",
+      "firstCount": 2,
+      "nextCount": 1,
+      "result": "PASS_AUTHENTICATED_FEED_READ",
+      "paginationEvidence": "NONEMPTY_NEXT_PAGE",
+      "persisted": 3
+    },
+    {
+      "sender": "STY",
+      "receiver": "WIS",
+      "checks": [
+        {
+          "key": "invalid-cursor",
+          "pass": true
+        },
+        {
+          "key": "authenticated-schema",
+          "pass": true
+        },
+        {
+          "key": "same-cursor-replay",
+          "pass": true
+        },
+        {
+          "key": "replay-consistent-prefix",
+          "pass": true
+        },
+        {
+          "key": "next-page-monotonic",
+          "pass": true
+        }
+      ],
+      "delivery": "PASS_PERSISTED_DISPOSABLE_INBOX",
+      "firstCount": 2,
+      "nextCount": 1,
+      "result": "PASS_AUTHENTICATED_FEED_READ",
+      "paginationEvidence": "NONEMPTY_NEXT_PAGE",
+      "persisted": 3
+    },
+    {
+      "sender": "TRN",
+      "receiver": "STY",
+      "checks": [
+        {
+          "key": "invalid-cursor",
+          "pass": true
+        },
+        {
+          "key": "authenticated-schema",
+          "pass": true
+        },
+        {
+          "key": "same-cursor-replay",
+          "pass": true
+        },
+        {
+          "key": "replay-consistent-prefix",
+          "pass": true
+        },
+        {
+          "key": "next-page-monotonic",
+          "pass": true
+        }
+      ],
+      "delivery": "PASS_PERSISTED_DISPOSABLE_INBOX",
+      "firstCount": 2,
+      "nextCount": 1,
+      "result": "PASS_AUTHENTICATED_FEED_READ",
+      "paginationEvidence": "NONEMPTY_NEXT_PAGE",
+      "persisted": 3
+    },
+    {
+      "sender": "TRN",
+      "receiver": "WIS",
+      "checks": [
+        {
+          "key": "invalid-cursor",
+          "pass": true
+        },
+        {
+          "key": "authenticated-schema",
+          "pass": true
+        },
+        {
+          "key": "same-cursor-replay",
+          "pass": true
+        },
+        {
+          "key": "replay-consistent-prefix",
+          "pass": true
+        },
+        {
+          "key": "next-page-monotonic",
+          "pass": true
+        }
+      ],
+      "delivery": "PASS_PERSISTED_DISPOSABLE_INBOX",
+      "firstCount": 2,
+      "nextCount": 1,
+      "result": "PASS_AUTHENTICATED_FEED_READ",
+      "paginationEvidence": "NONEMPTY_NEXT_PAGE",
+      "persisted": 3
+    },
+    {
+      "sender": "WIS",
+      "receiver": "STY",
+      "checks": [
+        {
+          "key": "invalid-cursor",
+          "pass": true
+        },
+        {
+          "key": "authenticated-schema",
+          "pass": true
+        },
+        {
+          "key": "same-cursor-replay",
+          "pass": true
+        },
+        {
+          "key": "replay-consistent-prefix",
+          "pass": true
+        },
+        {
+          "key": "next-page-monotonic",
+          "pass": true
+        }
+      ],
+      "delivery": "PASS_PERSISTED_DISPOSABLE_INBOX",
+      "firstCount": 2,
+      "nextCount": 1,
+      "result": "PASS_AUTHENTICATED_FEED_READ",
+      "paginationEvidence": "NONEMPTY_NEXT_PAGE",
+      "persisted": 3
+    },
+    {
+      "sender": "WIS",
+      "receiver": "TRN",
+      "checks": [
+        {
+          "key": "invalid-cursor",
+          "pass": true
+        },
+        {
+          "key": "authenticated-schema",
+          "pass": true
+        },
+        {
+          "key": "same-cursor-replay",
+          "pass": true
+        },
+        {
+          "key": "replay-consistent-prefix",
+          "pass": true
+        },
+        {
+          "key": "next-page-monotonic",
+          "pass": true
+        }
+      ],
+      "delivery": "PASS_PERSISTED_DISPOSABLE_INBOX",
+      "firstCount": 2,
+      "nextCount": 1,
+      "result": "PASS_AUTHENTICATED_FEED_READ",
+      "paginationEvidence": "NONEMPTY_NEXT_PAGE",
+      "persisted": 3
+    }
+  ],
+  "complete": true
+}

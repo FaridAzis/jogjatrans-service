@@ -1,0 +1,37 @@
+{
+  "scope": "DISPOSABLE_ACTUAL_APP_DIRECT_HTTP_TRIP_ABSENT",
+  "approvedPackageArtifact": 15628619813,
+  "observedAt": "2026-12-03T11:10:48.958Z",
+  "complete": true,
+  "cases": [
+    {
+      "provider": "STY",
+      "case": "I1",
+      "result": "PASS_DISPOSABLE_DIRECT_INDEPENDENCE",
+      "bookingId": "HB-8F8CAABDB71D1013",
+      "total": 4000000,
+      "payment": "simulated_paid_then_refunded",
+      "stockRestored": true,
+      "network": "denied"
+    },
+    {
+      "provider": "TRN",
+      "case": "I2",
+      "result": "PASS_DISPOSABLE_DIRECT_INDEPENDENCE",
+      "bookingId": "RT-6E5D2A880C",
+      "total": 150000,
+      "payment": "paid_at_pickup_after_staff_confirmation",
+      "network": "denied"
+    },
+    {
+      "provider": "WIS",
+      "case": "I3",
+      "result": "PASS_DISPOSABLE_DIRECT_INDEPENDENCE",
+      "bookingId": "WJ-SXL3Z4F5",
+      "total": 10000,
+      "payment": "simulated_paid_then_refunded",
+      "stockRestored": true,
+      "network": "denied"
+    }
+  ]
+}
