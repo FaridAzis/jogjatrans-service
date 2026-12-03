@@ -1,0 +1,148 @@
+name: PM030 internal staging E1 — Stay and Wisata
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['ops/pm030-e1-window-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  evidence-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact successful packaging runs and artifact identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          async function get(path) {
+            const r=await fetch('https://api.github.com/repos/FaridAzis/'+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+            assert.equal(r.status,200);
+            return r.json();
+          }
+          const closure=await get('jogjatrans-service/actions/runs/47094956393');
+          assert.equal(closure.head_sha,'ebb870469c3e90edcf5ff8111ad51ce780074dc2');
+          assert.equal(closure.conclusion,'success','Canonical feed must close before E1 can receive approval');
+          const closureArtifacts=await get('jogjatrans-service/actions/runs/47094956393/artifacts');
+          assert.equal(closureArtifacts.artifacts.filter(x=>x.name==='pm030-canonical-window-evidence'&&!x.expired).length,1);
+          for (const [repo,run,sha,id,name] of [
+            ['jogjatrans-service',46925851008,'af77c2210ba6046d083014b9434c8a3199d5bcd9',15628619813,'pm030-final-reviewed-staging-packages'],
+            ['jogjawisata-service',46921166500,'50442e84425a71079462715dd6e714895264b90f',15628180958,'wisata-staging-source'],
+            ['jogjatrans-service',47046343524,'b9ec415f85c067a2acf48859c05c7209d915e054',15691596091,'pm030-staging-fixture-ownership-redacted'],
+            ['jogjatrans-service',47045294161,'f25febf4445f6f49662714da75805aabdb5f0e',15688469020,'pm030-public-staging-browser-evidence']
+          ]) {
+            const r=await get(repo+'/actions/runs/'+run);
+            assert.equal(r.head_sha,sha);
+            assert.equal(r.conclusion,'success');
+            const a=await get(repo+'/actions/runs/'+run+'/artifacts');
+            assert.deepEqual(a.artifacts.filter(x=>x.name===name&&!x.expired).map(x=>x.id),[id]);
+          }
+          const baseline=await get('jogjatrans-service/actions/runs/47092623085/artifacts');
+          assert.equal(baseline.artifacts.find(x=>x.id===15712361506&&!x.expired)?.name,'pm030-internal-staging-readonly-evidence');
+          const jobs=await get('jogjatrans-service/actions/runs/47092623085/jobs');
+          assert.ok(jobs.jobs.some(job=>job.steps.some(step=>step.name==='Read one baseline of the six booking inbox directions'&&step.conclusion==='success')));
+          JS
+  protected-e1-window:
+    needs: evidence-gate
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit owner approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);
+          assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-reviewed-staging-packages
+          path: package
+          run-id: '46925851008'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          repository: FaridAzis/jogjawisata-service
+          name: wisata-staging-source
+          path: wisata-package
+          run-id: '46921166500'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-canonical-window-evidence
+          path: canonical-evidence
+          run-id: '47094956393'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-staging-fixture-ownership-redacted
+          path: fixture
+          run-id: '47046343524'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-public-staging-browser-evidence
+          path: fixture-http
+          run-id: '47045294161'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-internal-staging-readonly-evidence
+          path: baseline
+          run-id: '47092623085'
+          github-token: ${{ github.token }}
+      - name: Verify and unpack reviewed artifacts without credentials
+        run: |
+          set -euo pipefail
+          (cd package && sha256sum --check --strict SHA256SUMS)
+          grep -Fx 'stay 5cd4353bd4e95522d01a4eaf3cedab68a3a0399a' package/source-shas.txt
+          grep -Fx 'trans fb5fb5aceec586a171aba58b93593d859d28d231' package/source-shas.txt
+          grep -Fx 'wisata 50442e84425a71079462715dd6e714895264b90f' package/source-shas.txt
+          (cd wisata-package && sha256sum --check --strict SHA256SUMS)
+          test "$(cat wisata-package/source-sha.txt)" = 50442e84425a71079462715dd6e714895264b90f
+          unzip -q package/stay-source.zip
+          unzip -q package/trans-source.zip
+          tar -xzf package/trans-worker-build.tar.gz -C transport
+          test -f transport/build/worker/shim.mjs
+          test -f transport/build/index_bg.wasm
+          unzip -q wisata-package/wisata-staging-source.zip -d wisata
+          test -f wisata/app.py
+          node --check ops/pm030-e1-window.mjs
+          node ops/pm030-internal-acceptance-admission.mjs fixture/pm030-fixture-ownership.json fixture-http/internal-preflight.json
+          npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
+          npm install --prefix transport --ignore-scripts --no-audit --no-fund
+      - name: Run approved Stay and Wisata E1 and restore closed versions
+        env:
+          PM030_E1_WINDOW_APPROVED: 'true'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+        run: node ops/pm030-e1-window.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-e1-staging-evidence
+          path: |
+            pm030-e1-window.json
+            pm030-sty-e1.json
+            pm030-wis-e1.json
+            pm030-after-closure-inbox.json
+            pm030-internal-case-candidates.json
+          if-no-files-found: warn

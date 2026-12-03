@@ -1,0 +1,27 @@
+{
+  "scope": "DISPOSABLE_NATIVE_E1_EXACT_REVIEWED_CANDIDATES",
+  "packageArtifact": 15628619813,
+  "observedAt": "2026-12-03T12:39:39.932Z",
+  "cases": [
+    {
+      "provider": "STY",
+      "bookingId": "HB-5E6D416EFCCB0034",
+      "correlationId": "STY-HB-5E6D416EFCCB0034",
+      "reference": "PAY-STY-HB-5E6D416EFCCB0034",
+      "total": 5360000,
+      "refund": 5276000,
+      "restored": true,
+      "result": "PASS"
+    },
+    {
+      "provider": "WIS",
+      "bookingId": "WJ-XL78OHKT",
+      "correlationId": "WIS-WJ-XL78OHKT",
+      "reference": "PAY-WIS-WJ-XL78OHKT",
+      "total": 5930000,
+      "refund": 5888000,
+      "restored": true,
+      "result": "PASS"
+    }
+  ]
+}

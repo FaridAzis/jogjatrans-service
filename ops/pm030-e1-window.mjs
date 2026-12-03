@@ -1,0 +1,412 @@
+// Temporary protected E1 transaction window on reviewed isolated staging.
+import assert from 'node:assert/strict';
+import {writeFileSync,readFileSync,readdirSync,existsSync,rmSync} from 'node:fs';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {resolve,join} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
+const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
+const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
+import {createHash} from 'node:crypto';
+const specs=[
+ {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',previous:'8da98aa2-938a-44b4-a69f-c975a4906074',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
+ {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'fb5fb5aceec586a171aba58b93593d859d28d231',previous:'050cd542-3eaf-46f8-ae54-5bd4fc4a0456',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED','INTEROP_CROSS_TEST_APPROVED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED','INTEROP_LOCAL_FIXTURE_ONLY']}
+];
+const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8864-77565c5335c0']);
+const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
+
+const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
+const evidence={scope:'INTERNAL_E1_ISOLATED_STAGING',result:'PENDING',providers:[],closure:[],cases:[]};
+async function cf(path,method='GET',body){
+ const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
+ assert.ok(r.ok,'Cloudflare HTTP '+r.status);const j=await r.json();assert.ok(j.success,'Cloudflare operation failed');return j.result;
+}
+async function active(s){
+ const d=await cf('/workers/scripts/'+s.name+'/deployments');
+ const v=[...(d.deployments??d)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
+ assert.ok(v?.length===1&&v[0].percentage===100,'Single active staging version required');return v[0].version_id;
+}
+async function inspect(s,version,opened=false){
+ assert.equal(await active(s),version,'Unexpected active version; stop without further changes');
+ const b=(await cf('/workers/scripts/'+s.name+'/settings')).bindings;
+ assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db));
+ assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer));
+ assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)));
+ const vars=Object.fromEntries(b.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]));
+ assert.equal(vars.BOOKING_EVENT_SCOPE,'staging');
+ for(const key of [...s.off,'BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','INTEROP_CANCEL_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','INTEROP_CROSS_TEST_APPROVED','INTEROP_LOCAL_FIXTURE_ONLY','HOTEL_ORIGIN_REVIEW_RETRY_ENABLED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED'])assert.ok(opened&&Object.hasOwn(workerOverrides(s),key)?vars[key]===workerOverrides(s)[key]:key===canonical?vars[key]==='false':vars[key]===undefined||vars[key]==='false','Unexpected staging gate: '+key);
+ for(const [key,val] of Object.entries(s.urls))assert.equal(vars[key],val,'Unexpected peer URL: '+key);
+ for(const [key,val] of Object.entries(vars))if(/(?:_URL|_ORIGIN)$/.test(key)&&val)assert.ok([origin(s.peer),W].includes(val),'Unexpected non-staging URL: '+key);
+ const cron=await cf('/workers/scripts/'+s.name+'/schedules');assert.deepEqual(Array.isArray(cron)?cron:cron.schedules,[],'Existing staging schedules must be closed');
+ const secretNames=b.filter(x=>x.type==='secret_text').map(x=>x.name).sort();
+ if(s.vars){
+  same(vars,opened?{...s.vars,...workerOverrides(s)}:s.vars,'Staging plain bindings changed');
+  same(secretNames,s.secretNames,'Staging secret names changed');
+ }
+ return {vars,secretNames};
+}
+const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',team='team_g40r9bEhsqcHxL9YzC0pyesl';
+const name='jogjawisata-interop-staging',host=name+'.vercel.app';
+const previous='dpl_64YKbrhqUn6xnqR9HTx9pv6qhxMe';
+const sha='50442e84425a71079462715dd6e714895264b90f';
+const vercelToken=process.env.VERCEL_STAGING_TOKEN;
+
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let vercelCheck;
+const vercelErrorCodes=new Set(['forbidden','unauthorized','not_found','project_not_found','team_not_found','rate_limited','invalid_token','token_expired','bad_request']);
+async function api(path,{operation,...opts}={}){
+ const url=new URL(path,'https://api.vercel.com');
+ assert.equal(url.origin,'https://api.vercel.com');url.searchParams.set('teamId',team);
+ const check={check:operation??'other-vercel-request',method:opts.method??'GET'};
+ vercelCheck=check;
+ if(process.env.PM030_PREFLIGHT_ONLY==='true')assert.equal(check.method,'GET','Read-only Vercel preflight');
+ let r;
+ try{
+  r=await fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(45000),headers:{Authorization:'Bearer '+vercelToken,Accept:'application/json',...opts.headers}});
+ }catch(error){
+  check.kind=['TimeoutError','AbortError'].includes(error?.name)?'timeout':'transport-or-redirect';
+  throw Error('Vercel request did not complete');
+ }
+ check.httpStatus=r.status;
+ let data;
+ try{
+  const raw=await r.text();
+  data=raw?JSON.parse(raw):{};
+ }catch{
+  check.kind=r.ok?'invalid-response':'http';
+  throw Error('Vercel response did not contain expected JSON');
+ }
+ if(!r.ok){
+  check.kind='http';
+  const code=data?.error?.code;
+  if(vercelErrorCodes.has(code))check.apiCode=code;
+  throw Error('Vercel request rejected');
+ }
+ return data;
+}
+function verifyVercel(check,passed,setting){
+ vercelCheck={check,kind:'assertion',...(setting?{setting}:{})};
+ assert.ok(passed,'Vercel project validation failed');
+}
+async function getDeployment(id){return api('/v13/deployments/'+encodeURIComponent(id),{operation:'deployment'});}
+async function verifyProject(opened=false){
+ const p=await api('/v9/projects/'+project,{operation:'project'});
+ verifyVercel('project-id',p?.id===project);
+ verifyVercel('project-name',p?.name===name);
+ verifyVercel('project-team',p?.accountId===team);
+ const d=await api('/v9/projects/'+project+'/domains',{operation:'domains'});
+ verifyVercel('domains-shape',Array.isArray(d?.domains)&&!d.pagination?.next);
+ verifyVercel('staging-domain',d.domains.some(x=>x.name===host));
+ verifyVercel('allowed-domains',d.domains.every(x=>typeof x.name==='string'&&(x.name===host||(x.name.startsWith(name+'-')&&x.name.endsWith('.vercel.app')))));
+ const env=await api('/v10/projects/'+project+'/env?decrypt=false',{operation:'environment-metadata'});
+ verifyVercel('environment-shape',Array.isArray(env?.envs));
+ const selected=env.envs.filter(x=>x.target?.includes('production'));
+ evidence.wisataEnvironmentVisibility={stagingTargetRows:selected.length,
+  hiddenRows:Number.isSafeInteger(env.hiddenProductionEnvCount)?env.hiddenProductionEnvCount:null};
+ const required={WISATA_STAGING_ONLY:'true',TURSO_DATABASE_URL:'libsql://jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io',HOTEL_API_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',TRANSPORT_API_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',ADDON_HOTEL_URL:'https://jogjastay-interop-02.jogjawisata.workers.dev',ADDON_TRANSPORT_URL:'https://jogjatrans-interop-02.jogjawisata.workers.dev',BOOKING_EVENT_SCOPE:'staging',BOOKING_EVENT_STAGING_DIAGNOSTICS:'false',ADDON_ENABLED:'false',INTEROP_CANCEL_ENABLED:'false',BASKET_CANCEL_ENABLED:'false',BASKET_REVIEW_RETRY_ENABLED:'false',INTEROP_CORRELATION_ENABLED:'false',BOOKING_EVENT_CANONICAL_ENABLED:'false',BOOKING_EVENT_SYNC_ENABLED:'false',CATALOG_EVENT_SYNC_ENABLED:'false',BASKET_RECOVERY_ENABLED:'false'};
+ for(const [key,value] of Object.entries(required)){
+  const rows=selected.filter(x=>x.key===key);
+  verifyVercel('configuration-count',rows.length===1,key);
+  verifyVercel('configuration-type',rows[0].type==='plain',key);
+  verifyVercel('configuration-value',rows[0].value===(opened&&Object.hasOwn(overrides,key)?overrides[key]:value),key);
+ }
+ for(const key of ['TURSO_AUTH_TOKEN','SECRET_KEY','INTEROP_OFFER_SIGNING_KEY','PARTNER_KEYS','BOOKING_EVENT_FEED_KEYS',reader])verifyVercel('protected-binding',selected.some(x=>x.key===key&&['encrypted','sensitive','secret'].includes(x.type)),key);
+ for(const item of selected.filter(x=>/STAGING_E[46]|FAILPOINT|WEBHOOK_URLS/.test(x.key)))verifyVercel('fault-and-webhook-flags',item.type==='plain'&&['','false'].includes(item.value));
+ const windows=selected.filter(x=>windowKeys.includes(x.key));
+ verifyVercel('reader-window-shape',windows.length===2&&windows.every(x=>x.type==='plain'));
+ verifyInactiveWindow(obj(windows));
+ vercelCheck=undefined;
+ return selected;
+}
+function files(dir,base=''){
+ return readdirSync(dir,{withFileTypes:true}).flatMap(x=>{
+  const f=base?base+'/'+x.name:x.name,p=join(dir,x.name);
+  assert.ok(!x.isSymbolicLink()&&!x.name.startsWith('.env')&&!f.startsWith('.git/')&&!f.endsWith('.sqlite')&&!f.endsWith('.db'),'Unexpected package entry');
+  return x.isDirectory()?files(p,f):[{file:f,bytes:readFileSync(p)}];
+ });
+}
+
+
+const reader='BOOKING_EVENT_ITINERARY_READER_TOKEN';
+const windowKeys=['BOOKING_EVENT_ITINERARY_READER_START_AT','BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT'];
+const envPath='/v10/projects/'+project+'/env';
+const tursoHost='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
+const journalSql='SELECT COUNT(*) AS n, COALESCE(MAX(sequence),0) AS upper FROM canonical_booking_event_outbox';
+const run=process.env.GITHUB_RUN_ID;
+const label=s=>'PM030 acceptance staging '+s.sha+' '+run;
+const deploymentId=d=>d.id??d.uid;
+// Vercel deployment responses may represent project identity at either location.
+// Require at least one identity, and reject conflicting or foreign identities.
+const deploymentProjectMatches=d=>{
+ const ids=[d.projectId,d.project?.id].filter(v=>v!==undefined&&v!==null);
+ return ids.length>0&&ids.every(id=>id===project);
+};
+const same=(a,b,message)=>assert.ok(isDeepStrictEqual(a,b),message);
+const obj=rows=>Object.fromEntries(rows.map(v=>[v.key,v.value]));
+const snapshot=rows=>rows.map(v=>[v.id,v.key,v.type,v.target,v.type==='plain'?v.value:null,mutable.includes(v.key)?null:v.updatedAt])
+ .sort((a,b)=>a[0].localeCompare(b[0]));
+const canonical='BOOKING_EVENT_CANONICAL_ENABLED';
+const overrides={ADDON_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',BASKET_CANCEL_ENABLED:'true',INTEROP_CORRELATION_ENABLED:'true'};
+const mutable=Object.keys(overrides);
+const workerOverrides=s=>s.name===S?{
+ LODGING_SIMULATED_PAYMENT_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',TRANSPORT_SIMULATED_PAYMENT_ENABLED:'true',
+ HOTEL_ORIGIN_CHECKOUT_ENABLED:'true',HOTEL_ORIGIN_CANCEL_ENABLED:'true',
+ WISATA_INTEROP_CHECKOUT_ENABLED:'true',INTEROP_CORRELATION_ENABLED:'true',
+}:{
+ INTEROP_SIMULATED_PAYMENT_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',INTEROP_CANCEL_REFUND_PERCENT:'90',
+};
+let stage='protected-inputs',wisataId,originalWisataEnv,wisataChanged=false,wisataJournalBefore;
+const attempted=[];
+async function probe(base,path,headers={}){
+ const r=await fetch(base+path,{redirect:'error',signal:AbortSignal.timeout(30000),cache:'no-store',headers:{Accept:'application/json',...headers}});
+ return {status:r.status,body:await r.json()};
+}
+// A closed rollout preserves the current bindings. Scheduling a future window is a separate operation.
+function verifyInactiveWindow(vars){
+ const [start,end]=windowKeys.map(key=>vars[key]);
+ if(start===undefined&&end===undefined)return;
+ assert.ok([start,end].every(value=>/^\d{10}$/.test(value))&&Number(start)<Number(end)&&Number(end)*1000<=Date.now(),
+  'A configured reader window has not ended or is invalid');
+}
+function journal(n,upper,baseline){
+ assert.ok(Number.isSafeInteger(n)&&Number.isSafeInteger(upper)&&n>=baseline&&upper>=n,'Canonical journal below baseline');
+ return {count:n,upperCursor:1_000_000_000_000+upper,baseline};
+}
+async function workerJournal(s){
+ const result=await cf('/d1/database/'+s.db+'/query','POST',{sql:journalSql,params:[]});
+ const row=result[0]?.results?.[0];
+ assert.ok(result[0]?.success!==false&&row);
+ return journal(row.n,row.upper,s.name===S?100:33);
+}
+async function wisataJournal(){
+ const r=await fetch('https://'+tursoHost+'/v2/pipeline',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+  headers:{Authorization:'Bearer '+process.env.TURSO_STAGING_AUTH_TOKEN,'Content-Type':'application/json'},
+  body:JSON.stringify({requests:[{type:'execute',stmt:{sql:journalSql,args:[],want_rows:true}},{type:'close'}]})});
+ assert.ok(r.ok,'Turso read-only aggregate HTTP '+r.status);
+ const data=await r.json();
+ assert.ok(data.baton===null&&data.results?.length===2&&data.results.every(x=>x.type==='ok'));
+ const result=data.results[0].response.result;
+ assert.ok(result.affected_row_count===0&&result.rows.length===1&&result.rows[0].every(v=>v.type==='integer'));
+ const [n,upper]=result.rows[0];
+ return journal(Number(n.value),Number(upper.value),57);
+}
+async function alias(expected,expectedSha){
+ const d=await getDeployment(host);
+ assert.ok(deploymentId(d)===expected&&deploymentProjectMatches(d)&&d.readyState==='READY'&&d.meta?.githubCommitSha===expectedSha,'Unexpected staging alias');
+ return d;
+}
+let transactionEnd;
+function requireTime(){
+ assert.ok(transactionEnd-Date.now()>=15*60000,'Insufficient time remains for execution and cleanup');
+}
+async function activateWorker(s){
+ await inspect(s,s.previous);
+ requireTime();
+ same(await workerJournal(s),s.beforeJournal,'Journal changed before activation');
+ attempted.push(s);
+ const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,
+  d1_databases:[{binding:'DB',database_name:s.name+'-demo-db',database_id:s.db}],
+  services:[{binding:s.binding,service:s.peer}],vars:{...s.vars,...workerOverrides(s)},triggers:{crons:[]}};
+ if(s.name===S)cfg.assets={directory:'./public',binding:'ASSETS',run_worker_first:true};
+ const config='wrangler.pm030-e1.jsonc';
+ writeFileSync(join(s.folder,config),JSON.stringify(cfg),{mode:0o600,flag:'wx'});
+ await promisify(execFile)(resolve(s.folder,'node_modules/.bin/wrangler'),['deploy','--config',config,'--keep-vars','--message',label(s)],{
+  cwd:s.folder,timeout:180000,maxBuffer:4*1024*1024,env:{PATH:process.env.PATH,HOME:process.env.HOME,CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:token},
+ });
+ const version=await active(s);
+ assert.equal((await cf('/workers/scripts/'+s.name+'/versions/'+version)).annotations?.['workers/message'],label(s));
+ s.item.openedVersion=version;
+ await inspect(s,version,true);
+}
+async function restoreWorker(s){
+ const version=await active(s);
+ if(version!==s.previous){
+  assert.equal((await cf('/workers/scripts/'+s.name+'/versions/'+version)).annotations?.['workers/message'],label(s),'Unexpected concurrent version');
+  await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:s.previous,percentage:100}]});
+ }
+ await inspect(s,s.previous);
+ assert.ok((await workerJournal(s)).count>=s.beforeJournal.count,'Canonical journal lost records');
+}
+async function readProjectEnv(){
+ const data=await api(envPath+'?decrypt=false',{operation:'environment-metadata'});
+ assert.ok(Array.isArray(data.envs));
+ return data.envs.filter(row=>row.target?.includes('production'));
+}
+async function patchPlain(row,value){
+ assert.ok(mutable.includes(row.key)&&row.type==='plain'&&typeof value==='string');
+ same(row.target,['production'],'Unexpected environment selection');
+ await api('/v9/projects/'+project+'/env/'+encodeURIComponent(row.id),{
+  method:'PATCH',operation:'bounded-staging-setting',headers:{'Content-Type':'application/json'},body:JSON.stringify({value}),
+ });
+}
+async function prepareWisataFiles(){
+ const source=files('wisata'),refs=[];
+ assert.ok(source.some(f=>f.file==='app.py')&&source.some(f=>f.file==='public/index.html'));
+ for(let i=0;i<source.length;i+=5){
+  await Promise.all(source.slice(i,i+5).map(async ({file,bytes})=>{
+   const digest=createHash('sha1').update(bytes).digest('hex');
+   await api('/v2/now/files',{method:'POST',operation:'stage-reviewed-source',headers:{'Content-Type':'application/octet-stream','x-vercel-digest':digest},body:bytes});
+   refs.push({file,sha:digest,size:bytes.length});
+  }));
+ }
+ return refs.sort((a,b)=>a.file.localeCompare(b.file));
+}
+async function activateWisata(refs){
+ await alias(previous,sha);
+ same(snapshot(await verifyProject()),snapshot(originalWisataEnv),'Concurrent staging project settings change');
+ requireTime();
+ wisataChanged=true;
+ for(const key of mutable){
+  const row=originalWisataEnv.find(item=>item.key===key);
+  await patchPlain(row,overrides[key]);
+ }
+ await verifyProject(true);
+ const candidate=await api('/v13/deployments',{method:'POST',operation:'deploy-isolated-wisata',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  name,project,target:'production',files:refs,meta:{githubCommitSha:sha,pm030Scope:'isolated-staging-acceptance',pm030Run:run},
+ })});
+ wisataId=deploymentId(candidate);
+ assert.match(wisataId??'',/^dpl_[a-z0-9]+$/i);
+ evidence.wisataOpenedDeployment=wisataId;
+ for(let i=0;i<65&&Date.now()<transactionEnd-20*60000;i++){
+  const current=await getDeployment(wisataId);
+  assert.ok(deploymentProjectMatches(current)&&!['ERROR','CANCELED'].includes(current.readyState));
+  if(current.readyState==='READY'&&deploymentId(await getDeployment(host))===wisataId)break;
+  await sleep(6000);
+ }
+ await alias(wisataId,sha);
+}
+async function restoreWisata(){
+ const failures=[];
+ try{
+  const current=await getDeployment(host);
+  if(deploymentId(current)!==previous){
+   assert.ok(deploymentProjectMatches(current)&&current.meta?.pm030Run===run&&current.meta?.pm030Scope==='isolated-staging-acceptance');
+   await api('/v2/deployments/'+previous+'/aliases',{method:'POST',operation:'restore-staging-alias',headers:{'Content-Type':'application/json'},body:JSON.stringify({alias:host})});
+  }
+  if(wisataId){
+   const candidate=await getDeployment(wisataId);
+   assert.ok(deploymentProjectMatches(candidate)&&candidate.meta?.pm030Run===run);
+   if(['QUEUED','INITIALIZING','BUILDING'].includes(candidate.readyState))
+    await api('/v12/deployments/'+wisataId+'/cancel',{method:'PATCH',operation:'cancel-unfinished-staging-candidate'});
+  }
+ }catch{failures.push('alias');}
+ for(const key of mutable){
+  try{
+   const old=originalWisataEnv.find(item=>item.key===key);
+   const rows=(await readProjectEnv()).filter(item=>item.key===key);
+   assert.ok(rows.length===1&&rows[0].id===old.id&&[old.value,overrides[key]].includes(rows[0].value));
+   if(rows[0].value!==old.value)await patchPlain(rows[0],old.value);
+  }catch{failures.push(key);}
+ }
+ assert.equal(failures.length,0,'Staging restoration needs operator review');
+ for(let i=0;i<15;i++){
+  if(deploymentId(await getDeployment(host))===previous)break;
+  await sleep(2000);
+ }
+ await alias(previous,sha);
+ same(snapshot(await verifyProject()),snapshot(originalWisataEnv),'Restored staging configuration differs');
+ assert.ok((await wisataJournal()).count>=wisataJournalBefore.count,'Wisata canonical journal lost records');
+}
+async function assertHealth(base){
+ assert.equal((await probe(base,'/api/v1/health')).status,200);
+ assert.equal((await probe(base,'/api/v1/interop/booking-events?after=0&limit=1')).status,401);
+}
+async function runCase(provider,date,option,openedAt){
+ requireTime();
+ const output='pm030-'+(provider==='WIS'?'wis':'sty')+'-e1.json';
+ rmSync(output,{force:true});
+ const args=['ops/pm030-staging-e1.mjs',provider,'pm030-internal-case-candidates.json',date,...(option?[option]:[])];
+ const env={PATH:process.env.PATH,GITHUB_RUN_ID:run,CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:token,VERCEL_STAGING_TOKEN:vercelToken,PM030_TRANSACTION_APPROVED:'true',PM030_TRANSACTION_START_UTC:new Date(openedAt).toISOString(),
+  PM030_TRANSACTION_END_UTC:new Date(transactionEnd).toISOString(),PM030_TRANSACTION_STAY_VERSION:specs[0].item.openedVersion,
+  PM030_TRANSACTION_TRANS_VERSION:specs[1].item.openedVersion,PM030_TRANSACTION_WISATA_DEPLOYMENT:wisataId};
+ try{await promisify(execFile)(process.execPath,args,{env,timeout:Math.min(20*60000,transactionEnd-Date.now()-30000),maxBuffer:1024*1024});}
+ finally{
+  if(existsSync(output))evidence.cases.push(JSON.parse(readFileSync(output,'utf8')));
+ }
+ const result=evidence.cases.at(-1);
+ assert.ok(result?.provider===provider&&result.result==='PASS_E1_HTTP_FLOW'&&result.restored===true);
+}
+async function verifyInboxCursor(){
+ const read=path=>JSON.parse(readFileSync(path,'utf8'));
+ const before=read('baseline/pm030-booking-inbox-baseline.json');
+ await promisify(execFile)(process.execPath,['ops/pm030-sync-inbox-observer.mjs','--booking-baseline','pm030-after-closure-inbox.json'],
+  {env:{...process.env,PM030_INBOX_MONITOR_APPROVED:'true'},timeout:180000,maxBuffer:2*1024*1024});
+ const after=read('pm030-after-closure-inbox.json');
+ const cursors=report=>Object.fromEntries(report.rows.map(row=>{assert.equal(row.ok,true);return [row.from+'>'+row.to,row.cursor];}));
+ const prior=cursors(before),current=cursors(after);
+ assert.equal(Object.keys(current).length,6);
+ same(current,prior,'Inbox cursor changed during the canonical-only window');
+ evidence.legacyInboxCursorsVerified=true;
+}
+async function execute(){
+ assert.match(run??'',/^\d{1,20}$/);
+ assert.equal(process.env.PM030_E1_WINDOW_APPROVED,'true');
+ assert.ok(account&&token&&vercelToken&&process.env.TURSO_STAGING_AUTH_TOKEN);
+ const closed=JSON.parse(readFileSync('canonical-evidence/pm030-canonical-window.json','utf8'));
+ const denied=JSON.parse(readFileSync('canonical-evidence/pm030-canonical-closed-get.json','utf8'));
+ assert.equal(closed.result,'PASS_CANONICAL_WINDOW_AND_CLOSURE');
+ assert.ok(Date.now()>=Date.parse(closed.endUtc)&&closed.closure.length===3&&closed.closure.every(item=>item.restored));
+ assert.equal(denied.result,'PASS_EVENT_READER_DENIED_AFTER_EXPIRY');
+ const scope=JSON.parse(readFileSync('ops/pm030-e1-window-request.json','utf8'));
+ same(scope,{scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,
+  stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');
+ stage='verify-closed-baselines';
+ for(const [i,s] of specs.entries()){
+  const dbName=s.name+'-demo-db';
+  const matches=(await cf('/d1/database?name='+encodeURIComponent(dbName))).filter(item=>item.name===dbName);
+  assert.ok(matches.length===1&&/^[a-f0-9-]{36}$/.test(matches[0].uuid)&&!deny.has(matches[0].uuid));
+  s.db=matches[0].uuid;
+  Object.assign(s,await inspect(s,s.previous));
+  assert.ok(s.secretNames.includes(reader)&&s.secretNames.includes('BOOKING_EVENT_FEED_KEYS'));
+  verifyInactiveWindow(s.vars);
+  s.beforeJournal=await workerJournal(s);
+  assert.equal(s.beforeJournal.count,i===0?100:33);
+  s.item={provider:s.name,baselineVersion:s.previous,journal:s.beforeJournal};evidence.providers.push(s.item);
+ }
+ await alias(previous,sha);
+ originalWisataEnv=await verifyProject();
+ for(const key of ['ADDON_HOTEL_TOKEN','ADDON_TRANSPORT_TOKEN'])
+  assert.ok(originalWisataEnv.some(row=>row.key===key&&['encrypted','sensitive','secret'].includes(row.type)));
+ wisataJournalBefore=await wisataJournal();
+ assert.equal(wisataJournalBefore.count,57);
+ stage='verify-inbox-cursors-after-closure';
+ await verifyInboxCursor();
+ stage='stage-reviewed-wisata-files';
+ const refs=await prepareWisataFiles();
+ const openedAt=Date.now();
+ transactionEnd=openedAt+60*60000;
+ stage='activate-isolated-e1';
+ const activation=await Promise.allSettled([...specs.map(activateWorker),activateWisata(refs)]);
+ evidence.activation=activation.map((row,i)=>({target:i===2?name:specs[i].name,ok:row.status==='fulfilled'}));
+ assert.ok(activation.every(row=>row.status==='fulfilled'),'Activation failed');
+ stage='stay-e1';
+ const outcomes=[];
+ try{await runCase('STY',...scope.stayDates,openedAt);outcomes.push(true);}
+ catch{
+  outcomes.push(false);
+  const stayCase=evidence.cases.find(row=>row.provider==='STY');
+  assert.ok(stayCase?.restored===true||stayCase?.result==='PRECONDITION_FAILED','Prior Stay case has uncertain cleanup');
+ }
+ stage='wisata-e1';
+ await runCase('WIS',scope.wisataDate,null,openedAt);
+ assert.ok(outcomes.every(Boolean),'Stay E1 failed even though cleanup was verified');
+}
+let passed=false;
+try{await execute();passed=true;}
+catch(error){
+ evidence.failedStage=stage;
+ evidence.failureType=error?.name==='AssertionError'?'AssertionError':'Error';
+ if(vercelCheck)evidence.vercelDiagnostic=vercelCheck;
+}finally{
+ const restoreTargets=[
+  ...attempted.map(s=>[s.name,async()=>{await restoreWorker(s);await assertHealth(origin(s.name));}]),
+  ...(wisataChanged?[[name,async()=>{await restoreWisata();await assertHealth(W);}]]:[]),
+ ];
+ const closures=await Promise.allSettled(restoreTargets.map(([,restore])=>restore()));
+ evidence.closure=closures.map((row,i)=>({provider:restoreTargets[i][0],restored:row.status==='fulfilled'}));
+ const restored=closures.every(row=>row.status==='fulfilled');
+ evidence.result=passed&&restored?'PASS_STAGING_E1_BOTH_ORIGINS':restored?'FAIL_STAGING_E1_RUNTIME_RESTORED_OR_UNCHANGED':'FAIL_STAGING_E1_RESTORE_REQUIRES_REVIEW';
+ if(evidence.result!=='PASS_STAGING_E1_BOTH_ORIGINS')process.exitCode=1;
+ writeFileSync('pm030-e1-window.json',JSON.stringify(evidence,null,2)+'\n');
+ console.log(JSON.stringify(evidence));
+}
