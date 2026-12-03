@@ -107,6 +107,12 @@ const run=process.env.GITHUB_RUN_ID;
 const sha256=value=>createHash('sha256').update(value).digest('hex');
 const label=s=>'PM030 dedicated reader closed '+s.sha+' '+run;
 const deploymentId=d=>d.id??d.uid;
+// Vercel deployment responses may represent project identity at either location.
+// Require at least one identity, and reject conflicting or foreign identities.
+const deploymentProjectMatches=d=>{
+ const ids=[d.projectId,d.project?.id].filter(v=>v!==undefined&&v!==null);
+ return ids.length>0&&ids.every(id=>id===project);
+};
 const same=(a,b,message)=>assert.ok(isDeepStrictEqual(a,b),message);
 const obj=rows=>Object.fromEntries(rows.map(v=>[v.key,v.value]));
 const snapshot=rows=>rows.filter(v=>v.key!==reader).map(v=>[v.id,v.key,v.type,v.target,v.updatedAt]).sort((a,b)=>a[0].localeCompare(b[0]));
@@ -151,7 +157,7 @@ async function wisataJournal(){
 }
 async function alias(expected,expectedSha){
  const d=await getDeployment(host);
- assert.ok(deploymentId(d)===expected&&d.projectId===project&&d.readyState==='READY'&&d.meta?.githubCommitSha===expectedSha,'Unexpected staging alias');
+ assert.ok(deploymentId(d)===expected&&deploymentProjectMatches(d)&&d.readyState==='READY'&&d.meta?.githubCommitSha===expectedSha,'Unexpected staging alias');
  return d;
 }
 async function checkRuntime(base,tok){
@@ -195,11 +201,11 @@ async function rollbackWisata(){
  if(wisataRequest&&!wisataId)throw Error('Unknown deployment outcome');
  if(wisataId){
   const d=await getDeployment(wisataId);
-  assert.ok(d.projectId===project&&d.meta?.pm030Run===run);
+  assert.ok(deploymentProjectMatches(d)&&d.meta?.pm030Run===run);
   if(['QUEUED','INITIALIZING','BUILDING'].includes(d.readyState))await api('/v12/deployments/'+wisataId+'/cancel',{method:'PATCH'});
  }
  if(currentId!==previous){
-  assert.ok(currentId===wisataId&&current.projectId===project&&current.meta?.pm030Run===run);
+  assert.ok(currentId===wisataId&&deploymentProjectMatches(current)&&current.meta?.pm030Run===run);
   await api('/v2/deployments/'+previous+'/aliases',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({alias:host})});
  }
  for(let i=0;i<15;i++){if(deploymentId(await getDeployment(host))===previous)break;await sleep(2000);}
@@ -237,12 +243,16 @@ try{
   assert.ok(/^[a-f0-9]{64}$/.test(expected)&&expected===digests[i],'Dedicated reader fingerprint mismatch');
   return {provider:['stay','trans','wisata'][i],independentMatch:true};
  });
- stage='preflight-wisata';
+ stage='preflight-wisata-project-settings';
  const env=await verifyProject();
+ stage='preflight-wisata-existing-reader';
  assert.ok(!env.some(x=>x.key===reader),'Existing dedicated secret requires operator reconciliation');
  originalWisataEnv=snapshot(env);
+ stage='preflight-wisata-booking-pair';
  verifyBookingPair(obj(env),fingerprints[2]);
+ stage='preflight-wisata-alias';
  await alias(previous,priorWisataSha);
+ stage='preflight-wisata-readonly-journal';
  const journalBefore=await wisataJournal();
  evidence.wisata={candidate:sha,previousDeployment:previous,journalBefore};
  for(const [i,s] of specs.entries()){
@@ -294,7 +304,7 @@ try{
  evidence.wisata.attemptedDeployment=wisataId;
  for(let i=0;i<60;i++){
   const candidate=await getDeployment(wisataId);
-  assert.ok(candidate.projectId===project&&!['ERROR','CANCELED'].includes(candidate.readyState));
+  assert.ok(deploymentProjectMatches(candidate)&&!['ERROR','CANCELED'].includes(candidate.readyState));
   if(candidate.readyState==='READY'&&deploymentId(await getDeployment(host))===wisataId)break;
   await sleep(8000);
  }

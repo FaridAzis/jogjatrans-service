@@ -2,7 +2,7 @@ name: PM030 final staging rollout (closed gates)
 on:
   push:
     branches: [ops/stage-contract-02-final]
-    paths: ['.github/workflows/pm030-final-staging-rollout.yml']
+    paths: ['.github/workflows/pm030-final-staging-rollout.yml', 'ops/pm030-final-staging-rollout.mjs']
 permissions:
   contents: read
   actions: read
