@@ -6,6 +6,35 @@ const ORIGIN_PREPAID_METHOD:&str="simulated_prepaid";
 fn origin_now()->i64{js_sys::Date::now() as i64}
 pub(crate) fn origin_enabled(env:&Env)->bool{env.var("RENTAL_ORIGIN_CHECKOUT_ENABLED").ok().is_some_and(|v|v.to_string()=="true")}
 #[derive(Deserialize,Serialize)] struct OriginOrder{booking_id:String,fingerprint:String,reference:String,method:String,rental_total:i64,total:i64,state:String,payment_state:String,owner:Option<String>,updated_ms:i64}
+// Used only after the exact Wisata confirmation has returned durable paid proof.
+fn staging_e6_scope(scope:&str, host:&str, enabled:&str, approved_booking:&str, booking:&str)->bool{
+ scope=="staging"&&host=="jogjatrans-interop-02.jogjawisata.workers.dev"&&enabled=="true"
+  &&approved_booking==booking&&booking.strip_prefix("RT-").is_some_and(|suffix|
+    suffix.len()==10&&suffix.bytes().all(|c|c.is_ascii_digit()||(b'A'..=b'F').contains(&c)))
+}
+fn staging_e6_response_loss(env:&Env,host:&str,b:&super::RentalBookingRow,i:&OriginItem,o:&Offer)->bool{
+ let setting=|key|env.var(key).ok().map(|value|value.to_string()).unwrap_or_default();
+ staging_e6_scope(&setting("BOOKING_EVENT_SCOPE"),host,&setting("RENTAL_ORIGIN_STAGING_E6_ENABLED"),
+  &setting("RENTAL_ORIGIN_STAGING_E6_BOOKING_ID"),&b.booking_id)
+  &&b.customer_name.strip_prefix("PM030-TRN-E6-").is_some_and(|run|
+    (1..=20).contains(&run.len())&&run.bytes().all(|c|c.is_ascii_digit()))
+  &&b.customer_phone=="080000000000"
+  &&matches!(b.vehicle_id.as_str(),"HONDA_VARIO_125"|"NMAX"|"SCOOPY")
+  &&o.partner==Partner::Wisata&&o.resource_id=="66"
+  &&i.item_id==format!("TRN-{}-L2",b.booking_id)
+}
+#[cfg(test)]
+#[test]
+fn staging_e6_scope_rejects_production_and_unrelated_bookings(){
+ let stage="jogjatrans-interop-02.jogjawisata.workers.dev";
+ let booking="RT-01ABCDEF23";
+ assert!(staging_e6_scope("staging",stage,"true",booking,booking));
+ assert!(!staging_e6_scope("production",stage,"true",booking,booking));
+ assert!(!staging_e6_scope("staging","jogjatrans-service.workers.dev","true",booking,booking));
+ assert!(!staging_e6_scope("staging",stage,"false",booking,booking));
+ assert!(!staging_e6_scope("staging",stage,"true",booking,"RT-01ABCDEF24"));
+ assert!(!staging_e6_scope("staging",stage,"true","RT-123","RT-123"));
+}
 #[derive(Deserialize,Serialize)] struct OriginItem{item_id:String,offer_json:String,state:String,hold_id:Option<String>,expires_ms:Option<i64>,voucher_code:Option<String>,error_code:Option<String>}
 #[derive(Deserialize,Serialize)] #[serde(rename_all="camelCase",deny_unknown_fields)]
 struct OriginPick{provider:Partner,offer_key:String,expected_total_price:u64}
@@ -225,6 +254,10 @@ async fn origin_checkout(db:&D1Database,env:&Env,host:&str,b:&super::RentalBooki
   origin_change(db,id,&owner,&i,"CONFIRM_PENDING",None,None,None,None).await?;
   let path=format!("/holds/{h}/confirm");let body=json!({"payment":{"method":"simulated","reference":r.reference,"amount":o.total_price}});
   let mut d=c.request(Method::Post,&path,&[],Some(&origin_key(&i,"confirm")),Some(body)).await.and_then(|v|snapshot(o.partner,v,Some(h),&origin_ref(&i),&o));
+  if d.as_ref().is_ok_and(|v|origin_paid(v,&r,&o))&&staging_e6_response_loss(env,host,b,&i,&o){
+   origin_change(db,id,&owner,&i,"CONFIRM_UNKNOWN",None,None,None,Some("OUTCOME_UNKNOWN")).await?;
+   continue;
+  }
   if !d.as_ref().is_ok_and(|v|origin_paid(v,&r,&o)){d=c.status(h,&origin_ref(&i),&o).await;}
   if let Ok(v)=&d{if origin_paid(v,&r,&o){origin_change(db,id,&owner,&i,"CONFIRMED",None,None,v["voucher"]["code"].as_str(),None).await?;continue;}}
   let failed=d.as_ref().is_ok_and(|v|matches!(v["reservationState"].as_str(),Some("cancelled"|"expired"))&&v["paymentState"]=="unpaid"&&v["payment"].is_null());
