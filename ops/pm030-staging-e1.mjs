@@ -52,6 +52,43 @@ export function assertE1Payment(basket,provider,bookingId,primary,offers){
   return assertPayment(basket,provider,bookingId,primary,offers);
 }
 
+export async function observeScheduledRecovery({initial,read,state,beforeDeadline,expectedUnknownPeer,delay=wait}) {
+  assert.equal(initial.status,'UNKNOWN');
+  assert.equal(initial.order?.paymentState,'paid');
+  assert.equal(initial.addons.length,2);
+  const unresolved=initial.addons.find(line=>line.state==='CONFIRM_UNKNOWN');
+  const confirmed=initial.addons.find(line=>line.state==='CONFIRMED');
+  const voucherCode=line=>line.voucher?.code??line.voucherCode;
+  assert.ok(unresolved?.errorCode==='OUTCOME_UNKNOWN'&&confirmed&&voucherCode(confirmed));
+  assert.equal(unresolved.provider,expectedUnknownPeer);
+  const hasHoldIds=initial.addons.every(line=>typeof line.holdId==='string'&&line.holdId.length>0);
+  const identities=addons=>addons.map(line=>line.itemId??line.holdId).sort();
+  const stable=identities(initial.addons);
+  assert.ok(stable.every(id=>typeof id==='string')&&new Set(stable).size===2);
+  assert.equal(initial.order.pendingAllocation,unresolved.totalPrice);
+  const first=await state();
+  assert.ok(Number.isSafeInteger(first.attempts)&&first.attempts>=0&&Number.isSafeInteger(first.deadlineMs));
+  while(beforeDeadline(first.deadlineMs)){
+    const view=await read();
+    const recovery=await state();
+    assert.ok(Number.isSafeInteger(recovery.attempts)&&recovery.attempts>=first.attempts);
+    assert.equal(recovery.deadlineMs,first.deadlineMs);
+    if(view.status==='CONFIRMED'&&recovery.state==='done'&&recovery.attempts>0){
+      assert.equal(view.order.paymentReference,initial.order.paymentReference);
+      assert.equal(view.order.allocatedTotal,view.order.totalPrice);
+      assert.equal(view.order.pendingAllocation,0);
+      const confirmedLine=view.addons.find(line=>(line.itemId??line.holdId)===(confirmed.itemId??confirmed.holdId));
+      assert.equal(voucherCode(confirmedLine??{}),voucherCode(confirmed));
+      assert.deepEqual(identities(view.addons),stable);
+      if(hasHoldIds)assert.deepEqual(view.addons.map(line=>line.holdId).sort(),initial.addons.map(line=>line.holdId).sort());
+      return {view,attempts:recovery.attempts};
+    }
+    assert.notEqual(recovery.state,'manual_required');
+    await delay(3000);
+  }
+  assert.fail('Scheduled recovery not witnessed inside the safe cleanup deadline');
+}
+
 export async function observeWisataRecovery(initial,read,state,beforeDeadline,delay=wait){
   assert.equal(initial.status,'UNKNOWN');
   assert.equal(initial.order?.paymentState,'paid');
@@ -117,7 +154,10 @@ async function checkout({send,path,payload,read,cancel,assertHeld,primary,quotes
   await assertHeld();
   const replay=await send(path,payload);
   assert.deepEqual(assertPayment(replay,provider,id,primary,quotes),proof);
-  assert.deepEqual(replay.addons,paid.addons);
+  // Owner GET adds a current action hint that the checkout POST does not carry.
+  // Replay must preserve every durable field, including the voucher.
+  const durable=rows=>rows.map(({cancelEligible,...line})=>line);
+  assert.deepEqual(durable(replay.addons),durable(paid.addons));
   await assertHeld();
   const cancelled=await cancel();
   const refund=assertCancellation(cancelled,primary,paid);
@@ -126,13 +166,13 @@ async function checkout({send,path,payload,read,cancel,assertHeld,primary,quotes
   Object.assign(evidence,proof,{refund});
 }
 
-export async function runStay({stay,wisata,date,nextDate,identity,evidence,beforePayment=()=>{}}){
+export async function runStay({stay,wisata,date,nextDate,identity,evidence,beforePayment=()=>{},recovery}){
   const end=addDay(nextDate,1);
   const owner={ 'X-Booking-Email':identity.email };
   const stockRoom=async()=>select(await stay('/rooms?checkIn='+date+'&checkOut='+end),[rooms[0]],'roomId','totalPrice')[0];
   const rent=async()=>(await stay('/interop/rental/offers?checkIn='+date+'&checkOut='+end+'&type=motor&withDriver=false')).vehicles;
   const quota=async day=>(await wisata('/destinations/66/availability?date='+day+'&qty=1')).remaining;
-  const room=await stockRoom(),rental=select(await rent(),vehicles,'id','unitsAvailable');
+  const room=await stockRoom(),rental=recovery?[]:select(await rent(),vehicles,'id','unitsAvailable');
   assert.equal(room.hotelId,'H08');
   assert.ok(positive(room.unitsAvailable));
   const dates=[date,nextDate];
@@ -145,7 +185,7 @@ export async function runStay({stay,wisata,date,nextDate,identity,evidence,befor
   }
   async function stock(delta){
     assert.equal((await stockRoom()).unitsAvailable,room.unitsAvailable-delta);
-    const current=await rent();
+    const current=rental.length?await rent():[];
     for(const item of rental)assert.equal(current.find(row=>row.id===item.id)?.unitsAvailable??0,item.unitsAvailable-delta);
     for(const day of dates)assert.equal(await quota(day),1-delta);
   }
@@ -174,12 +214,23 @@ export async function runStay({stay,wisata,date,nextDate,identity,evidence,befor
     const record=await own();
     assert.equal(record.payment.status,'unpaid');
     assert.equal(record.totalPrice,room.totalPrice);
+    if(recovery)await recovery.scopeFault(id);
     const addons=[...rental.map(item=>{
       assert.ok(item.startDate===date&&item.endDate===end&&positive(item.totalPrice)&&item.simulation===true);
       return {provider:'transport',offerId:item.offerId,resourceId:item.id,startDate:date,endDate:end,quantity:1,expectedTotalPrice:item.totalPrice};
     }),...tickets];
     await checkout({send,path,payload:{method:'qris',consent:true,addons},read,cancel,assertHeld:()=>stock(1),primary:room.totalPrice,
-      quotes:addons.map(offer=>({provider:offer.provider,total:offer.expectedTotalPrice})),provider:'STY',id,evidence,beforePayment});
+      quotes:addons.map(offer=>({provider:offer.provider,total:offer.expectedTotalPrice})),provider:'STY',id,evidence,beforePayment,
+      ...(recovery?{settle:async (initial,replay)=>{
+        assert.equal(initial.status,'UNKNOWN');
+        const same=await replay();
+        assert.ok(['UNKNOWN','CONFIRMED'].includes(same.status));
+        assert.equal(same.order?.paymentReference,initial.order?.paymentReference);
+        assert.deepEqual(same.addons.map(line=>line.itemId).sort(),initial.addons.map(line=>line.itemId).sort());
+        const {view,attempts}=await recovery.observe(initial,read,id);
+        evidence.scheduledRecoveryAttempts=attempts;
+        return view;
+      }}:{})});
   }finally{
     const record=await own();
     if(record.status!=='cancelled'){

@@ -12,6 +12,10 @@ Driver menjalankan dua kasus berurutan di paket kandidat 15628619813 dengan serv
 
 Workflow `pm030-e1-window.yml` memakai environment terlindungi yang sama dengan canonical. Ia membuka flag transaksi minimum, menjalankan Stay dan Wisata secara berurutan, lalu mengembalikan versi tertutup. Canonical, scheduler, Worker-origin checkout Trans dan sync tetap OFF sepanjang E1. Bukti disposable tidak menaikkan hitungan 13/18 staging.
 
+## Antrean GitHub Actions E1 — 4 Desember 2026 WIB
+
+[Run 47146603530](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47146603530) attempt 2 mempertahankan evidence gate SUCCESS. Job `144469344346` QUEUED tanpa log runner; akun FaridAzis menerima notifikasi review, tetapi tidak melihat tombol Review deployments dan API `pending_deployments` mengembalikan `[]` pada kedua attempt. `interop-staging` mewajibkan review FaridAzis, dengan Prevent self-review dan wait timer OFF. Run recovery sebelumnya berhasil pada environment yang sama. GitHub menunjukkan rerun [47146193656](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47146193656) menunggu run terbaru dalam grup `interop-02-staging`; pembatalannya tidak melepaskan job terbaru. Penyebab server belum terkonfirmasi. Bukti tersebut siap disertakan ke GitHub Support. Jangan ulangi run tanpa pemulihan approval atau perubahan material yang ditinjau.
+
 ## E6 pada kandidat staging saat ini
 
 | Provider | Bukti tersedia | Kebutuhan untuk eksekusi staging |
@@ -19,6 +23,8 @@ Workflow `pm030-e1-window.yml` memakai environment terlindungi yang sama dengan 
 | Stay | Controlled response loss staging pada kandidat lama dan scheduled recovery pada paket disposable kandidat saat ini | Workflow lama masih mengunci versi periode 1 Desember dan deployment Wisata dengan cancellation ON. Adaptasikan ke tiga baseline tertutup yang diverifikasi di atas dan gunakan fixture serta fault hook yang terikat pada satu booking. |
 | Trans | [Disposable dua peer](evidence/pm030-trans-e6-two-peers-disposable-2026-12-03.json) mencatat dua upaya recovery, satu pembayaran dan refund rental 90% | Jalankan fault hanya pada hold sintetis yang dimiliki runner, buktikan recovery scheduler dan cleanup tanpa menghentikan peer untuk pengguna lain. |
 | Wisata | Disposable paket 15628619813 membuktikan scheduled recovery dua kali dan pemulihan stok | Jalankan pada alias staging terisolasi dengan fault terikat pada satu booking dan verifikasi rollback terpisah dari perubahan alias maupun variabel proyek. |
+
+Harness loopback `pm030-stay-e6-native-local.mjs` dan `pm030-wisata-e6-native-local.mjs` serta bukti [Stay](evidence/pm030-stay-e6-disposable-2026-12-03.json) dan [Wisata](evidence/pm030-wisata-e6-disposable-2026-12-03.json) memakai paket kandidat yang sudah direview. Mode recovery Stay bersifat opsional dan job staging E1 tidak memilihnya.
 
 E6 memerlukan paket terlindungi tersendiri setelah E1 memulihkan baseline. Ketiga bukti disposable tetap dipakai tanpa menghitungnya sebagai PASS staging.
 
