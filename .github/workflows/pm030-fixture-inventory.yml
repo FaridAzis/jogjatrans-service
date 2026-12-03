@@ -2,23 +2,63 @@ name: PM030 staged fixture inventory discovery
 on:
   push:
     branches: [ops/stage-contract-02-final]
-    paths: ['.github/workflows/pm030-fixture-inventory.yml','ops/pm030-fixture-inventory.mjs']
+    paths: ['.github/workflows/pm030-fixture-inventory.yml','ops/pm030-fixture-ownership.mjs']
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
 jobs:
-  fixture-inventory:
+  read-only-ownership:
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 12
+    environment: interop-staging
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Discover available staging inventory without booking
-        run: node ops/pm030-fixture-inventory.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download verified closed rollout evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-staging-rollout
+          path: prior-rollout
+          run-id: '47038256490'
+          github-token: ${{ github.token }}
+      - name: Verify exact rollout artifact and owner review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const base='https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/';
+          async function get(path){
+            const r=await fetch(base+path,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+            assert.equal(r.status,200);
+            return r.json();
+          }
+          const rollout=await get('47038256490');
+          assert.equal(rollout.head_sha,'4aa49f2bdb0dcdfa9debc3bbaa3239c3e899b1e2');
+          assert.equal(rollout.conclusion,'success');
+          const a=await get('47038256490/artifacts');
+          assert.deepEqual(a.artifacts.filter(x=>x.name==='pm030-final-staging-rollout'&&!x.expired).map(x=>x.id),[15686614588]);
+          const approvals=await get(process.env.RUN_ID+'/approvals');
+          assert.ok(approvals.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - name: Verify scoped staging bindings and query aggregate fixture history
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+        run: node ops/pm030-fixture-ownership.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pm030-staging-fixtures
-          path: pm030-staging-fixtures.json
-          if-no-files-found: error
-          retention-days: 7
+          name: pm030-staging-fixture-ownership-redacted
+          path: pm030-fixture-ownership.json
+          if-no-files-found: warn
