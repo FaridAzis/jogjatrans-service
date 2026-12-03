@@ -97,7 +97,7 @@ test('Wisata E6 accepts only a persisted scheduled attempt and unchanged holds/p
   const first={itemId:'WIS-WJ-TEST1234-L1',provider:'hotel',state:'CONFIRM_UNKNOWN',holdId:'LH-1',errorCode:'OUTCOME_UNKNOWN',totalPrice:10000};
   const second={itemId:'WIS-WJ-TEST1234-L2',provider:'hotel',state:'CONFIRMED',holdId:'LH-2',voucher:{code:'same-voucher'}};
   const initial={status:'UNKNOWN',order:{paymentReference:reference,paymentState:'paid',pendingAllocation:10000},addons:[first,second]};
-  const done={status:'CONFIRMED',order:{paymentReference:reference},addons:[{...first,state:'CONFIRMED'},second]};
+  const done={status:'CONFIRMED',order:{paymentReference:reference,totalPrice:30000,allocatedTotal:30000,pendingAllocation:0},addons:[{...first,state:'CONFIRMED'},second]};
   let checks=0;
   const state=async()=>++checks<3?{state:'pending',attempts:0,deadlineMs:5}:{state:'done',attempts:1,deadlineMs:5};
   const recovered=await observeWisataRecovery(initial,async()=>done,state,()=>true,async()=>{});

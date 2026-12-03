@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
-import {readWisataRecovery} from './pm030-sync-inbox-observer.mjs';
+import {readWisataRecovery,verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 
 const hosts={
   hotel:'https://jogjastay-interop-02.jogjawisata.workers.dev',
@@ -52,31 +52,48 @@ export function assertE1Payment(basket,provider,bookingId,primary,offers){
   return assertPayment(basket,provider,bookingId,primary,offers);
 }
 
-export async function observeWisataRecovery(initial,read,state,beforeDeadline,delay=wait){
+export async function observeScheduledRecovery({initial,read,state,beforeDeadline,expectedUnknownPeer,delay=wait}) {
   assert.equal(initial.status,'UNKNOWN');
   assert.equal(initial.order?.paymentState,'paid');
   assert.equal(initial.addons.length,2);
   const unresolved=initial.addons.find(line=>line.state==='CONFIRM_UNKNOWN');
   const confirmed=initial.addons.find(line=>line.state==='CONFIRMED');
-  assert.ok(unresolved?.errorCode==='OUTCOME_UNKNOWN'&&confirmed?.voucher?.code);
-  assert.ok(initial.addons.every(line=>line.provider==='hotel'&&typeof line.holdId==='string'&&line.holdId.length>0));
-  assert.equal(new Set(initial.addons.map(line=>line.holdId)).size,2);
+  const voucherCode=line=>line.voucher?.code??line.voucherCode;
+  assert.ok(unresolved?.errorCode==='OUTCOME_UNKNOWN'&&confirmed&&voucherCode(confirmed));
+  assert.equal(unresolved.provider,expectedUnknownPeer);
+  const hasHoldIds=initial.addons.every(line=>typeof line.holdId==='string'&&line.holdId.length>0);
+  const identities=addons=>addons.map(line=>line.itemId??line.holdId).sort();
+  const stable=identities(initial.addons);
+  assert.ok(stable.every(id=>typeof id==='string')&&new Set(stable).size===2);
   assert.equal(initial.order.pendingAllocation,unresolved.totalPrice);
   const first=await state();
   assert.ok(Number.isSafeInteger(first.attempts)&&first.attempts>=0&&Number.isSafeInteger(first.deadlineMs));
   while(beforeDeadline(first.deadlineMs)){
     const view=await read();
     const recovery=await state();
+    assert.ok(Number.isSafeInteger(recovery.attempts)&&recovery.attempts>=first.attempts);
+    assert.equal(recovery.deadlineMs,first.deadlineMs);
     if(view.status==='CONFIRMED'&&recovery.state==='done'&&recovery.attempts>0){
       assert.equal(view.order.paymentReference,initial.order.paymentReference);
-      assert.equal(view.addons.find(line=>line.itemId===confirmed.itemId)?.voucher?.code,confirmed.voucher.code);
-      assert.deepEqual(view.addons.map(line=>line.holdId).sort(),initial.addons.map(line=>line.holdId).sort());
+      assert.equal(view.order.allocatedTotal,view.order.totalPrice);
+      assert.equal(view.order.pendingAllocation,0);
+      const confirmedLine=view.addons.find(line=>(line.itemId??line.holdId)===(confirmed.itemId??confirmed.holdId));
+      assert.equal(voucherCode(confirmedLine??{}),voucherCode(confirmed));
+      assert.deepEqual(identities(view.addons),stable);
+      if(hasHoldIds)assert.deepEqual(view.addons.map(line=>line.holdId).sort(),initial.addons.map(line=>line.holdId).sort());
       return {view,attempts:recovery.attempts};
     }
     assert.notEqual(recovery.state,'manual_required');
     await delay(3000);
   }
   assert.fail('Scheduled recovery not witnessed inside the safe cleanup deadline');
+}
+
+export async function observeWisataRecovery(initial,read,state,beforeDeadline,delay=wait){
+  assert.ok(initial.addons.every(line=>line.provider==='hotel'));
+  assert.ok(initial.addons.every(line=>typeof line.holdId==='string'&&line.holdId.length>0));
+  assert.equal(new Set(initial.addons.map(line=>line.holdId)).size,2);
+  return observeScheduledRecovery({initial,read,state,beforeDeadline,expectedUnknownPeer:'hotel',delay});
 }
 
 function assertCancellation(basket,primary,paid){
@@ -117,7 +134,10 @@ async function checkout({send,path,payload,read,cancel,assertHeld,primary,quotes
   await assertHeld();
   const replay=await send(path,payload);
   assert.deepEqual(assertPayment(replay,provider,id,primary,quotes),proof);
-  assert.deepEqual(replay.addons,paid.addons);
+  // Owner GET adds a current action hint that the checkout POST does not carry.
+  // Replay must preserve every durable field, including the voucher.
+  const durable=rows=>rows.map(({cancelEligible,...line})=>line);
+  assert.deepEqual(durable(replay.addons),durable(paid.addons));
   await assertHeld();
   const cancelled=await cancel();
   const refund=assertCancellation(cancelled,primary,paid);
@@ -126,13 +146,13 @@ async function checkout({send,path,payload,read,cancel,assertHeld,primary,quotes
   Object.assign(evidence,proof,{refund});
 }
 
-export async function runStay({stay,wisata,date,nextDate,identity,evidence,beforePayment=()=>{}}){
+export async function runStay({stay,wisata,date,nextDate,identity,evidence,beforePayment=()=>{},recovery}){
   const end=addDay(nextDate,1);
   const owner={ 'X-Booking-Email':identity.email };
   const stockRoom=async()=>select(await stay('/rooms?checkIn='+date+'&checkOut='+end),[rooms[0]],'roomId','totalPrice')[0];
   const rent=async()=>(await stay('/interop/rental/offers?checkIn='+date+'&checkOut='+end+'&type=motor&withDriver=false')).vehicles;
   const quota=async day=>(await wisata('/destinations/66/availability?date='+day+'&qty=1')).remaining;
-  const room=await stockRoom(),rental=select(await rent(),vehicles,'id','unitsAvailable');
+  const room=await stockRoom(),rental=recovery?[]:select(await rent(),vehicles,'id','unitsAvailable');
   assert.equal(room.hotelId,'H08');
   assert.ok(positive(room.unitsAvailable));
   const dates=[date,nextDate];
@@ -145,7 +165,7 @@ export async function runStay({stay,wisata,date,nextDate,identity,evidence,befor
   }
   async function stock(delta){
     assert.equal((await stockRoom()).unitsAvailable,room.unitsAvailable-delta);
-    const current=await rent();
+    const current=rental.length?await rent():[];
     for(const item of rental)assert.equal(current.find(row=>row.id===item.id)?.unitsAvailable??0,item.unitsAvailable-delta);
     for(const day of dates)assert.equal(await quota(day),1-delta);
   }
@@ -174,12 +194,23 @@ export async function runStay({stay,wisata,date,nextDate,identity,evidence,befor
     const record=await own();
     assert.equal(record.payment.status,'unpaid');
     assert.equal(record.totalPrice,room.totalPrice);
+    if(recovery)await recovery.scopeFault(id);
     const addons=[...rental.map(item=>{
       assert.ok(item.startDate===date&&item.endDate===end&&positive(item.totalPrice)&&item.simulation===true);
       return {provider:'transport',offerId:item.offerId,resourceId:item.id,startDate:date,endDate:end,quantity:1,expectedTotalPrice:item.totalPrice};
     }),...tickets];
     await checkout({send,path,payload:{method:'qris',consent:true,addons},read,cancel,assertHeld:()=>stock(1),primary:room.totalPrice,
-      quotes:addons.map(offer=>({provider:offer.provider,total:offer.expectedTotalPrice})),provider:'STY',id,evidence,beforePayment});
+      quotes:addons.map(offer=>({provider:offer.provider,total:offer.expectedTotalPrice})),provider:'STY',id,evidence,beforePayment,
+      ...(recovery?{settle:async (initial,replay)=>{
+        assert.equal(initial.status,'UNKNOWN');
+        const same=await replay();
+        assert.ok(['UNKNOWN','CONFIRMED'].includes(same.status));
+        assert.equal(same.order?.paymentReference,initial.order?.paymentReference);
+        assert.deepEqual(same.addons.map(line=>line.itemId).sort(),initial.addons.map(line=>line.itemId).sort());
+        const {view,attempts}=await recovery.observe(initial,read,id);
+        evidence.scheduledRecoveryAttempts=attempts;
+        return view;
+      }}:{})});
   }finally{
     const record=await own();
     if(record.status!=='cancelled'){
@@ -287,13 +318,10 @@ async function proveStagingIsolation(run,wisataRecovery){
   const names=['jogjastay-interop-02','jogjatrans-interop-02'];
   for(const name of names){
     const root='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/'+name;
-    const [configuration,schedules,deployed]=await Promise.all([
-      get(root+'/settings',cloudflare),get(root+'/schedules',cloudflare),get(root+'/deployments',cloudflare),
+    const [schedules,deployed]=await Promise.all([
+      get(root+'/schedules',cloudflare),get(root+'/deployments',cloudflare),
     ]);
-    assert.ok(configuration.success&&schedules.success&&deployed.success);
-    const variables=Object.fromEntries(configuration.result.bindings.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text]));
-    assert.equal(variables.BOOKING_EVENT_SCOPE,'staging');
-    for(const flag of eventFlags)assert.equal(variables[flag],'false');
+    assert.ok(schedules.success&&deployed.success);
     assert.deepEqual(Array.isArray(schedules.result)?schedules.result:schedules.result.schedules,[]);
     const latest=[...(deployed.result.deployments??deployed.result)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0];
     assert.equal(latest.versions.length,1);
@@ -303,6 +331,10 @@ async function proveStagingIsolation(run,wisataRecovery){
     assert.match(expected??'',/^[a-f0-9-]{36}$/);
     assert.equal(id,expected);
     const version=await get(root+'/versions/'+id,cloudflare);
+    assert.ok(version.success&&version.result.id===id&&Array.isArray(version.result.resources?.bindings));
+    const variables=Object.fromEntries(version.result.resources.bindings.filter(b=>b.type==='plain_text').map(b=>[b.name,b.text]));
+    assert.equal(variables.BOOKING_EVENT_SCOPE,'staging');
+    for(const flag of eventFlags)assert.equal(variables[flag],'false');
     const sha=name===names[0]?'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a':'fb5fb5aceec586a171aba58b93593d859d28d231';
     assert.equal(version.result.annotations?.['workers/message'],'PM030 acceptance staging '+sha+' '+run);
   }
@@ -330,6 +362,24 @@ async function proveStagingIsolation(run,wisataRecovery){
   }
 }
 
+function wisataScheduler(id,deadline){
+ const secret=process.env.PM030_WISATA_CRON_SECRET??'';
+ assert.ok(/^[\x21-\x7e]{32,256}$/.test(secret),'Protected scheduler credential required');
+ return async()=>{
+  const state=await verifyWisataRecoveryQueue(id);
+  if(state.state!=='pending'||Date.now()<state.nextAttemptMs)return;
+  assert.ok(Date.now()<Math.min(state.deadlineMs,deadline),'Recovery deadline reached');
+  const response=await fetch(hosts.wisata+'/api/v1/internal/booking-events/cron',{
+   method:'GET',redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+secret,Accept:'application/json'},
+   signal:AbortSignal.timeout(20000),
+  });
+  assert.equal(response.status,200);
+  const metadata=await response.json();
+  assert.equal(metadata.recovery?.status,'ok');
+  assert.ok(metadata.recovery.processed===0||metadata.recovery.processed===1);
+ };
+}
+
 async function main(){
   const [provider,admissionPath,date,option]=process.argv.slice(2);
   const scenario=provider==='WIS'&&option==='--e6'?'E6':'E1';
@@ -350,7 +400,11 @@ async function main(){
     assert.ok(plan.dates.includes(date)&&Date.parse(date)>=Date.now()+4*86400000);
     if(provider==='STY')assert.ok(plan.dates.includes(nextDate)&&nextDate>date);
     const e6=scenario==='E6';
-    if(e6)assert.ok(process.env.TURSO_STAGING_AUTH_TOKEN,'Protected read-only staging journal credential required');
+    if(e6){
+      assert.ok(process.env.TURSO_STAGING_AUTH_TOKEN,'Protected read-only staging journal credential required');
+      if(process.env.PM030_WISATA_E6_CRON_APPROVED==='true')
+        assert.match(process.env.PM030_WISATA_CRON_SECRET??'',/^[\x21-\x7e]{32,256}$/);
+    }
     await proveStagingIsolation(run,e6);
     const stay=client(hosts.hotel,end),wisata=client(hosts.wisata,end);
     const dest=await wisata('/destinations/66');
@@ -360,8 +414,14 @@ async function main(){
     const name='PM030-'+provider+'-'+scenario+'-'+run+(e6?'':'-'+randomBytes(4).toString('hex'));
     const context={stay,wisata,date,nextDate,identity:{name,email:name.toLowerCase()+'@example.test'},evidence:report,
       beforePayment:()=>assert.ok(end-Date.now()>=(e6?15:10)*60000,'Insufficient time for recovery and cancellation'),
-      ...(e6?{recovery:(initial,read,id)=>observeWisataRecovery(initial,read,()=>readWisataRecovery(id),
-        deadline=>Date.now()<Math.min(deadline,end-5*60000))}:{})};
+      ...(e6?{recovery:(initial,read,id)=>{
+        const scheduled=process.env.PM030_WISATA_E6_CRON_APPROVED==='true'?wisataScheduler(id,end-5*60000):null;
+        return observeWisataRecovery(initial,read,()=>readWisataRecovery(id),
+          deadline=>Date.now()<Math.min(deadline,end-5*60000),async ms=>{
+            await wait(ms);
+            if(scheduled)await scheduled();
+          });
+      }}:{})};
     report.result='STARTED';
     await (provider==='STY'?runStay(context):runWisata(context));
     assert.equal(report.restored,true);

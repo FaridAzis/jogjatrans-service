@@ -6,10 +6,12 @@ const apps=['STY','TRN','WIS','TRP'],dayMs=86400000,maxGapMs=300000,pmTargetMs=1
 const parseTime=s=>{assert.ok(typeof s==='string'&&s.endsWith('Z')&&Number.isFinite(Date.parse(s)),'UTC timestamp required');return Date.parse(s);};
 const opaque=id=>typeof id==='string'&&/^[A-Za-z0-9_.:-]{1,128}$/.test(id);
 const parse=async p=>(await readFile(p,'utf8')).split(/\r?\n/).filter(l=>l.trim()).map(l=>JSON.parse(l));
-function report(probes,expected,start,end){
+export function report(probes,expected,start,end,scope='joint'){
+ assert.ok(['joint','internal'].includes(scope));
+ const selected=scope==='internal'?apps.filter(app=>app!=='TRP'):apps;
  const started=parseTime(start),ended=parseTime(end);
  assert.ok(ended-started===dayMs&&ended<=Date.now(),'Supply elapsed 24-hour UTC interval');
- const dirs=new Map(apps.flatMap(from=>apps.filter(to=>to!==from).map(to=>[from+'→'+to,{from,to,probes:[],events:new Map(),expected:new Map(),reobservations:0,duplicateRows:0}])));
+ const dirs=new Map(selected.flatMap(from=>selected.filter(to=>to!==from).map(to=>[from+'→'+to,{from,to,probes:[],events:new Map(),expected:new Map(),reobservations:0,duplicateRows:0}])));
  for(const {from,to,id,committedAt} of expected??[]){
   const d=dirs.get(from+'→'+to),c=parseTime(committedAt);
   assert.ok(d&&opaque(id)&&c>=started&&c<=ended,'Invalid authoritative expected event');
@@ -49,7 +51,7 @@ function report(probes,expected,start,end){
   const measuredOnly=d.from==='WIS'||d.to==='WIS';
   return {direction,observations:d.probes.length,failedProbes,errorRate:d.probes.length?failedProbes/d.probes.length:null,cursorSummary,duplicateRowsInProbe:d.duplicateRows,reobservations:d.reobservations,largestGapMs,largestSuccessfulGapMs,expectedEvents:d.expected.size,uniqueDeliveredEvents:d.events.size,matchedEvents:lags.length,missingEventIds:missing,unexpectedEventIds:unexpected,p95Ms,pmTargetMs,pmLagAssessment:p95Ms===null?'NO_SAMPLE':p95Ms<=pmTargetMs?'WITHIN_2_MIN':'EXCEEDS_2_MIN',lagAssessment:measuredOnly?'WISATA_ACTUAL_LAG_REVIEW':p95Ms===null?'NO_SAMPLE':p95Ms<=maxGapMs?'WITHIN_5_MIN':'EXCEEDS_5_MIN',complete:expected!==null&&d.expected.size>0&&missing.length===0&&unexpected.length===0&&cursorRegressions===0&&d.duplicateRows===0&&largestGapMs<=maxGapMs&&largestSuccessfulGapMs<=maxGapMs&&(measuredOnly||p95Ms<=maxGapMs)};
  });
- return {start,end,scope:'Offline observation evidence only; separate outage recovery, source provenance, Wisata lag review and PM acceptance remain mandatory',expectedLedgerSupplied:expected!==null,complete:rows.every(r=>r.complete),directions:rows};
+ return {start,end,providerScope:scope,scope:'Offline observation evidence only; separate outage recovery, source provenance, Wisata lag review and PM acceptance remain mandatory',expectedLedgerSupplied:expected!==null,complete:rows.every(r=>r.complete),directions:rows};
 }
 function selfTest(){
  const start='2026-01-01T00:00:00.000Z',end='2026-01-02T00:00:00.000Z',base=Date.parse(start),at=m=>new Date(base+m*60000).toISOString();
@@ -77,10 +79,13 @@ function selfTest(){
  assert.equal(report(marked.map(p=>p.from==='STY'&&p.to==='TRN'&&p.observedAt===at(10)?{...p,cursor:0}:p),expected,start,end).complete,false);
  console.log('PASS_OFFLINE_SYNC_REPORT_SELFTEST: 12 directions, deduplication, missing ledger, missing events, prolonged failed probes, timestamp mismatch, cursor projections, two-minute target and duplicate rows');
 }
+if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
 if(process.argv[2]==='--self-test')selfTest();
 else{
- const [path,start,end,ledger]=process.argv.slice(2);
+ const [path,start,end,ledger,scope]=process.argv.slice(2);
  assert.ok(path&&start&&end,'Usage: pm030-sync-lag-report.mjs probes.ndjson startUTC endUTC expected.ndjson');
- const r=report(await parse(path),ledger?await parse(ledger):null,start,end);
+ const r=report(await parse(path),ledger?await parse(ledger):null,start,end,scope);
  console.log(JSON.stringify(r,null,2));if(!r.complete)process.exitCode=1;
+}
+
 }

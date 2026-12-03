@@ -1,0 +1,18 @@
+{
+  "scope": "DISPOSABLE_NATIVE_STAY_E6_EXACT_REVIEWED_CANDIDATES",
+  "packageArtifact": 15628619813,
+  "observedAt": "2026-12-03T13:04:29.737Z",
+  "cases": [
+    {
+      "provider": "STY",
+      "bookingId": "HB-6A422B030664A63A",
+      "scheduledRecoveryAttempts": 1,
+      "correlationId": "STY-HB-6A422B030664A63A",
+      "reference": "PAY-STY-HB-6A422B030664A63A",
+      "total": 4520000,
+      "refund": 4520000,
+      "restored": true,
+      "result": "PASS_DISPOSABLE_STY_E6_SCHEDULED"
+    }
+  ]
+}

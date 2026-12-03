@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {isDeepStrictEqual} from 'node:util';
-import {writeFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 const providers={
   STY:{name:'hotel',origin:'https://jogjastay-interop-02.jogjawisata.workers.dev'},
   TRN:{name:'transport',origin:'https://jogjatrans-interop-02.jogjawisata.workers.dev'},
@@ -27,7 +27,23 @@ export function validatePage(page,provider,after) {
   return cursor;
 }
 
-export async function auditDirection({sender,receiver},token,read) {
+export function approvedFixtures(record,start,end){
+  assert.equal(record.scope,'INTERNAL_CATALOG_SYNTHETIC_HTTPS');
+  assert.equal(Date.parse(record.startUtc),start);
+  assert.equal(Date.parse(record.endUtc),end);
+  assert.deepEqual(Object.keys(record.fixtures).sort(),Object.keys(providers).sort());
+  for(const [sender,fixture] of Object.entries(record.fixtures)){
+    assert.ok(Number.isSafeInteger(fixture.after)&&fixture.after>=0);
+    assert.ok(Number.isSafeInteger(fixture.sequence)&&fixture.sequence>fixture.after);
+    assert.equal(fixture.eventId,providers[sender].name+':catalog:'+fixture.sequence);
+    assert.match(fixture.resourceId,/^[A-Za-z0-9_.:-]{1,160}$/);
+    assert.ok(types.has(fixture.type));
+    assert.ok(Date.parse(fixture.occurredAt)>=start&&Date.parse(fixture.occurredAt)<end);
+  }
+  return record.fixtures;
+}
+
+export async function auditDirection({sender,receiver},token,read,fixture=null) {
   const {name,origin}=providers[sender];
   function url(after){return origin+path+'?'+new URLSearchParams({after:String(after),limit:String(pageSize)});}
   const result={sender,receiver,checks:[],delivery:'NOT_CHECKED_RECEIVER_INBOX'};
@@ -37,10 +53,30 @@ export async function auditDirection({sender,receiver},token,read) {
   }
   try{
     await checked('invalid-cursor',()=>read(url(-1),token,400));
-    const first=await checked('authenticated-schema',async()=>{const r=await read(url(0),token,200);validatePage(r,name,0);return r;});
-    const replay=await checked('same-cursor-replay',async()=>{const r=await read(url(0),token,200);validatePage(r,name,0);return r;});
+    const after=fixture?.after??0;
+    const first=await checked('authenticated-schema',async()=>{const r=await read(url(after),token,200);validatePage(r,name,after);return r;});
+    const replay=await checked('same-cursor-replay',async()=>{const r=await read(url(after),token,200);validatePage(r,name,after);return r;});
     await checked('replay-consistent-prefix',()=>assert.ok(isDeepStrictEqual(replay.events.slice(0,first.events.length),first.events)));
     const next=await checked('next-page-monotonic',async()=>{const r=await read(url(first.nextCursor),token,200);validatePage(r,name,first.nextCursor);if(first.hasMore)assert.ok(r.events.length>0);return r;});
+    if(fixture){
+      let page=first;
+      for(let index=0;index<16;index++){
+        if(page.events.some(e=>e.sequence>=fixture.sequence)||!page.hasMore)break;
+        if(page===first){page=next;continue;}
+        const cursor=page.nextCursor;
+        page=await checked('bounded-fixture-page',async()=>{
+          const result=await read(url(cursor),token,200);
+          validatePage(result,name,cursor);
+          return result;
+        });
+      }
+      await checked('exact-approved-catalog-fixture',()=>{
+        const event=page.events.find(e=>e.sequence===fixture.sequence);
+        assert.ok(event&&event.eventId===fixture.eventId&&event.resourceId===fixture.resourceId&&
+          event.type===fixture.type&&Date.parse(event.occurredAt)===Date.parse(fixture.occurredAt));
+        result.fixture={eventId:event.eventId,sequence:event.sequence,occurredAt:event.occurredAt};
+      });
+    }
     result.firstCount=first.events.length;
     result.nextCount=next.events.length;
     result.result=first.events.length?'PASS_AUTHENTICATED_FEED_READ':'PARTIAL_NO_EXISTING_CATALOG_EVENT';
@@ -52,10 +88,13 @@ export async function auditDirection({sender,receiver},token,read) {
 async function live() {
   const now=Date.now(),start=Date.parse(process.env.PM030_CATALOG_START_UTC??''),end=Date.parse(process.env.PM030_CATALOG_END_UTC??'');
   const tokens=directions.map(d=>process.env[d.ref]??'');
-  const evidence={scope:'Six internal staging peer identities, catalog-events GET only. No consumer sync, mutations or delivery claims.',observedAt:new Date(now).toISOString(),results:[]};
+  const evidence={scope:'Six internal staging peer identities, catalog-events GET only. Pinned synthetic event identities. No consumer sync or mutations.',observedAt:new Date(now).toISOString(),results:[]};
   try{
     assert.ok(process.env.PM030_CATALOG_READONLY_APPROVED==='true'&&start<=now&&end-now>=120000&&end-start<=7200000,'Approved read-only window required');
     assert.ok(tokens.every(t=>/^[\x21-\x7e]{16,256}$/.test(t))&&new Set(tokens).size===directions.length,'Six independently scoped peer credentials required');
+    const fixturePath=process.argv[3];
+    assert.ok(fixturePath,'Supply the approved fixture manifest');
+    const fixtures=approvedFixtures(JSON.parse(readFileSync(fixturePath,'utf8')),start,end);
     async function read(url,token,status) {
       assert.ok(Date.now()<end,'Read-only window ended');
       const r=await fetch(url,{method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000),headers:{Accept:'application/json',Authorization:'Bearer '+token}});
@@ -64,7 +103,7 @@ async function live() {
       assert.match(r.headers.get('cache-control')??'',/(?:^|[ ,])no-store(?:$|[ ,])/i);
       return r.json();
     }
-    evidence.results=await Promise.all(directions.map((d,i)=>auditDirection(d,tokens[i],read)));
+    evidence.results=await Promise.all(directions.map((d,i)=>auditDirection(d,tokens[i],read,fixtures[d.sender])));
     evidence.result=evidence.results.every(x=>x.result==='PASS_AUTHENTICATED_FEED_READ')?'PASS_SIX_FEED_READS':'INCOMPLETE_CATALOG_FEED_READS';
   }catch{evidence.result='BLOCKED_WINDOW_OR_PEER_CREDENTIALS';}
   writeFileSync('pm030-catalog-peer-get-redacted.json',JSON.stringify(evidence,null,2)+'\n');

@@ -1,5 +1,6 @@
 // Temporary protected E1 transaction window on reviewed isolated staging.
 import assert from 'node:assert/strict';
+import {verifyE1Closure} from './pm030-e1-closure-gate.mjs';
 import {writeFileSync,readFileSync,readdirSync,existsSync,rmSync} from 'node:fs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -28,7 +29,10 @@ async function active(s){
 }
 async function inspect(s,version,opened=false){
  assert.equal(await active(s),version,'Unexpected active version; stop without further changes');
- const b=(await cf('/workers/scripts/'+s.name+'/settings')).bindings;
+ const meta=await cf('/workers/scripts/'+s.name+'/versions/'+version);
+ assert.equal(meta.id,version);
+ const b=meta.resources?.bindings;
+ assert.ok(Array.isArray(b),'Version-specific bindings missing');
  assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db));
  assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer));
  assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)));
@@ -342,11 +346,9 @@ async function execute(){
  assert.match(run??'',/^\d{1,20}$/);
  assert.equal(process.env.PM030_E1_WINDOW_APPROVED,'true');
  assert.ok(account&&token&&vercelToken&&process.env.TURSO_STAGING_AUTH_TOKEN);
- const closed=JSON.parse(readFileSync('canonical-evidence/pm030-canonical-window.json','utf8'));
+ const closed=JSON.parse(readFileSync('canonical-evidence/pm030-canonical-recovery.json','utf8'));
  const denied=JSON.parse(readFileSync('canonical-evidence/pm030-canonical-closed-get.json','utf8'));
- assert.equal(closed.result,'PASS_CANONICAL_WINDOW_AND_CLOSURE');
- assert.ok(Date.now()>=Date.parse(closed.endUtc)&&closed.closure.length===3&&closed.closure.every(item=>item.restored));
- assert.equal(denied.result,'PASS_EVENT_READER_DENIED_AFTER_EXPIRY');
+ verifyE1Closure(closed,denied);
  const scope=JSON.parse(readFileSync('ops/pm030-e1-window-request.json','utf8'));
  same(scope,{scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,
   stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');
