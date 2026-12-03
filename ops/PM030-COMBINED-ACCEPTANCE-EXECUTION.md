@@ -42,11 +42,14 @@ and rollback on the active versions. No transaction run has been queued.
   dan mematok alias lama. Untuk bukti recovery terjadwal, siapkan versi sementara
   setelah booking ID diketahui, verifikasi queue hanya berisi booking sintetis,
   kemudian cocokkan lease/attempt dan hasil sebelum cleanup.
-- Wisata E6 hook produksi staging hanya aktif pada tepat dua baris hotel dengan
-  fixture #66 dan tag run yang sesuai. Endpoint cron memproses beberapa job;
-  buktikan tidak ada recovery milik pengguna lain sebelum memanggilnya atau
-  gunakan deployment dan basis data terisolasi. Capture state/attempt recovery
-  sebelum dan sesudah. Test disposable yang sudah lulus tetap bukti lokal.
+- `node ops/pm030-staging-e1.mjs WIS <admission.json> 2027-02-27 --e6`
+  menjalankan dua baris hotel pada fixture #66 dengan tag run yang cocok,
+  memverifikasi replay pada pembayaran yang sama, dan menunggu pemulihan
+  terjadwal. Runner hanya membaca journal recovery dari Turso dan memerlukan
+  attempt tersimpan serta hold/reference tetap sama. Peluncur scheduler
+  terlindungi masih harus dihubungkan. Endpoint cron memproses beberapa job,
+  jadi buktikan tidak ada recovery milik pengguna lain sebelum pemanggilan
+  atau gunakan basis data terisolasi. Test disposable tetap bukti lokal.
 - Trans E6 memakai gangguan provider yang disuntikkan oleh harness disposable.
   Kandidat staging saat ini tidak mengekspos fixture gangguan setara yang dapat
   dibatasi ke satu reservasi. Gunakan jalur recovery terisolasi yang dapat

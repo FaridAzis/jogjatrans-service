@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {runStay,runWisata,assertE1Payment} from './pm030-staging-e1.mjs';
+import {runStay,runWisata,assertE1Payment,observeWisataRecovery} from './pm030-staging-e1.mjs';
 
 const dates=['2027-02-21','2027-02-23'];
 const identity={name:'Synthetic Protocol Test',email:'e1-runner@example.test'};
@@ -90,4 +90,19 @@ test('receipt rejects duplicated voucher and a different payment reference',()=>
   assert.throws(()=>assertE1Payment(changed,'WIS',id,10000,offers),{code:'ERR_ASSERTION'});
   changed.order.paymentReference='PAY-DIFFERENT';
   assert.throws(()=>assertE1Payment(changed,'WIS',id,10000,offers),{code:'ERR_ASSERTION'});
+});
+
+test('Wisata E6 accepts only a persisted scheduled attempt and unchanged holds/payment',async ()=>{
+  const reference='PAY-WIS-WJ-TEST1234';
+  const first={itemId:'WIS-WJ-TEST1234-L1',provider:'hotel',state:'CONFIRM_UNKNOWN',holdId:'LH-1',errorCode:'OUTCOME_UNKNOWN',totalPrice:10000};
+  const second={itemId:'WIS-WJ-TEST1234-L2',provider:'hotel',state:'CONFIRMED',holdId:'LH-2',voucher:{code:'same-voucher'}};
+  const initial={status:'UNKNOWN',order:{paymentReference:reference,paymentState:'paid',pendingAllocation:10000},addons:[first,second]};
+  const done={status:'CONFIRMED',order:{paymentReference:reference},addons:[{...first,state:'CONFIRMED'},second]};
+  let checks=0;
+  const state=async()=>++checks<3?{state:'pending',attempts:0,deadlineMs:5}:{state:'done',attempts:1,deadlineMs:5};
+  const recovered=await observeWisataRecovery(initial,async()=>done,state,()=>true,async()=>{});
+  assert.equal(checks,3);
+  assert.equal(recovered.attempts,1);
+  const changed={...done,addons:[{...first,holdId:'LH-NEW'},second]};
+  await assert.rejects(observeWisataRecovery(initial,async()=>changed,state,()=>true,async()=>{}),{code:'ERR_ASSERTION'});
 });

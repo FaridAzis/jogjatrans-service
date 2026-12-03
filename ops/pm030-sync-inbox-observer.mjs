@@ -10,7 +10,8 @@ const sqlCursor="SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_i
 const sqlEvents="SELECT sequence,json_extract(payload,'$.occurredAt') AS committedAt FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogOutbox="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox WHERE julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogInbox="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) AND julianday(json_extract(payload,'$.occurredAt'))<julianday(?) ORDER BY sequence LIMIT 1001";
-const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox]);
+const wisataRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM basket_recovery WHERE booking_code=?";
+const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,wisataRecoverySql]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -70,6 +71,14 @@ async function wisataReader() {
   assert.equal(o.affected_row_count,0);
   return o.rows.map(row=>Object.fromEntries(o.cols.map((col,i)=>[col.name,row[i].type==='integer'?Number(row[i].value):row[i].value])));
  };
+}
+
+export async function readWisataRecovery(bookingCode){
+ assert.match(bookingCode,/^WJ-[A-Z0-9]{8}$/);
+ const read=await wisataReader();
+ const rows=await read(wisataRecoverySql,[bookingCode]);
+ assert.equal(rows.length,1);
+ return rows[0];
 }
 
 async function tick(file,authorization){
