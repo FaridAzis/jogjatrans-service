@@ -1,0 +1,63 @@
+name: PM030 internal staging evidence (read-only)
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['ops/pm030-internal-evidence-request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  catalog-and-inbox:
+    name: Verify six provider directions from existing records
+    environment: interop-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact scope and owner review
+        id: owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const request=JSON.parse(readFileSync('ops/pm030-internal-evidence-request.json','utf8'));
+          assert.deepEqual(request,{scope:'INTERNAL_STAGING_EVIDENCE_READ_ONLY',catalog:'LATEST_20_PERSISTED_DELIVERIES_PER_SOURCE',bookingInbox:'BASELINE_SIX_INTERNAL_DIRECTIONS',production:false,mutations:false});
+          const url='https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.GITHUB_RUN_ID+'/approvals';
+          const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);
+          assert.ok((await r.json()).some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - name: Compare persisted catalog outbox and inbox
+        env:
+          PM030_CATALOG_INBOX_APPROVED: 'true'
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+        run: node ops/pm030-sync-inbox-observer.mjs --catalog-baseline pm030-catalog-delivery-baseline.json
+      - name: Read one baseline of the six booking inbox directions
+        if: always() && steps.owner.outcome == 'success'
+        env:
+          PM030_INBOX_MONITOR_APPROVED: 'true'
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+        run: node ops/pm030-sync-inbox-observer.mjs --booking-baseline pm030-booking-inbox-baseline.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-internal-staging-readonly-evidence
+          path: |
+            pm030-catalog-delivery-baseline.json
+            pm030-booking-inbox-baseline.json
+          if-no-files-found: warn
+          retention-days: 14

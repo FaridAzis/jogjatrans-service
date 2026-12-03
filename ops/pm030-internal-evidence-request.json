@@ -1,0 +1,7 @@
+{
+  "scope": "INTERNAL_STAGING_EVIDENCE_READ_ONLY",
+  "catalog": "LATEST_20_PERSISTED_DELIVERIES_PER_SOURCE",
+  "bookingInbox": "BASELINE_SIX_INTERNAL_DIRECTIONS",
+  "production": false,
+  "mutations": false
+}

@@ -17,23 +17,20 @@ pada 3 Desember 2026, 11.26.02–11.26.32 WIB dan tiga fingerprint terkait pada
 fingerprint 3/3 cocok. Halaman pengaturan secret JogjaTrip mengembalikan 404 bagi
 akun pemeriksa. Gabungan bukti ini mengonfirmasi pembaruan dan kecocokan saat
 rollout. Bukti bahwa nilai lama yang terpapar telah diganti pada kedua sisi
-dan dicabut belum tersedia. Status aktivasi **NO-GO**.
+dan dicabut belum tersedia. Pemilik proyek kemudian mengonfirmasi keamanan ketiga dedicated reader. Pemeriksaan ulang dan provisioning tidak diperlukan. Aktivasi masih menunggu pencatatan waktu yang disepakati bersama JogjaTrip.
 
 Usulan pengganti **4 Desember 2026 pukul 18.00–20.00 WIB**, dengan batas
 `2026-12-04T11:00:00Z` sampai `2026-12-04T13:00:00Z` dan epoch
 `1796382000` sampai `1796389200`. Ini belum disepakati atau diterapkan.
-Setelah operator kedua sisi mengonfirmasi rotasi dan jendela, kelompokkan
+Setelah operator kedua sisi mengonfirmasi jendela, kelompokkan
 aktivasi tiga provider, authenticated GET dan penutupan pada satu approval
 `interop-staging` bila prosedur operator mengizinkan. Catat versi tertutup
 sebelum membuka dan pastikan yang berwenang menutup tersedia hingga expiry.
 
 ## Sebelum pembukaan
 
-1. Konfirmasi kedua operator menyetujui jendela dan kedua sisi telah menggunakan
-   tiga dedicated reader yang sama. Pastikan token aktif merupakan pengganti
-   setelah paparan sebelumnya. Bila riwayatnya belum dapat dibuktikan, rotasikan
-   tiga reader lewat secret store resmi dan bandingkan fingerprint secara
-   independen sebelum aktivasi. Pertahankan `BOOKING_EVENT_FEED_KEYS`.
+1. Catat persetujuan jendela dari kedua operator. Gunakan dedicated reader
+   yang sudah dikonfirmasi pemilik. Pertahankan `BOOKING_EVENT_FEED_KEYS`.
 2. Periksa versi aktif, binding staging, scheduler, flag transaksi serta status
    workflow dan pastikan tidak ada transaksi atau perubahan konfigurasi lain.
    Simpan bukti baseline jurnal 100 Stay, 33 Trans, 57 Wisata.

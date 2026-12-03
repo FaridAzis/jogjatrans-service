@@ -10,8 +10,10 @@ const sqlCursor="SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_i
 const sqlEvents="SELECT sequence,json_extract(payload,'$.occurredAt') AS committedAt FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogOutbox="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox WHERE julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogInbox="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) AND julianday(json_extract(payload,'$.occurredAt'))<julianday(?) ORDER BY sequence LIMIT 1001";
+const catalogLatest="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox ORDER BY sequence DESC LIMIT 20";
+const catalogBySequence="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND sequence>=? AND sequence<=? ORDER BY sequence LIMIT 1001";
 const wisataRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM basket_recovery WHERE booking_code=?";
-const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,wisataRecoverySql]);
+const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,wisataRecoverySql]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -81,13 +83,7 @@ export async function readWisataRecovery(bookingCode){
  return rows[0];
 }
 
-async function tick(file,authorization){
- const now=Date.now();
- const {startUtc,endUtc,scope}=JSON.parse(readFileSync(authorization,'utf8'));
- assert.ok(scope==='INTERNAL_PROVIDER_INBOX_READ_ONLY'&&iso(startUtc)&&iso(endUtc),'An approved staging monitor window is required');
- const start=Date.parse(startUtc),end=Date.parse(endUtc);
- assert.ok(end-start===86400000&&start<=now&&now<end-45000,'Require an open 24-hour window and enough time to complete the cycle');
- assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true','Operator authorization required');
+async function collectBookingRows(startUtc,end){
  const ticks=await Promise.all(Object.keys(providers).map(async to=>{
   const reader=await (to==='WIS'?wisataReader():d1Reader(to)).catch(()=>null);
   return Promise.all(Object.entries(providers).filter(([from])=>from!==to).map(async([from,peer])=>{
@@ -106,9 +102,32 @@ async function tick(file,authorization){
    }
   }));
  }));
- const rows=ticks.flat().filter(Boolean);
+ return ticks.flat().filter(Boolean);
+}
+
+async function tick(file,authorization){
+ const now=Date.now();
+ const {startUtc,endUtc,scope}=JSON.parse(readFileSync(authorization,'utf8'));
+ assert.ok(scope==='INTERNAL_PROVIDER_INBOX_READ_ONLY'&&iso(startUtc)&&iso(endUtc),'An approved staging monitor window is required');
+ const start=Date.parse(startUtc),end=Date.parse(endUtc);
+ assert.ok(end-start===86400000&&start<=now&&now<end-45000,'Require an open 24-hour window and enough time to complete the cycle');
+ assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true','Operator authorization required');
+ const rows=await collectBookingRows(startUtc,end);
  if(rows.length)appendFileSync(file,rows.map(row=>JSON.stringify(row)+'\n').join(''),{mode:0o600});
- console.log(JSON.stringify({scope:'six internal directions only',observed:rows.length,failed:rows.filter(r=>!r.ok).length}));
+ logBookingRows(rows,'six internal directions only');
+}
+
+async function bookingBaseline(file){
+ assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true','Operator authorization required');
+ const now=Date.now();
+ const rows=await collectBookingRows(new Date(now-86400000).toISOString(),now+65000);
+ const scope='INTERNAL_BOOKING_INBOX_BASELINE_SINGLE_PROBE';
+ writeFileSync(file,JSON.stringify({scope,observedAt:new Date().toISOString(),rows},null,2)+'\n',{mode:0o600});
+ logBookingRows(rows,scope);
+}
+
+function logBookingRows(rows,scope){
+ console.log(JSON.stringify({scope,observed:rows.length,failed:rows.filter(r=>!r.ok).length}));
  if(rows.length!==6||rows.some(r=>!r.ok))process.exitCode=1;
 }
 
@@ -179,10 +198,41 @@ async function catalog(file,authorization){
  if(!report.complete)process.exitCode=1;
 }
 
+async function catalogBaseline(file){
+ assert.equal(process.env.PM030_CATALOG_INBOX_APPROVED,'true','Operator authorization required');
+ const observedAt=new Date().toISOString();
+ const readers=Object.fromEntries(await Promise.all(Object.keys(providers).map(async code=>[
+  code,await (code==='WIS'?wisataReader():d1Reader(code)).catch(()=>null),
+ ])));
+ const published=Object.fromEntries(await Promise.all(Object.keys(providers).map(async code=>[
+  code,await readers[code]?.(catalogLatest,[]).catch(()=>null),
+ ])));
+ const directions=await Promise.all(Object.keys(providers).flatMap(to=>
+  Object.keys(providers).filter(from=>from!==to).map(async from=>{
+   try{
+    assert.ok(readers[to]&&Array.isArray(published[from]));
+    const sample=published[from];
+    const sequences=sample.map(row=>row.sequence);
+    const inbox=sample.length?await readers[to](catalogBySequence,[providers[from],Math.min(...sequences),Math.max(...sequences)]):[];
+    return compareCatalogDelivery(from,to,sample,inbox,new Date().toISOString());
+   }catch{return {from,to,result:'UNVERIFIED_QUERY_OR_EVIDENCE'};}
+  })));
+ const report={scope:'INTERNAL_PROVIDER_CATALOG_HISTORICAL_DELIVERY_READ_ONLY',observedAt,sampleLimitPerPublisher:20,
+  qualification:'Historical persisted delivery, not authenticated HTTPS or a timed live test',directions,
+  complete:directions.every(row=>row.result==='PASS_PERSISTED_DELIVERY')};
+ writeFileSync(file,JSON.stringify(report,null,2)+'\n',{mode:0o600});
+ console.log(JSON.stringify({complete:report.complete,directions:directions.map(({from,to,result})=>({from,to,result}))}));
+ if(!report.complete)process.exitCode=1;
+}
+
 if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
  const args=process.argv.slice(2);
  const readCatalog=args[0]==='--catalog';
- const [file,auth]=readCatalog?args.slice(1):args;
- assert.ok(file&&auth,'Usage: node pm030-sync-inbox-observer.mjs [--catalog] evidence-file approved-window.json');
- await (readCatalog?catalog(file,auth):tick(file,auth));
+ const catalogSample=args[0]==='--catalog-baseline';
+ const bookingSample=args[0]==='--booking-baseline';
+ const [file,auth]=readCatalog||catalogSample||bookingSample?args.slice(1):args;
+ assert.ok(file&&(catalogSample||bookingSample||auth),'Usage: node pm030-sync-inbox-observer.mjs [--catalog|--catalog-baseline|--booking-baseline] evidence-file [approved-window.json]');
+ if(catalogSample)await catalogBaseline(file);
+ else if(bookingSample)await bookingBaseline(file);
+ else await (readCatalog?catalog(file,auth):tick(file,auth));
 }
