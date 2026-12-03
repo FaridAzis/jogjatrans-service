@@ -349,7 +349,7 @@ async function execute(){
  verifyE1Closure('canonical-evidence');
  evidence.closureRecoveryRun=47123794788;
  const scope=JSON.parse(readFileSync('ops/pm030-e1-window-request.json','utf8'));
- same(scope,{scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,canonicalRecoveryRun:47123794788,
+ same(scope,{scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,canonicalRecoveryRun:47123794788,browserEvidenceRun:47045294161,
   stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');
  stage='verify-closed-baselines';
  for(const [i,s] of specs.entries()){
