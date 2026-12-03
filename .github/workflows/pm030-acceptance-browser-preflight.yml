@@ -2,9 +2,10 @@ name: PM030 combined read-only HTTPS browser evidence
 on:
   push:
     branches: [ops/stage-contract-02-final]
-    paths: ['.github/workflows/pm030-acceptance-browser-preflight.yml','ops/pm030-acceptance-browser-preflight.mjs']
+    paths: ['.github/workflows/pm030-acceptance-browser-preflight.yml','ops/pm030-acceptance-browser-preflight.mjs','ops/pm030-internal-readonly-preflight.mjs']
 permissions:
   contents: read
+  actions: read
 jobs:
   browser:
     runs-on: ubuntu-latest
@@ -16,11 +17,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-final-staging-rollout
+          path: prior-rollout
+          run-id: '47038256490'
+          github-token: ${{ github.token }}
+      - name: Check acceptance fixture availability and catalog-events anonymous denial
+        run: node ops/pm030-internal-readonly-preflight.mjs prior-rollout/pm030-final-staging-rollout.json
       - name: Install browser tools without staging secrets
+        if: ${{ !cancelled() }}
         run: |
           npm install --no-save --no-audit --no-fund --ignore-scripts playwright
           npx playwright install --with-deps chromium
       - name: Capture combined staging public desktop and mobile evidence
+        if: ${{ !cancelled() }}
         run: node ops/pm030-acceptance-browser-preflight.mjs
       - uses: actions/upload-artifact@v4
         if: always()

@@ -14,7 +14,7 @@ mkdirSync('pm030-browser-evidence',{recursive:true});
 const browser=await chromium.launch({headless:true});
 try{
  for(const spec of specs){
-  const context=await browser.newContext({viewport:{width:1440,height:1000},locale:'id-ID',timezoneId:'Asia/Jakarta',serviceWorkers:'block'});
+  const context=await browser.newContext({viewport:{width:1440,height:1000},deviceScaleFactor:4,locale:'id-ID',timezoneId:'Asia/Jakarta',serviceWorkers:'block'});
   const r={app:spec.id,origin:spec.origin,timestamp:new Date().toISOString(),status:null,pass:false,blockedExternal:0,blockedWrites:0,pageErrors:0,apiResponses:[]};
   try{
    await context.route('**/*',async route=>{
@@ -40,9 +40,10 @@ try{
    if(spec.id==='TRN')await page.waitForFunction(()=>!document.querySelector('#main h1')?.textContent?.includes('Memuat layanan rental'),{},{timeout:45000});
    assert.match(await page.title(),spec.title);
    // Capture only the public home page; no user account/session has been entered.
-   await page.screenshot({path:'pm030-browser-evidence/'+spec.id+'-desktop.png',fullPage:false,timeout:30000});
+   await page.screenshot({path:'pm030-browser-evidence/'+spec.id+'-desktop.png',fullPage:false,timeout:30000,scale:'css'});
    await page.setViewportSize({width:390,height:844});
-   await page.screenshot({path:'pm030-browser-evidence/'+spec.id+'-mobile.png',fullPage:false,timeout:30000});
+   await page.screenshot({path:'pm030-browser-evidence/'+spec.id+'-mobile.png',fullPage:false,timeout:30000,scale:'device'});
+   r.capture={desktopCssWidth:1440,mobileCssWidth:390,mobilePixelWidth:1560,addressBarVisible:false};
    r.pass=r.status===200&&r.blockedWrites===0;
   }catch(e){r.errorCategory=e.name; }
   finally{await context.close();results.push(r);console.log(JSON.stringify(r));}
