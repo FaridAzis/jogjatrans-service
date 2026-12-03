@@ -15,7 +15,13 @@ const catalogLatest="SELECT sequence,event_type AS type,occurred_at AS committed
 const catalogBySequence="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND sequence>=? AND sequence<=? ORDER BY sequence LIMIT 1001";
 const catalogOutboxIdentity="SELECT sequence,event_type AS type,occurred_at AS committedAt,resource_id AS resourceId FROM catalog_event_outbox WHERE sequence=?";
 const wisataRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM basket_recovery WHERE booking_code=?";
-const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,wisataRecoverySql]);
+const syncTelemetrySql="SELECT provider, failures, next_attempt_ms AS nextAttemptMs, last_attempt_ms AS lastAttemptMs, last_success_ms AS lastSuccessMs, sync_state AS syncState FROM booking_event_sync_state WHERE scope='staging' AND provider=?";
+const stayRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM hotel_origin_recovery WHERE booking_id=?";
+const transRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM rental_origin_recovery WHERE booking_id=?";
+const otherStayRecoverySql="SELECT COUNT(*) AS n FROM hotel_origin_recovery WHERE state='pending' AND booking_id<>?";
+const otherTransRecoverySql="SELECT COUNT(*) AS n FROM rental_origin_recovery WHERE state='pending' AND booking_id<>?";
+const otherWisataRecoverySql="SELECT COUNT(*) AS n FROM basket_recovery WHERE state='pending' AND booking_code<>?";
+const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -51,7 +57,15 @@ async function d1Reader(code) {
  const rows=(await cf('/d1/database?name='+encodeURIComponent(name))).filter(x=>x.name===name);
  assert.ok(rows.length===1&&/^[a-f0-9-]{36}$/.test(rows[0].uuid)&&!blockedD1s.has(rows[0].uuid));
  const db=rows[0].uuid;
- const {bindings}=await cf('/workers/scripts/'+worker+'/settings');
+ const script='/workers/scripts/'+worker;
+ const deployments=await cf(script+'/deployments');
+ const active=[...(deployments.deployments??deployments)]
+  .sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
+ assert.ok(active?.length===1&&active[0].percentage===100);
+ const version=await cf(script+'/versions/'+active[0].version_id);
+ assert.equal(version.id,active[0].version_id);
+ const bindings=version.resources?.bindings;
+ assert.ok(Array.isArray(bindings));
  assert.ok(bindings.filter(b=>b.type==='d1').length===1&&bindings.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===db));
  assert.ok(bindings.some(b=>b.type==='plain_text'&&b.name==='BOOKING_EVENT_SCOPE'&&b.text==='staging'));
  return async(sql,params)=>{
@@ -85,7 +99,10 @@ export async function readWisataRecovery(bookingCode){
  return rows[0];
 }
 
-async function collectBookingRows(startUtc,end){
+export async function collectBookingRows(startUtc,end){
+ assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true','Operator authorization required');
+ assert.ok(iso(startUtc)&&Number.isFinite(end)&&Date.parse(startUtc)<=Date.now()&&end>=Date.now());
+
  const ticks=await Promise.all(Object.keys(providers).map(async to=>{
   const reader=await (to==='WIS'?wisataReader():d1Reader(to)).catch(()=>null);
   return Promise.all(Object.entries(providers).filter(([from])=>from!==to).map(async([from,peer])=>{
@@ -105,6 +122,56 @@ async function collectBookingRows(startUtc,end){
   }));
  }));
  return ticks.flat().filter(Boolean);
+}
+
+export async function verifyWisataRecoveryQueue(id){
+ assert.equal(process.env.PM030_WISATA_E6_CRON_APPROVED,'true');
+ assert.match(id,/^WJ-[A-Z0-9]{8}$/);
+ const read=await wisataReader();
+ const [own,other]=await Promise.all([read(wisataRecoverySql,[id]),read(otherWisataRecoverySql,[id])]);
+ assert.equal(own.length,1);
+ assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
+ return own[0];
+}
+
+export async function readWorkerRecovery(code,id){
+ assert.equal(process.env.PM030_E6_RECOVERY_READ_APPROVED,'true');
+ assert.ok(['STY','TRN'].includes(code));
+ assert.match(id,code==='STY'?/^HB-[A-F0-9]{16}$/:/^RT-[A-F0-9]{10}$/);
+ const read=await d1Reader(code);
+ const [own,other]=await Promise.all([
+  read(code==='STY'?stayRecoverySql:transRecoverySql,[id]),
+  read(code==='STY'?otherStayRecoverySql:otherTransRecoverySql,[id]),
+ ]);
+ assert.equal(own.length,1);
+ assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
+ return own[0];
+}
+
+export function projectSyncState(row,peer){
+ if(!row)return null;
+ assert.equal(row.provider,peer);
+ assert.ok(['current','lagging','failed'].includes(row.syncState));
+ assert.ok(Number.isSafeInteger(row.failures)&&row.failures>=0);
+ for(const key of ['nextAttemptMs','lastAttemptMs','lastSuccessMs'])
+  assert.ok(row[key]===null||(Number.isSafeInteger(row[key])&&row[key]>=0));
+ return {syncState:row.syncState,failures:row.failures,nextAttemptMs:row.nextAttemptMs,lastAttemptMs:row.lastAttemptMs,lastSuccessMs:row.lastSuccessMs};
+}
+
+export async function collectSyncTelemetry(){
+ assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true');
+ const rows=await Promise.all(Object.keys(providers).map(async to=>{
+  const reader=await (to==='WIS'?wisataReader():d1Reader(to)).catch(()=>null);
+  return Promise.all(Object.entries(providers).filter(([from])=>from!==to).map(async ([from,peer])=>{
+   try{
+    assert.ok(reader);
+    const state=await reader(syncTelemetrySql,[peer]);
+    assert.ok(state.length<=1);
+    return {from,to,observedAt:new Date().toISOString(),ok:true,state:projectSyncState(state[0],peer)};
+   }catch{return {from,to,observedAt:new Date().toISOString(),ok:false,state:null};}
+  }));
+ }));
+ return rows.flat();
 }
 
 async function tick(file,authorization){
