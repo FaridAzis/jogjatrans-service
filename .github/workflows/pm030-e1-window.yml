@@ -25,11 +25,11 @@ jobs:
             assert.equal(r.status,200);
             return r.json();
           }
-          const closure=await get('jogjatrans-service/actions/runs/47094956393');
-          assert.equal(closure.head_sha,'ebb870469c3e90edcf5ff8111ad51ce780074dc2');
-          assert.equal(closure.conclusion,'success','Canonical feed must close before E1 can receive approval');
-          const closureArtifacts=await get('jogjatrans-service/actions/runs/47094956393/artifacts');
-          assert.equal(closureArtifacts.artifacts.filter(x=>x.name==='pm030-canonical-window-evidence'&&!x.expired).length,1);
+          const closure=await get('jogjatrans-service/actions/runs/47123794788');
+          assert.equal(closure.head_sha,'d9f9d848ccebbe8ce96c381d32f736d2d7be55ee');
+          assert.equal(closure.conclusion,'success','Canonical closure recovery must pass before E1 can receive approval');
+          const closureArtifacts=await get('jogjatrans-service/actions/runs/47123794788/artifacts');
+          assert.deepEqual(closureArtifacts.artifacts.filter(x=>x.name==='pm030-canonical-recovery-evidence'&&!x.expired).map(x=>x.id),[15730328169]);
           for (const [repo,run,sha,id,name] of [
             ['jogjatrans-service',46925851008,'af77c2210ba6046d083014b9434c8a3199d5bcd9',15628619813,'pm030-final-reviewed-staging-packages'],
             ['jogjawisata-service',46921166500,'50442e84425a71079462715dd6e714895264b90f',15628180958,'wisata-staging-source'],
@@ -47,6 +47,17 @@ jobs:
           const jobs=await get('jogjatrans-service/actions/runs/47092623085/jobs');
           assert.ok(jobs.jobs.some(job=>job.steps.some(step=>step.name==='Read one baseline of the six booking inbox directions'&&step.conclusion==='success')));
           JS
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-canonical-recovery-evidence
+          path: canonical-evidence
+          run-id: '47123794788'
+          github-token: ${{ github.token }}
+      - name: Verify closed versions and all post-expiry denial evidence
+        run: node ops/pm030-verify-e1-closure.mjs canonical-evidence
   protected-e1-window:
     needs: evidence-gate
     environment: interop-staging
@@ -85,9 +96,9 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
-          name: pm030-canonical-window-evidence
+          name: pm030-canonical-recovery-evidence
           path: canonical-evidence
-          run-id: '47094956393'
+          run-id: '47123794788'
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:

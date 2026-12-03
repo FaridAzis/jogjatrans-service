@@ -5,6 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {resolve,join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
+import {verifyE1Closure} from './pm030-verify-e1-closure.mjs';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
 import {createHash} from 'node:crypto';
@@ -28,7 +29,10 @@ async function active(s){
 }
 async function inspect(s,version,opened=false){
  assert.equal(await active(s),version,'Unexpected active version; stop without further changes');
- const b=(await cf('/workers/scripts/'+s.name+'/settings')).bindings;
+ const versionMeta=await cf('/workers/scripts/'+s.name+'/versions/'+version);
+ assert.equal(versionMeta.id,version,'Version identity mismatch');
+ const b=versionMeta.resources?.bindings;
+ assert.ok(Array.isArray(b),'Version-specific bindings missing');
  assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db));
  assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer));
  assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)));
@@ -342,11 +346,8 @@ async function execute(){
  assert.match(run??'',/^\d{1,20}$/);
  assert.equal(process.env.PM030_E1_WINDOW_APPROVED,'true');
  assert.ok(account&&token&&vercelToken&&process.env.TURSO_STAGING_AUTH_TOKEN);
- const closed=JSON.parse(readFileSync('canonical-evidence/pm030-canonical-window.json','utf8'));
- const denied=JSON.parse(readFileSync('canonical-evidence/pm030-canonical-closed-get.json','utf8'));
- assert.equal(closed.result,'PASS_CANONICAL_WINDOW_AND_CLOSURE');
- assert.ok(Date.now()>=Date.parse(closed.endUtc)&&closed.closure.length===3&&closed.closure.every(item=>item.restored));
- assert.equal(denied.result,'PASS_EVENT_READER_DENIED_AFTER_EXPIRY');
+ verifyE1Closure('canonical-evidence');
+ evidence.closureRecoveryRun=47123794788;
  const scope=JSON.parse(readFileSync('ops/pm030-e1-window-request.json','utf8'));
  same(scope,{scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,
   stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');
