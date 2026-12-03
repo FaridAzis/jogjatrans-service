@@ -12,7 +12,7 @@ const version={
 };
 const sourceSha={STY:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',TRN:'fb5fb5aceec586a171aba58b93593d859d28d231',WIS:'50442e84425a71079462715dd6e714895264b90f'};
 const roomIds=['R0801','R0802'];
-const fixtureVehicles=['HONDA_BEAT','HONDA_VARIO_125','NMAX','SCOOPY'];
+const fixtureVehicles=['HONDA_VARIO_125','NMAX','SCOOPY'];
 const iso=t=>typeof t==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(t)&&Number.isFinite(Date.parse(t));
 const rupiah=n=>Number.isSafeInteger(n)&&n>=0;
 
@@ -27,15 +27,24 @@ export function prepareCases(audit,availability,now) {
   assert.deepEqual(stay.rows.map(r=>r.resourceId).sort(),roomIds);
   assert.ok(stay.rows.every(r=>r.overlapping===0&&r.capacity>=1),'Stay audited dates have overlapping commitments');
   assert.ok(wisata.fixtureId===66&&wisata.markedIsolated&&wisata.eligible&&wisata.overlapping===0&&wisata.capacity===1);
-  const vehicles=trans.rows.filter(r=>r.overlapping===0&&fixtureVehicles.includes(r.resourceId)).map(r=>r.resourceId);
-  assert.ok(new Set(vehicles).size===vehicles.length&&vehicles.length>=2,'Two non-overlapping staged rental model slots required');
+  const vehicles=fixtureVehicles.filter(id=>{
+    const rows=trans.rows.filter(r=>r.resourceId===id);
+    return rows.length===1&&rows[0].overlapping===0&&rows[0].otherHistory===0;
+  });
+  assert.ok(vehicles.length>=2,'Two non-overlapping staged rental models with no unrelated history required');
   const rows=new Map(availability.observations.map(x=>[x.check,x.result]));
   const lodging=rows.get('STY-fixture'),rental=rows.get('TRN-fixture'),ticket=rows.get('WIS-fixture');
   assert.ok(lodging?.selectable&&rental?.selectable&&ticket?.selectable,'Public inventory evidence missing');
   const dates=ticket.availability.filter(t=>t.remaining===1&&t.date>=audit.inventoryWindow.start&&t.date<audit.inventoryWindow.end&&Date.parse(t.date)>now)
     .map(t=>t.date).filter(date=>lodging.windows.some(w=>w.date===date&&w.rooms.every(r=>r.selectable))&&rental.windows.some(w=>w.date===date&&w.availableModels>=2)).sort();
   assert.ok(new Set(dates).size===dates.length&&dates.length>=2,'Two matching staged dates required');
-  return {scope:'Staging fixture candidates only; no approval, reservation or mutation',versions:version,isolatedDestination:66,rooms:roomIds,vehicleCandidates:vehicles,dates,cases:cases.map(([origin,scenario,peers])=>({
+  return {scope:'Staging fixture candidates only; no approval, reservation or mutation',versions:version,isolatedDestination:66,rooms:roomIds,vehicleCandidates:vehicles,dates,
+  fixtureReview:{
+    stay:{hotel:stay.hotel,rooms:stay.rows.map(({resourceId,otherHistory})=>({resourceId,otherHistory})),
+      restriction:'Use only a fresh approved date; never touch an existing booking.'},
+    transport:{primary:vehicles.slice(0,2),reserve:vehicles.slice(2)},
+    wisata:{fixtureId:wisata.fixtureId,capacity:wisata.capacity},
+  },cases:cases.map(([origin,scenario,peers])=>({
     origin,scenario,peers,addonLines:scenario==='E1'?4:null,requiresIndependentOutage:scenario==='E6',
   })),gates:{ownerSlotApproval:'REQUIRED',freshInventoryAndCredentials:'REQUIRED',recoveryCancelRefundRollback:'REQUIRED',mutatingRun:'NOT_QUEUED'}};
 }

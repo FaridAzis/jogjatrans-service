@@ -1,6 +1,30 @@
 # Combined acceptance execution — remaining gates only
 
-## Active checkpoint — 2 Dec 2026, 15:40 WIB (supersedes historical baselines below)
+## Active checkpoint — 3 December 2026
+
+Use the closed staging versions from rollout 47038256490, artifact 15686614588,
+recorded in [the canonical event window runbook](PM030-CANONICAL-EVENT-WINDOW.md).
+Keep the canonical GET-only window and the internal transaction window separate.
+Close and verify the feed before proceeding to transaction review.
+
+Audit 47046343524, artifact 15691596091, passed read-only. Admission with
+the public preflight artifact 15688469020 selected 21, 23, 25 and 27 February
+2027. Verify inventory immediately before any approved transaction.
+H08/R0801–R0802 have unrelated history, so use only approved fresh slots.
+HONDA_VARIO_125 and NMAX are primary rental candidates and SCOOPY is reserve.
+All three had zero overlapping commitments and zero unrelated history in the
+audit. Wisata #66 is an isolated fixture with capacity one. Reuse a slot only
+after terminal evidence and restored inventory from the prior case.
+
+Stay E1, Wisata E1, Stay E6, Trans E6 and Wisata E6 remain outstanding for
+complete staging evidence. Use exactly one simulated payment per case.
+Paid qualifying Trans rental refunds use **90%**, including rental add-ons.
+The admission verifier checks candidate selection and business evidence.
+Before queuing protected approval, the live drivers must still prove scoped
+peer failure, real recovery and per-case cancellation, inventory restoration,
+and rollback on the active versions. No transaction run has been queued.
+
+## Historical checkpoint — 2 Dec 2026, 15:40 WIB
 
 - Use only final closed staging candidates Stay 79f076eb8ef98fd9a31c0c4f9f02fea33084ca4a / Worker version 749563ab-3b93-4855-8260-055f102c9960; Trans 3f27621ffe6bd172b4e9f2b2045c0053fda9d2f0 / Worker version 2b452d16-e6fe-4194-a306-d2137e8bf562; Wisata e92f389068f1ff1e229451b00fe1cff13e1e9b45 / dpl_79prvGtb87XGmbrfQSaCVx6Bqis2. Rollout 46828609812 PASS. Reuse reviewed artifact 15574447424; no redundant build or previous successful test. Verify runtime identity before any change. Existing legacy window scripts pin older versions, expect different flag states and rebuild; **do not execute as-is**.
 - Trans 90% paid refund policy verified (46804099221); Trans E1 four-line remote PASS (46808089945), independent Wisata receipt audit PASS (46840502422). No repeat solely for proof already present. Five provider API cases remain: STY/WIS E1 and STY/TRN/WIS E6 (two partially proven). Formal joint 0/24 and three independence tests pending. Use local disposable PASS 46816599784 as reference only.
@@ -11,7 +35,7 @@ Prerequisites: 46598834334 PASS and restored; closed reviewed Stay d6c4834, Tran
 
 ## Single coordinated activation window
 
-- Before any writes: verify exact isolated Cloudflare D1 names/IDs, Vercel project and dedicated Turso host, exact deployment SHAs, approved contract 2b6e8f2, six distinct provider transaction identities and separate event readers; existing synthetic inventory only, no unrelated customer records. Verify migrations are additive and available; inventory before, order/payment/cancellation counts before; record redacted flag/secret-name inventory. Require explicit actual Trans refund percentage 0–100 from owner, no default or synthetic value treated as policy. Check capability/price/stock/consent/cancel proof before any paid origin. If unresolved stop before enabling paid checkout. Do not bypass protected environment review. Keep existing webhooks off.
+- Before any writes: verify exact isolated Cloudflare D1 names/IDs, Vercel project and dedicated Turso host, exact deployment SHAs, approved contract 2b6e8f2, six distinct provider transaction identities and separate event readers; existing synthetic inventory only, no unrelated customer records. Verify migrations are additive and available; inventory before, order/payment/cancellation counts before; record redacted flag/secret-name inventory. Verify that the active Trans refund configuration enforces the PM-approved 90%. Check capability/price/stock/consent/cancel proof before any paid origin. If unresolved stop before enabling paid checkout. Do not bypass protected environment review. Keep existing webhooks off.
 - Enable cancellation/compensation first, then simulated provider confirmation, then native origin checkout flags: Stay LODGING_SIMULATED_PAYMENT_ENABLED, INTEROP_CANCEL_ENABLED, HOTEL_ORIGIN_CANCEL_ENABLED, TRANSPORT_INTEROP_ENABLED, TRANSPORT_SIMULATED_PAYMENT_ENABLED, WISATA_INTEROP_CHECKOUT_ENABLED, HOTEL_ORIGIN_CHECKOUT_ENABLED; Trans INTEROP_CANCEL_ENABLED, INTEROP_CANCEL_REFUND_PERCENT (approved), INTEROP_SIMULATED_PAYMENT_ENABLED, RENTAL_ORIGIN_CANCEL_ENABLED, HOTEL_DIRECT_BOOKING_ENABLED, WISATA_DIRECT_BOOKING_ENABLED, RENTAL_ORIGIN_CHECKOUT_ENABLED; Wisata INTEROP_CANCEL_ENABLED, BASKET_CANCEL_ENABLED, ADDON_ENABLED. Verify each runtime capability instead of assuming flags imply support. Correlation/review/log/recovery gates require their documented dependencies and monitoring plan. Canonical event reader credentials already proven. Use only exact HTTPS staging origins.
 - Batch E1–E6 for each origin, 18 provider cases; Trip operator executes six Trip cases using same pinned contract, then turn off Trip booking in its isolated staging only and execute three independence E1s. Keep each case unique and sequential on dedicated synthetic inventory. E1 two lines per peer, one payment, exact allocation, four vouchers, before/after stock and actual event receipt by two other providers. E2 sold-out hold, new consent and no charge. E3 stale expected price +1, no charge, release, old/new price consent. E4 actual simulated failed payment with all holds released, no duplicate. E5 policy-based paid partial refund, journal, exact reversal, replay and GET. E6 scoped peer outage/unknown, not sold-out, reconcile using same idempotency key, never duplicate. Collect browser screenshots and redacted logs, API evidence and durable journals; unknown mutation requires owned-record reconciliation before any retry. Never inject failure into shared public production or unrelated traffic.
 - Cleanup each exact synthetic booking using supported origin cancellation/release/reconciliation; preserve audit history; require no outstanding paid/unknown/held case before closing gates. If uncertain preserve recovery/cancel path and escalate exact fixture; do not disable it or delete history. Restore exact flags and approved closed deployments, verify inventory and no unrelated changes. No global 50% synthetic policy. Do not mark any official cell PASS until its exact real evidence is available.
