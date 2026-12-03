@@ -22,8 +22,8 @@ let cfDiagnostic;
 async function cf(path,method='GET',body){
  const safeGet=method==='GET'&&!body&&(/^\/workers\/scripts\/(?:jogjastay-interop-02|jogjatrans-interop-02)\/(?:deployments|settings|schedules|versions\/[0-9a-f-]{36})$/.test(path)||/^\/d1\/database\?name=jogja(?:stay|trans)-interop-02-demo-db$/.test(path));
  const safeQuery=method==='POST'&&/^\/d1\/database\/[0-9a-f-]{36}\/query$/.test(path)&&(/^SELECT COUNT\(\*\) AS n FROM (?:bookings|lodging_holds|lodging_simulated_payments|lodging_cancellations|rental_bookings|interop_holds|interop_simulated_payments|interop_cancellations)$/.test(body?.sql??'')||body?.sql===journalSql)&&Array.isArray(body?.params)&&body.params.length===0&&specs.some(s=>path==='/d1/database/'+s.db+'/query');
- const safeRollback=method==='POST'&&specs.some(s=>path==='/workers/scripts/'+s.name+'/deployments'&&body?.strategy==='percentage'&&body?.versions?.length===1&&body.versions[0].version_id===s.previous&&body.versions[0].percentage===100)&&process.env.PM030_CLOSURE_RECOVERY_APPROVED==='true';
- assert.ok(safeGet||safeQuery||safeRollback,'Unapproved Cloudflare operation');
+ // No configuration mutations allowed in this verifier.
+ assert.ok(safeGet||safeQuery,'Verification is strictly read-only; no deployment mutation');
  cfDiagnostic={method,operation:path.includes('/query')?'aggregate-read':path.includes('/deployments')?'deployment':path.includes('/versions/')?'version':path.includes('/schedules')?'schedules':path.includes('/settings')?'settings':'database-identity'};
  const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  cfDiagnostic.httpStatus=r.status;
@@ -38,10 +38,13 @@ async function active(s){
 }
 async function inspect(s,version,opened=false){
  assert.equal(await active(s),version,'Unexpected active version; stop without further changes');
- const b=(await cf('/workers/scripts/'+s.name+'/settings')).bindings;
- assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db));
- assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer));
- assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)));
+ const versionMeta=await cf('/workers/scripts/'+s.name+'/versions/'+version);
+ assert.ok(versionMeta.id===version,'Version identity mismatch');
+ const b=versionMeta.resources?.bindings;
+ assert.ok(Array.isArray(b),'Version-specific bindings missing');
+ assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db),'D1 binding mismatch');
+ assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer),'Service binding mismatch');
+ assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)),'Unexpected binding type');
  const vars=Object.fromEntries(b.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]));
  assert.equal(vars.BOOKING_EVENT_SCOPE,'staging');
  for(const key of [...s.off,'BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','INTEROP_CANCEL_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','INTEROP_CROSS_TEST_APPROVED','INTEROP_LOCAL_FIXTURE_ONLY','HOTEL_ORIGIN_REVIEW_RETRY_ENABLED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED'])assert.ok(key===canonical?(opened?vars[key]==='true':vars[key]==='false'):(vars[key]===undefined||vars[key]==='false'),'Unexpected staging gate: '+key);
@@ -277,6 +280,7 @@ if(process.argv[2]==='--self-test'){
     item.check='active-version';
     const current=await active(s);item.observedBefore=current;
     const needsRollback=rollbackDecision(current,s.previous,openedVersions[s.name]);
+    assert.equal(needsRollback,false,'Active version is not the verified closed version');
     item.check='closed-version-identity';
     const closedMeta=await cf('/workers/scripts/'+s.name+'/versions/'+s.previous);
     assert.ok(closedMeta.annotations?.['workers/message']?.includes(s.sha));
@@ -284,22 +288,29 @@ if(process.argv[2]==='--self-test'){
     const liveMeta=await cf('/workers/scripts/'+s.name+'/versions/'+current);
     assert.ok(liveMeta.annotations?.['workers/message']?.includes(s.sha));
     if(needsRollback)assert.equal(liveMeta.annotations?.['workers/message'],'PM030 canonical GET-only '+s.sha+' 47094956393');
-    item.check='pre-rollback-bindings';
+    item.check='active-version-bindings';
     const initial=await inspect(s,current,needsRollback);
     assert.ok(initial.secretNames.includes(reader)&&initial.secretNames.includes('BOOKING_EVENT_FEED_KEYS'));
-    if(needsRollback)for(const k of windowKeys)assert.equal(initial.vars[k],overrides[k]);
-    else verifyInactiveWindow(initial.vars);
+    verifyInactiveWindow(initial.vars);
+    item.check='compare-window-version-bindings';
+    const openMeta=await cf('/workers/scripts/'+s.name+'/versions/'+openedVersions[s.name]);
+    assert.ok(openMeta.id===openedVersions[s.name]&&Array.isArray(openMeta.resources?.bindings),'Window version bindings missing');
+    assert.equal(openMeta.annotations?.['workers/message'],'PM030 canonical GET-only '+s.sha+' 47094956393');
+    const openBindings=openMeta.resources.bindings;
+    const names=rows=>rows.filter(x=>x.type==='secret_text').map(x=>x.name).sort();
+    same(names(openBindings),initial.secretNames,'Protected binding names changed');
+    const plain=rows=>Object.fromEntries(rows.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]));
+    same(plain(openBindings),{...initial.vars,...overrides},'Window binding delta differs');
+    const shape=rows=>rows.filter(x=>x.type==='d1'||x.type==='service').map(x=>({type:x.type,name:x.name,id:x.id,service:x.service})).sort((a,b)=>a.name.localeCompare(b.name));
+    same(shape(openBindings),shape((await cf('/workers/scripts/'+s.name+'/versions/'+s.previous)).resources.bindings),'Resource bindings changed');
+    item.versionBindingComparison=true;
+    item.interopLogReaderPresent=initial.secretNames.includes('INTEROP_LOG_READ_TOKEN');
     if(s.name===T)assert.equal(initial.vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
     const prior=rollout.providers.find(x=>x.worker===s.name);
     item.check='pre-rollback-data';
     same(await counts(s),prior.countsAfter,'Transaction counts changed');
     same(await workerJournal(s),prior.journalAfter,'Journal changed');
-    item.check='rollback-exact-version';
-    if(needsRollback){
-     assert.equal(await active(s),current);
-     await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:s.previous,percentage:100}]});
-     item.rollbackRequested=true;
-    }else item.rollbackRequested=false;
+    item.rollbackRequested=false;
     item.check='verify-active-closed-version';
     for(let n=0;n<12;n++){if(await active(s)===s.previous)break;await sleep(2000);}
     item.observedAfter=await active(s);
@@ -320,7 +331,7 @@ if(process.argv[2]==='--self-test'){
   }
   const item={provider:'jogjawisata-interop-staging',baselineVersion:previous,restored:false};evidence.providers.push(item);
   try{
-   item.check='verify-closed-vercel-project';await verifyProject();await alias(previous,sha);
+   item.check='verify-closed-vercel-project';const env=await verifyProject();await alias(previous,sha);item.interopLogReaderPresent=env.some(x=>x.key==='INTEROP_LOG_READ_TOKEN'&&['encrypted','sensitive','secret'].includes(x.type));
    item.check='verify-wisata-journal';const j=await wisataJournal();same(j,rollout.wisata.journalAfter,'Wisata journal changed');item.journal=j;
    item.check='health-and-reader-denial';await closedIngress(W,readerTokens[2]);item.health=200;item.readerHttp=401;item.restored=true;item.check='complete';
   }catch(error){item.failureType=error?.name==='AssertionError'?'AssertionError':'Error';if(vercelCheck)item.vercelDiagnostic=vercelCheck;}
@@ -332,7 +343,7 @@ if(process.argv[2]==='--self-test'){
  }catch(error){evidence.failureType=error?.name==='AssertionError'?'AssertionError':'Error';}
  finally{
   evidence.result=ok?'PASS_CANONICAL_CLOSURE_RECOVERY':'FAIL_CANONICAL_CLOSURE_RECOVERY';
-  evidence.noActivation=true;
+  evidence.noActivation=true;evidence.readOnlyVerification=true;
   writeFileSync('pm030-canonical-recovery.json',JSON.stringify(evidence,null,2)+'\n');
   console.log(JSON.stringify(evidence));
   if(!ok)process.exitCode=1;

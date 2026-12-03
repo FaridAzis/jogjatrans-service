@@ -1,4 +1,4 @@
-name: PM030 recover and verify expired canonical window
+name: PM030 verify closed canonical versions (read-only)
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -78,7 +78,7 @@ jobs:
           path: failed-window
           run-id: '47094956393'
           github-token: ${{ github.token }}
-      - name: Restore only exact closed Worker versions if necessary and verify all three
+      - name: Verify exact active closed versions and reader denial without mutation
         env:
           PM030_CLOSURE_RECOVERY_APPROVED: 'true'
           PM030_PREFLIGHT_ONLY: 'true'
