@@ -10,11 +10,10 @@ import {closedStaging,readerWindowKeys as windowKeys,verifyInactiveReaderWindow 
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
 import {createHash,randomBytes} from 'node:crypto';
-import {runStay,runWisata,client as stagingClient,observeWisataRecovery,observeScheduledRecovery} from './pm030-staging-e1.mjs';
-import {verifyWisataRecoveryQueue,readWorkerRecovery} from './pm030-sync-inbox-observer.mjs';
+import {runWisata,client as stagingClient,observeWisataRecovery} from './pm030-staging-e1.mjs';
+import {verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 import {wisataRecoveryState} from './pm030-wisata-e6-cron.mjs';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
-import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
 const wisataE6=process.argv[2]==='--e6';
 const specs=[
  {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',previous:closedStaging.STY,main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
@@ -454,6 +453,7 @@ async function armWorker(s,id){
   [prefix+'_ORIGIN_RECOVERY_ENABLED']:'true',
   [prefix+'_ORIGIN_CHECKOUT_ENABLED']:'true',
   [prefix+'_ORIGIN_CANCEL_ENABLED']:'true',
+  ...(!hotel?{INTEROP_CROSS_TEST_APPROVED:'true',HOTEL_DIRECT_BOOKING_ENABLED:'true',WISATA_DIRECT_BOOKING_ENABLED:'true',INTEROP_CORRELATION_ENABLED:'true'}:{}),
  };
  const version=await stageWorker(s);
  await activateWorker(s,version);
@@ -468,21 +468,18 @@ function e6Case(provider,dates){
  evidence.cases.push(report);
  return report;
 }
-async function runStayE6(){
- const s=specs[0],date='2027-02-21',nextDate='2027-02-23';
- const report=e6Case('STY',[date,nextDate]);
- const guest='PM030-STY-E6-'+run;
- let version;
- await runStay({stay:stagingClient(origin(S),transactionEnd),wisata:stagingClient(W,transactionEnd),date,nextDate,
-  identity:{name:guest,email:guest.toLowerCase()+'@example.test'},evidence:report,beforePayment:requireTime,
-  recovery:{scopeFault:async id=>{version=await armWorker(s,id);report.runtimeVersion=version;},
-   withSchedule:(id,exercise)=>withE6WorkerSchedule({provider:'STY',id,version,deadline:transactionEnd,evidence:report},exercise),
-   observe:(initial,read,id)=>observeScheduledRecovery({initial,read,state:()=>readWorkerRecovery('STY',id,version),
-    expectedUnknownPeer:'wisata',beforeDeadline:deadline=>Date.now()<Math.min(deadline,transactionEnd-300000)})}});
- assert.ok(report.restored&&report.schedulerRestored&&report.scheduledRecoveryAttempts>0);
- await restoreWorker(s);
- report.runtimeRestored=true;
- report.result='PASS_E6_HTTP_FLOW';
+function retainStayE6(){
+ const prior=JSON.parse(readFileSync('verified-stay-e6/pm030-e6-window.json','utf8'));
+ assert.equal(prior.scope,'INTERNAL_E6_ISOLATED_STAGING');
+ assert.equal(prior.closure.length,3);
+ assert.ok(prior.closure.every(row=>row.restored===true));
+ const matches=prior.cases.filter(row=>row.provider==='STY'&&row.scenario==='E6');
+ assert.equal(matches.length,1);
+ const [proof]=matches;
+ assert.equal(proof.result,'PASS_E6_HTTP_FLOW');
+ assert.equal(proof.bookingId,'HB-46ECC6DFB7803F5E');
+ assert.ok(proof.restored&&proof.runtimeRestored&&proof.schedulerRestored&&proof.scheduledRecoveryAttempts>0);
+ evidence.cases.push({...proof,evidenceRun:47313268386});
 }
 async function runRentalE6(){
  const s=specs[1],date='2027-02-25',endDate='2027-02-26',vehicleId='SCOOPY';
@@ -560,7 +557,7 @@ async function execute(){
  verifyE1Closure('canonical-evidence');
  evidence.closureRecoveryRun=47123794788;
  const scope=JSON.parse(readFileSync(wisataE6?'ops/pm030-e6-window-request.json':'ops/pm030-e1-window-request.json','utf8'));
- same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,
+ same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,completedStayRun:47313268386,
   stayDates:['2027-02-21','2027-02-23'],transDates:['2027-02-25','2027-02-26'],wisataDate:'2027-02-27'}:
   {scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,canonicalRecoveryRun:47123794788,browserEvidenceRun:47045294161,
    stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');
@@ -575,6 +572,7 @@ async function execute(){
   Object.assign(s,await inspect(s,s.previous));
   assert.ok([reader,'BOOKING_EVENT_FEED_KEYS','INTEROP_LOG_READ_TOKEN'].every(name=>s.secretNames.includes(name)));
   verifyInactiveWindow(s.vars);
+  if(wisataE6&&s.name===T)assert.ok(['HOTEL_INTEROP_TOKEN','WISATA_INTEROP_TOKEN'].every(key=>s.secretNames.includes(key)),'Existing Trans-to-peer credentials required');
   closedCheck.check='canonical-journal';
   s.beforeJournal=await workerJournal(s);
   if(wisataE6)s.journalPrefix=await captureE6Journal(s,s.beforeJournal);
@@ -607,11 +605,8 @@ async function execute(){
  await activateWisata(refs);
  evidence.activation.push({target:name,ok:true});
  if(wisataE6){
-  stage='stay-e6';
-  await runStayE6();
-  // Reopen Stay as an ordinary provider for the two remaining origins.
-  delete specs[0].e6Overrides;
-  await activateWorker(specs[0],await stageWorker(specs[0]));
+  stage='reuse-stay-e6';
+  retainStayE6();
   stage='trans-e6';
   await runRentalE6();
   stage='wisata-e6';

@@ -1,6 +1,6 @@
 # PM030 real acceptance matrix — staging only
 
-Updated 2026-12-04 after run 47305087606. Provider staging API: 15/18 PASS, two controlled partial and one unrun. Joint formal acceptance remains 0/24. Production remains NO-GO.
+Updated 2026-12-04 after run 47313268386. Provider staging API: 16/18 PASS, one controlled partial and one unrun. Joint formal acceptance remains 0/24. Production remains NO-GO.
 
 ## Disposable follow-up on 2 December 2026
 
@@ -31,7 +31,7 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 | STY | E3 any price change requires explicit consent | PASS_API_ONLY | [46605608885](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46605608885), [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): +1 IDR, explicit review consent, safe unpaid abandon, journal and stock |
 | STY | E4 payment failure releases holds | PASS_API_ONLY | [46609319097](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46609319097), 9/9, isolated D1 payment failpoint, released actual ticket hold, no charge, replay, both stocks, trigger removed |
 | STY | E5 partial refund by actual provider policy | PASS_API_ONLY | [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): 755000 refund, exact existing paid order, replay and durable journals |
-| STY | E6 peer outage/unknown confirmation, reconcile without duplicate | PASS_CONTROLLED_RESPONSE_LOSS_PARTIAL | [46611421153](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46611421153), 11/11, two real Wisata lines, one response discarded, GET recovery, same payment, full refund; independent peer outage and scheduler proof pending |
+| STY | E6 peer outage/unknown confirmation, reconcile without duplicate | PASS_API_SCOPED_SCHEDULED_RECOVERY | [47313268386, artifact 15830092246](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47313268386/artifacts/15830092246). `STY-HB-46ECC6DFB7803F5E`. Controlled loss of a genuine Wisata confirmation response, one native scheduler recovery attempt, one Rp4,520,000 simulated payment and full refund, restored stock, cron, and deployment. Independent network outage evidence remains a separate formal test. |
 | TRN | E1 primary + two lines per peer, one checkout, vouchers/allocation | PASS_API_ONLY | [46808089945](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46808089945), four actual lines, one payment Rp11,230,000, refund Rp11,209,000, both replays and stock restored; [independent Wisata Turso journal PASS 46840502422](https://github.com/FaridAzis/jogjawisata-service/actions/runs/46840502422); browser/event evidence pending |
 | TRN | E2 sold-out hold and new consent | PASS_API_ONLY | [46646515627](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46646515627), exact sold-out hotel, consent rejection, explicit unpaid abandonment, journal and stocks restored; paid revised checkout not exercised |
 | TRN | E3 any price change requires explicit consent | PASS_API_SCOPED_STALE_QUOTE | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact consumer quote +1, actual hotel hold, price mismatch, renewed consent required, release, unpaid cancellation, cache restored |

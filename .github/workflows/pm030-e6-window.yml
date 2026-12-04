@@ -33,13 +33,14 @@ jobs:
             assert.equal(response.status,200);
             return response.json();
           }
-          for(const [run,head,id,name,digest] of [
-            [47305087606,'9851e12fd4e299407b8e593450d901ace334c629',15825927874,'pm030-e1-staging-evidence','ebe9af9be0859b2cb26b1c0f8388cf367d99fa53ad3c7bd64e108511878c3abf'],
-            [47292746622,'81dd56a3fa65b849b0f8a48fb658a3bf2765ea72',15820164302,'pm030-trans-e6-reviewed-worker','c3af7898c03e19eebffce4507f5b5f60c288f7361965e15a6994689fe922c27b'],
+          for(const [run,head,id,name,digest,conclusion] of [
+            [47305087606,'9851e12fd4e299407b8e593450d901ace334c629',15825927874,'pm030-e1-staging-evidence','ebe9af9be0859b2cb26b1c0f8388cf367d99fa53ad3c7bd64e108511878c3abf','success'],
+            [47292746622,'81dd56a3fa65b849b0f8a48fb658a3bf2765ea72',15820164302,'pm030-trans-e6-reviewed-worker','c3af7898c03e19eebffce4507f5b5f60c288f7361965e15a6994689fe922c27b','success'],
+            [47313268386,'9dba7b3896eccb5c42dfc3ef2896b2a0a26aee74',15830092246,'pm030-e6-staging-evidence','c705d34f1a31122cff48f1658fd56df19d56b2c497d3c963fe67b0a4e7c95eb5','failure'],
           ]){
             const [summary,artifacts]=await Promise.all([get('runs/'+run),get('runs/'+run+'/artifacts')]);
             assert.equal(summary.head_sha,head);
-            assert.equal(summary.conclusion,'success');
+            assert.equal(summary.conclusion,conclusion);
             const entries=artifacts.artifacts.filter(row=>!row.expired&&row.name===name);
             assert.deepEqual(entries.map(row=>row.id),[id]);
             assert.equal(entries[0].digest,'sha256:'+digest);
@@ -96,6 +97,12 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
+          name: pm030-e6-staging-evidence
+          path: verified-stay-e6
+          run-id: '47313268386'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
           name: pm030-canonical-recovery-evidence
           path: canonical-evidence
           run-id: '47123794788'
@@ -136,7 +143,7 @@ jobs:
           test -f wisata/app.py
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
           npm install --prefix transport --ignore-scripts --no-audit --no-fund
-      - name: Execute the three isolated E6 cases sequentially and verify rollback
+      - name: Reuse verified Stay E6 and execute isolated Trans and Wisata E6
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

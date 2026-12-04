@@ -7,6 +7,7 @@ import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
 // unpaid fixture. This lifecycle only settles the approved, pre-armed booking.
 export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,runtimeVersion,deadline,
  readRecovery=id=>readWorkerRecovery('TRN',id,runtimeVersion),beforeDeadline,evidence}) {
+ evidence.lastCheck='fixture';
  const {id,date,endDate,vehicleId,roomStock,rentalStock,ticketStock}=fixture;
  assert.match(id,/^RT-[A-F0-9]{10}$/);
  assert.match(run,/^\d{1,20}$/);
@@ -21,6 +22,7 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
  const auth={'X-Booking-Token':bookingToken};
  const send=(suffix,body)=>trans(root+suffix,{method:'POST',headers:auth,body});
  const read=(suffix='')=>trans(root+suffix,{headers:auth});
+ evidence.lastCheck='owned-booking-and-empty-checkout';
  const booking=await read();
  assert.equal(booking.bookingId,id);
  assert.equal(booking.customerName,'PM030-TRN-E6-'+run);
@@ -43,6 +45,7 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
 
  const choices=[];
  for(const [provider,resourceId,last] of [['hotel','R0802',endDate],['wisata','66',date]]){
+  evidence.lastCheck=provider+'-offer';
   const {offers}=await send('/options',{provider,directAction:'offers',region:'Sleman',startDate:date,endDate:last,quantity:1});
   const choice=offers.filter(row=>row.resourceId===resourceId);
   assert.equal(choice.length,1,'One approved offer required per provider');
@@ -58,6 +61,7 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
  Object.assign(evidence,{bookingId:id,correlationId:reference.slice(4),result:'STARTED'});
  async function exercise(){
   assert.ok(beforeDeadline(Number.MAX_SAFE_INTEGER),'Insufficient time to settle the synthetic rental');
+  evidence.lastCheck='checkout-and-unknown-confirmation';
   const initial=await checkout();
   assert.equal(initial.status,'UNKNOWN');
   assert.equal(initial.order?.paymentReference,reference);
@@ -67,6 +71,7 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
   const replay=await checkout();
   assert.equal(replay.order?.paymentReference,reference);
   assert.deepEqual(replay.addons.map(line=>line.itemId),initial.addons.map(line=>line.itemId));
+  evidence.lastCheck='scheduled-recovery';
   const {view,attempts}=await observeScheduledRecovery({initial,read:readStatus,
    state:()=>readRecovery(id),beforeDeadline,expectedUnknownPeer:'wisata'});
   assert.equal(view.order.allocatedTotal,expected);
@@ -74,6 +79,7 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
    choices.map(choice=>[choice.provider,choice.expectedTotalPrice]).sort());
   assert.ok(view.addons.every(line=>line.voucherCode));
   assert.equal(new Set(view.addons.map(line=>line.voucherCode)).size,2);
+  evidence.lastCheck='refund-and-stock-restoration';
   const refunded=await cancel();
   assert.equal(refunded.status,'CANCELLED');
   assert.equal(refunded.order.primaryCancellation.refundAmount,Math.floor(primary*90/100));
@@ -84,6 +90,7 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
   Object.assign(evidence,{result:'PASS_TRN_E6_HTTP_FLOW',scheduledRecoveryAttempts:attempts,restored:true});
  }
  try{
+  evidence.lastCheck='temporary-scheduler-admission';
   if(runtimeVersion)await withE6WorkerSchedule({provider:'TRN',id,version:runtimeVersion,deadline,evidence},exercise);
   else await exercise();
  }catch(error){
