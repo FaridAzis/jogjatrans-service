@@ -99,7 +99,7 @@ def wisata():
     out={"provider":"WIS"}
     token=os.getenv("VERCEL_STAGING_TOKEN")
     root="https://api.vercel.com"
-    alias=request_json(root+"/v6/aliases/"+ALIAS+"?teamId="+TEAM,token)
+    alias=request_json(root+"/v4/aliases/"+ALIAS+"?teamId="+TEAM,token)
     actual=alias.get("deploymentId") or alias.get("deployment",{}).get("id")
     assert isinstance(actual,str) and actual.startswith("dpl_")
     out["liveAliasDeployment"]=actual
