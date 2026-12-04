@@ -30,10 +30,16 @@ jobs:
           assert.equal(closure.conclusion,'success','Canonical closure recovery must pass before E1 can receive approval');
           const closureArtifacts=await get('jogjatrans-service/actions/runs/47123794788/artifacts');
           assert.deepEqual(closureArtifacts.artifacts.filter(x=>x.name==='pm030-canonical-recovery-evidence'&&!x.expired).map(x=>x.id),[15730328169]);
+          const refreshed=await get('jogjatrans-service/actions/runs/47301186105');
+          assert.equal(refreshed.head_sha,'f996e587626c22e1765eb004974abc191805bc6e');
+          assert.equal(refreshed.conclusion,'success','Protected fixture and inbox refresh must complete successfully');
+          const refreshedArtifacts=await get('jogjatrans-service/actions/runs/47301186105/artifacts');
+          for(const name of ['pm030-staging-fixture-ownership-redacted','pm030-vercel-ci-readonly']){
+            assert.equal(refreshedArtifacts.artifacts.filter(x=>x.name===name&&!x.expired).length,1);
+          }
           for (const [repo,run,sha,id,name] of [
             ['jogjatrans-service',46925851008,'af77c2210ba6046d083014b9434c8a3199d5bcd9',15628619813,'pm030-final-reviewed-staging-packages'],
             ['jogjawisata-service',46921166500,'50442e84425a71079462715dd6e714895264b90f',15628180958,'wisata-staging-source'],
-            ['jogjatrans-service',47046343524,'b9ec415f85c067a2acf48859c05c7209d915e054',15691596091,'pm030-staging-fixture-ownership-redacted'],
             ['jogjatrans-service',47045294161,'f25febf4445f6f49662714da75805aabdb5b5f0e',15688469020,'pm030-public-staging-browser-evidence']
           ]) {
             const r=await get(repo+'/actions/runs/'+run);
@@ -58,6 +64,23 @@ jobs:
           github-token: ${{ github.token }}
       - name: Verify closed versions and all post-expiry denial evidence
         run: node ops/pm030-verify-e1-closure.mjs canonical-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: pm030-vercel-ci-readonly
+          path: verified-access
+          run-id: '47301186105'
+          github-token: ${{ github.token }}
+      - name: Require Wisata CI read access before asking for transaction approval
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const proof=JSON.parse(readFileSync('verified-access/pm030-vercel-ci-readonly.json','utf8'));
+          assert.equal(proof.scope,'STAGING_VERCEL_READ_ONLY_PERMISSION_MATRIX');
+          assert.equal(proof.result,'PASS_READ_ACCESS');
+          assert.deepEqual(proof.results.map(row=>row.check).sort(),['alias','deployment','domains','envMetadata','project']);
+          assert.ok(proof.results.every(row=>row.status===200));
+          JS
   protected-e1-window:
     needs: evidence-gate
     environment: interop-staging
@@ -104,7 +127,7 @@ jobs:
         with:
           name: pm030-staging-fixture-ownership-redacted
           path: fixture
-          run-id: '47046343524'
+          run-id: '47301186105'
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
