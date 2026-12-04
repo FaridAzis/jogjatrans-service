@@ -133,13 +133,14 @@ export async function collectBookingRows(startUtc,end){
  return ticks.flat().filter(Boolean);
 }
 
-export async function verifyWisataRecoveryQueue(id,{beforeCheckout=false}={}){
+export async function verifyWisataRecoveryQueue(id,{beforeCheckout=false,retentionDeadline}={}){
  assert.equal(process.env.PM030_WISATA_E6_CRON_APPROVED,'true');
  assert.match(id,/^WJ-[A-Z0-9]{8}$/);
  const read=await wisataReader();
  const [own,other]=await Promise.all([read(wisataRecoverySql,[id]),read(otherWisataRecoverySql,[id])]);
  assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
  assert.equal(own.length,beforeCheckout?0:1);
+ if(beforeCheckout)await verifyRecoveryRetention(read,retentionDeadline);
  return own[0];
 }
 
@@ -158,14 +159,19 @@ export async function readWorkerRecovery(code,id,expectedVersion,{beforeCheckout
  return own[0];
 }
 
-export async function verifyWorkerRecoveryRetention(code,expectedVersion,deadline){
- assert.equal(process.env.PM030_E6_RECOVERY_READ_APPROVED,'true');
- assert.ok(['STY','TRN'].includes(code)&&Number.isSafeInteger(deadline));
- const read=await d1Reader(code,expectedVersion);
+async function verifyRecoveryRetention(read,deadline){
+ assert.ok(Number.isSafeInteger(deadline)&&deadline>Date.now()&&deadline-Date.now()<=7200000);
  // Include a full hour beyond the transaction window for cron propagation.
  const cutoff=new Date(deadline+3600000-90*86400000).toISOString();
  const rows=await read(expiringInteropLogsSql,[cutoff]);
  assert.deepEqual(rows,[{n:0}],'Interop log retention could delete staging history during this window');
+}
+
+export async function verifyWorkerRecoveryRetention(code,expectedVersion,deadline){
+ assert.equal(process.env.PM030_E6_RECOVERY_READ_APPROVED,'true');
+ assert.ok(['STY','TRN'].includes(code));
+ const read=await d1Reader(code,expectedVersion);
+ await verifyRecoveryRetention(read,deadline);
 }
 
 export function projectSyncState(row,peer){

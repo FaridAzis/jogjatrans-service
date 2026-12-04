@@ -412,7 +412,7 @@ async function main(){
     const name='PM030-'+provider+'-'+scenario+'-'+run+(e6?'':'-'+randomBytes(4).toString('hex'));
     const context={stay,wisata,date,nextDate,identity:{name,email:name.toLowerCase()+'@example.test'},evidence:report,
       beforePayment:async id=>{
-        if(e6)await verifyWisataRecoveryQueue(id,{beforeCheckout:true});
+        if(e6)await verifyWisataRecoveryQueue(id,{beforeCheckout:true,retentionDeadline:end});
         assert.ok(end-Date.now()>=(e6?15:10)*60000,'Insufficient time for recovery and cancellation');
       },
       ...(e6?{recovery:(initial,read,id)=>observeWisataRecovery(initial,read,()=>verifyWisataRecoveryQueue(id),

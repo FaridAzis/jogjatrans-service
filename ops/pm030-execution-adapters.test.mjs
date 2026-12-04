@@ -136,26 +136,31 @@ test('Trans E6 pre-check rejects unrelated recovery work before paying',async t=
  await assert.rejects(readWorkerRecovery('TRN','RT-01ABCDEF23',version,{beforeCheckout:true}),/Another staging recovery job exists/);
 });
 
-test('Wisata E6 admits an empty recovery queue before checkout and rejects other pending work',async t=>{
+test('Wisata E6 rejects pending recovery work and expiring logs before checkout',async t=>{
  const keys=['PM030_WISATA_E6_CRON_APPROVED','TURSO_STAGING_AUTH_TOKEN'];
  const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
  t.after(()=>{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
  process.env.PM030_WISATA_E6_CRON_APPROVED='true';
  process.env.TURSO_STAGING_AUTH_TOKEN='synthetic-token';
- let unrelated=0;
+ let unrelated=0,expiring=0;
+ const retentionDeadline=Date.now()+30*60000;
  t.mock.method(globalThis,'fetch',async (url,options)=>{
   assert.equal(new URL(url).pathname,'/v2/pipeline');
   const [query,close]=JSON.parse(options.body).requests;
   assert.equal(close.type,'close');
   assert.match(query.stmt.sql,/^SELECT /);
   const aggregate=query.stmt.sql.includes('COUNT(*)');
+  const count=query.stmt.sql.includes('FROM interop_log')?expiring:unrelated;
   const result={affected_row_count:0,cols:aggregate?[{name:'n'}]:[],
-   rows:aggregate?[[{type:'integer',value:String(unrelated)}]]:[]};
+   rows:aggregate?[[{type:'integer',value:String(count)}]]:[]};
   return Response.json({baton:null,results:[{type:'ok',response:{result}},{type:'ok'}]});
  });
- await verifyWisataRecoveryQueue('WJ-ABCDEFGH',{beforeCheckout:true});
+ const admission={beforeCheckout:true,retentionDeadline};
+ await verifyWisataRecoveryQueue('WJ-ABCDEFGH',admission);
+ expiring=1;
+ await assert.rejects(verifyWisataRecoveryQueue('WJ-ABCDEFGH',admission),/could delete staging history/);
  unrelated=1;
- await assert.rejects(verifyWisataRecoveryQueue('WJ-ABCDEFGH',{beforeCheckout:true}),/Another staging recovery job exists/);
+ await assert.rejects(verifyWisataRecoveryQueue('WJ-ABCDEFGH',admission),/Another staging recovery job exists/);
 });
 
 test('Worker E6 scheduler refuses log loss and restores closed cron after a failed case',async t=>{
