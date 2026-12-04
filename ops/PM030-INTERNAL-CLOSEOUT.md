@@ -38,6 +38,8 @@ Vercel kemudian pulih pada [run 47304453570](https://github.com/FaridAzis/jogjat
 
 ## E6 pada kandidat staging saat ini
 
+[Run 47311781385](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47311781385) memverifikasi baseline jurnal setelah E1, mengaktifkan versi sementara, lalu berhenti pada admission scheduler Stay. [Artefak 15828449354](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47311781385/artifacts/15828449354) mencatat fixture Stay dibersihkan dan ketiga deployment dikembalikan. SELECT pada database staging mengonfirmasi empat booking Stay dan dua Trans berstatus `cancelled`, serta empat booking Wisata berstatus `REFUNDED`, dengan baris recovery `pending`. Semua order terkait sudah `CONFIRMED`, tanpa owner aktif, dan lease kedaluwarsa. Guard memberi pengecualian hanya pada sepuluh ID sintetis terverifikasi selama seluruh kondisi tersebut masih benar. Scheduler menyelesaikan status recovery lama secara lokal sebelum menangani fixture E6.
+
 | Provider | Bukti tersedia | Kebutuhan untuk eksekusi staging |
 | --- | --- | --- |
 | Stay | Controlled response loss staging pada kandidat lama dan scheduled recovery pada paket disposable kandidat saat ini | Workflow lama masih mengunci versi periode 1 Desember dan deployment Wisata dengan cancellation ON. Adaptasikan ke tiga baseline tertutup yang diverifikasi di atas dan gunakan fixture serta fault hook yang terikat pada satu booking. |

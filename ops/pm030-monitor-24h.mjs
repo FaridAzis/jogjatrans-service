@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir,readFile,open,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {collectBookingRows,collectSyncTelemetry} from './pm030-sync-inbox-observer.mjs';
+import {collectBookingRows,collectSyncTelemetry,collectBookingSourceLedger} from './pm030-sync-inbox-observer.mjs';
 import {report} from './pm030-sync-lag-report.mjs';
 
 const minute=60000,day=1440*minute;
@@ -39,7 +39,7 @@ export async function observeWindow({startUtc,start,end},collect,save,{clock=Dat
 
 if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
  const [authorization,output,ledger]=process.argv.slice(2);
- assert.ok(authorization&&output&&ledger,'Usage: node pm030-monitor-24h.mjs approval.json new-output-dir expected.ndjson');
+ assert.ok(authorization&&output&&ledger,'Usage: node pm030-monitor-24h.mjs approval.json new-output-dir expected.ndjson|--collect-source-ledger');
  assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true');
  const request=JSON.parse(await readFile(authorization,'utf8'));
  const bounds=validateWindow(request,Date.now());
@@ -63,7 +63,11 @@ if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
   });
  }finally{await Promise.all([observed.close(),telemetry.close()]);}
  const probes=parseRows(await readFile(outputPath,'utf8'));
- const authoritative=parseRows(await readFile(ledger,'utf8'));
+ let authoritative;
+ if(ledger==='--collect-source-ledger'){
+  authoritative=await collectBookingSourceLedger(request);
+  await writeFile(join(output,'source-ledger.ndjson'),authoritative.map(row=>JSON.stringify(row)+'\n').join(''),{flag:'wx',mode:0o600});
+ }else authoritative=parseRows(await readFile(ledger,'utf8'));
  const final=report(probes,authoritative,request.startUtc,request.endUtc,'internal');
  await writeFile(join(output,'report.json'),JSON.stringify({...final,ticks},null,2)+'\n',{flag:'wx',mode:0o600});
  console.log(JSON.stringify({complete:final.complete,ticks,directions:final.directions.length}));

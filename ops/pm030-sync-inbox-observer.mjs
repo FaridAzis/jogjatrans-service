@@ -10,6 +10,7 @@ const cutoff=1_000_000_000_000;
 const iso=value=>typeof value==='string'&&value.endsWith('Z')&&Number.isFinite(Date.parse(value));
 const sqlCursor="SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>?";
 const sqlEvents="SELECT sequence,json_extract(payload,'$.occurredAt') AS committedAt FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) ORDER BY sequence LIMIT 1001";
+const bookingOutbox="SELECT sequence,occurred_at AS committedAt FROM canonical_booking_event_outbox WHERE julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogOutbox="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox WHERE julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogInbox="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) AND julianday(json_extract(payload,'$.occurredAt'))<julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogLatest="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox ORDER BY sequence DESC LIMIT 20";
@@ -20,11 +21,25 @@ const wisataRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,
 const syncTelemetrySql="SELECT provider, failures, next_attempt_ms AS nextAttemptMs, last_attempt_ms AS lastAttemptMs, last_success_ms AS lastSuccessMs, sync_state AS syncState FROM booking_event_sync_state WHERE scope='staging' AND provider=?";
 const stayRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM hotel_origin_recovery WHERE booking_id=?";
 const transRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,deadline_ms AS deadlineMs FROM rental_origin_recovery WHERE booking_id=?";
-const otherStayRecoverySql="SELECT COUNT(*) AS n FROM hotel_origin_recovery WHERE state='pending' AND booking_id<>?";
-const otherTransRecoverySql="SELECT COUNT(*) AS n FROM rental_origin_recovery WHERE state='pending' AND booking_id<>?";
-const otherWisataRecoverySql="SELECT COUNT(*) AS n FROM basket_recovery WHERE state='pending' AND booking_code<>?";
+// The scheduler first marks unlocked, confirmed rows done without peer calls.
+// Permit that local bookkeeping only for audited, already cancelled fixtures.
+const otherStayRecoverySql=`SELECT COUNT(*) AS n FROM hotel_origin_recovery r WHERE r.state='pending' AND r.booking_id<>?
+ AND NOT EXISTS (SELECT 1 FROM hotel_origin_orders o JOIN bookings b ON b.id=o.booking_id
+ WHERE o.booking_id=r.booking_id AND r.booking_id IN ('HB-38C45BD81A34610A','HB-4A40B4A74CFFE912','HB-C8B7F73B1EF6703E','HB-E3E8A1D160E21DDE')
+ AND r.lease_until_ms<=? AND o.state='CONFIRMED' AND o.owner IS NULL AND b.status='cancelled'
+ AND b.guest_name LIKE 'PM030-%' AND b.guest_email LIKE '%@example.test')`;
+const otherTransRecoverySql=`SELECT COUNT(*) AS n FROM rental_origin_recovery r WHERE r.state='pending' AND r.booking_id<>?
+ AND NOT EXISTS (SELECT 1 FROM rental_origin_orders o JOIN rental_bookings b USING(booking_id)
+ WHERE o.booking_id=r.booking_id AND r.booking_id IN ('RT-7388B81E21','RT-761CD8F46D')
+ AND r.lease_until_ms<=? AND o.state='CONFIRMED' AND o.owner IS NULL AND b.status='cancelled'
+ AND b.customer_name LIKE 'PM030-TRN-%' AND b.customer_phone='080000000000')`;
+const otherWisataRecoverySql=`SELECT COUNT(*) AS n FROM basket_recovery r WHERE r.state='pending' AND r.booking_code<>?
+ AND NOT EXISTS (SELECT 1 FROM basket_orders o JOIN bookings b ON b.code=o.booking_code
+ WHERE o.booking_code=r.booking_code AND r.booking_code IN ('WJ-BZOZADT6','WJ-P7PF6KS1','WJ-T0E1YA4O','WJ-XTIWEPMJ')
+ AND r.lease_until_ms<=? AND o.state='CONFIRMED' AND o.owner IS NULL AND b.status='REFUNDED'
+ AND b.name LIKE 'PM030-WIS-%' AND b.email LIKE '%@example.test')`;
 const expiringInteropLogsSql="SELECT COUNT(*) AS n FROM interop_log WHERE created_at<?";
-const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,catalogFixtureRange,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql,expiringInteropLogsSql]);
+const approvedSql=new Set([sqlCursor,sqlEvents,bookingOutbox,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,catalogFixtureRange,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql,expiringInteropLogsSql]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -137,7 +152,7 @@ export async function verifyWisataRecoveryQueue(id,{beforeCheckout=false,retenti
  assert.equal(process.env.PM030_WISATA_E6_CRON_APPROVED,'true');
  assert.match(id,/^WJ-[A-Z0-9]{8}$/);
  const read=await wisataReader();
- const [own,other]=await Promise.all([read(wisataRecoverySql,[id]),read(otherWisataRecoverySql,[id])]);
+ const [own,other]=await Promise.all([read(wisataRecoverySql,[id]),read(otherWisataRecoverySql,[id,Date.now()])]);
  assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
  assert.equal(own.length,beforeCheckout?0:1);
  if(beforeCheckout||retentionDeadline!==undefined)await verifyRecoveryRetention(read,retentionDeadline);
@@ -152,7 +167,7 @@ export async function readWorkerRecovery(code,id,expectedVersion,{beforeCheckout
  const read=await d1Reader(code,expectedVersion);
  const [own,other]=await Promise.all([
   read(code==='STY'?stayRecoverySql:transRecoverySql,[id]),
-  read(code==='STY'?otherStayRecoverySql:otherTransRecoverySql,[id]),
+  read(code==='STY'?otherStayRecoverySql:otherTransRecoverySql,[id,Date.now()]),
  ]);
  assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
  assert.equal(own.length,beforeCheckout?0:1);
@@ -240,6 +255,32 @@ function utcMillis(stamp){
  const ms=Date.parse(normalized);
  assert.ok(Number.isFinite(ms));
  return ms;
+}
+
+export function projectBookingLedger(from,rows,start,end){
+ assert.ok(Object.hasOwn(providers,from)&&Array.isArray(rows)&&rows.length<=1000,'Unrecognized provider or outbox query exceeds the bounded evidence limit');
+ let previous=0;
+ return rows.flatMap(({sequence,committedAt})=>{
+  assert.ok(Number.isSafeInteger(sequence)&&sequence>previous&&Number.isSafeInteger(cutoff+sequence),'Unexpected outbox ordering');
+  const time=utcMillis(committedAt);
+  assert.ok(time>=start&&time<end,'Outbox event outside the approved observation interval');
+  previous=sequence;
+  return Object.keys(providers).filter(to=>to!==from).map(to=>({from,to,
+   id:providers[from]+':'+(cutoff+sequence),committedAt:new Date(time).toISOString()}));
+ });
+}
+
+export async function collectBookingSourceLedger(record){
+ assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true');
+ const {scope,startUtc,endUtc}=record;
+ const start=Date.parse(startUtc),end=Date.parse(endUtc);
+ assert.equal(scope,'INTERNAL_PROVIDER_INBOX_READ_ONLY');
+ assert.ok(iso(startUtc)&&iso(endUtc)&&end-start===86400000&&end<=Date.now(),'An elapsed approved 24-hour window is required');
+ const events=await Promise.all(Object.keys(providers).map(async from=>{
+  const read=await (from==='WIS'?wisataReader():d1Reader(from));
+  return projectBookingLedger(from,await read(bookingOutbox,[startUtc,endUtc]),start,end);
+ }));
+ return events.flat();
 }
 
 export function compareCatalogDelivery(from,to,published,received,observedAt){

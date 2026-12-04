@@ -2,13 +2,7 @@
   "scope": "INTERNAL_E6_ISOLATED_STAGING",
   "e1Run": 47305087606,
   "transPackageRun": 47292746622,
-  "stayDates": [
-    "2027-02-21",
-    "2027-02-23"
-  ],
-  "transDates": [
-    "2027-02-25",
-    "2027-02-26"
-  ],
+  "stayDates": ["2027-02-21", "2027-02-23"],
+  "transDates": ["2027-02-25", "2027-02-26"],
   "wisataDate": "2027-02-27"
 }
