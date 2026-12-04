@@ -1,0 +1,56 @@
+name: PM030 package isolated Trans E6 Worker
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-trans-e6-package.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Verify the exact Trans E6 candidate passed focused CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const response=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/47170002504',{
+            headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'},
+            redirect:'error',signal:AbortSignal.timeout(20000)
+          });
+          assert.equal(response.status,200);
+          const run=await response.json();
+          assert.equal(run.head_sha,'7bcdd8fb3205613b549c3307e9d3b46a77c2796a');
+          assert.equal(run.conclusion,'success');
+          JS
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7bcdd8fb3205613b549c3307e9d3b46a77c2796a
+          path: transport
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build temporary E6 candidate without deployment credentials
+        run: |
+          set -euo pipefail
+          test "$(git -C transport rev-parse HEAD)" = 7bcdd8fb3205613b549c3307e9d3b46a77c2796a
+          cargo install worker-build --version 0.8.7 --locked
+          (cd transport && cargo generate-lockfile && worker-build --release)
+          test -f transport/build/worker/shim.mjs
+          test -f transport/build/index_bg.wasm
+          mkdir package
+          git -C transport archive --format=zip --prefix=transport/ -o "$PWD/package/trans-e6-source.zip" HEAD
+          tar -czf package/trans-e6-worker-build.tar.gz -C transport build
+          cp transport/Cargo.lock package/trans-e6.Cargo.lock
+          git -C transport rev-parse HEAD > package/source-sha.txt
+          (cd package && sha256sum trans-e6-source.zip trans-e6-worker-build.tar.gz trans-e6.Cargo.lock source-sha.txt > SHA256SUMS && sha256sum --check --strict SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pm030-trans-e6-reviewed-worker
+          path: package/
+          if-no-files-found: error
+          retention-days: 7
