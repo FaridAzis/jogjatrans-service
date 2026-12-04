@@ -140,7 +140,7 @@ export async function verifyWisataRecoveryQueue(id,{beforeCheckout=false,retenti
  const [own,other]=await Promise.all([read(wisataRecoverySql,[id]),read(otherWisataRecoverySql,[id])]);
  assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
  assert.equal(own.length,beforeCheckout?0:1);
- if(beforeCheckout)await verifyRecoveryRetention(read,retentionDeadline);
+ if(beforeCheckout||retentionDeadline!==undefined)await verifyRecoveryRetention(read,retentionDeadline);
  return own[0];
 }
 

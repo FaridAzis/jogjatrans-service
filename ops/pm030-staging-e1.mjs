@@ -134,7 +134,7 @@ function assertCancellation(basket,primary,paid){
   return expected;
 }
 
-function client(host,end){
+export function client(host,end){
   return async (path,{method='GET',status=200,body,headers={}}={})=>{
     const url=new URL('/api/v1'+path,host);
     assert.equal(url.origin,host);
@@ -219,7 +219,7 @@ export async function runStay({stay,wisata,date,nextDate,identity,evidence,befor
       assert.ok(item.startDate===date&&item.endDate===end&&positive(item.totalPrice)&&item.simulation===true);
       return {provider:'transport',offerId:item.offerId,resourceId:item.id,startDate:date,endDate:end,quantity:1,expectedTotalPrice:item.totalPrice};
     }),...tickets];
-    await checkout({send,path,payload:{method:'qris',consent:true,addons},read,cancel,assertHeld:()=>stock(1),primary:room.totalPrice,
+    const exercise=()=>checkout({send,path,payload:{method:'qris',consent:true,addons},read,cancel,assertHeld:()=>stock(1),primary:room.totalPrice,
       quotes:addons.map(offer=>({provider:offer.provider,total:offer.expectedTotalPrice})),provider:'STY',id,evidence,beforePayment,
       ...(recovery?{settle:async (initial,replay)=>{
         assert.equal(initial.status,'UNKNOWN');
@@ -231,6 +231,8 @@ export async function runStay({stay,wisata,date,nextDate,identity,evidence,befor
         evidence.scheduledRecoveryAttempts=attempts;
         return view;
       }}:{})});
+    if(recovery?.withSchedule)await recovery.withSchedule(id,exercise);
+    else await exercise();
   }finally{
     const record=await own();
     if(record.status!=='cancelled'){

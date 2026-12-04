@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
 import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
+import {wisataRecoveryState} from './pm030-wisata-e6-cron.mjs';
 import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
 import {collectBookingRows,prepareCatalogFixtureManifest,readWorkerRecovery,verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 
@@ -211,4 +212,41 @@ test('Worker E6 scheduler refuses log loss and restores closed cron after a fail
  }),/isolated case failure/);
  assert.deepEqual(writes,[[{cron:'*/2 * * * *'}],[]]);
  assert.equal(evidence.schedulerRestored,true);
+});
+
+test('Wisata E6 invokes recovery only for a due owned job on the pinned alias',async t=>{
+ const keys=['PM030_WISATA_E6_CRON_APPROVED','TURSO_STAGING_AUTH_TOKEN'];
+ const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ t.after(()=>{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
+ Object.assign(process.env,{PM030_WISATA_E6_CRON_APPROVED:'true',TURSO_STAGING_AUTH_TOKEN:'synthetic-token'});
+ const deadline=Date.now()+30*60000,id='WJ-ABCDEFGH';
+ const credential='a'.repeat(64);
+ let attempts=0,aliasChecks=0,other=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  const path=new URL(url).pathname;
+  if(path.endsWith('/booking-events/cron')){
+   assert.equal(new URL(url).origin,'https://jogjawisata-interop-staging.vercel.app');
+   assert.equal(aliasChecks,1);
+   assert.equal(options.headers.Authorization,'Bearer '+credential);
+   attempts++;
+   return Response.json({status:'disabled',recovery:{status:'ok',processed:1}});
+  }
+  const [request]=JSON.parse(options.body).requests;
+  const sql=request.stmt.sql;
+  assert.match(sql,/^SELECT /);
+  const data=sql.includes('COUNT(*)')?{n:sql.includes('interop_log')?0:other}:
+   {state:attempts?'done':'pending',attempts,nextAttemptMs:Date.now()-1000,deadlineMs:deadline};
+  const result={affected_row_count:0,cols:Object.keys(data).map(name=>({name})),rows:[Object.values(data).map(value=>
+   ({type:typeof value==='number'?'integer':'text',value:String(value)}))]};
+  return Response.json({baton:null,results:[{type:'ok',response:{result}},{type:'ok'}]});
+ });
+ const evidence={};
+ const state=wisataRecoveryState({id,deadline,credential,evidence,verifyAlias:async()=>{aliasChecks++;}});
+ other=1;
+ await assert.rejects(state(),/Another staging recovery job exists/);
+ assert.equal(attempts,0);
+ other=0;
+ assert.equal((await state()).state,'done');
+ assert.equal((await state()).attempts,1);
+ assert.deepEqual(evidence,{cronInvocations:1});
 });
