@@ -19,35 +19,53 @@ const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API
 const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
 const evidence={checkedAtUtc:new Date().toISOString(),scope:'POST_ROTATION_CLOSED_STAGING_REBASELINE',result:'PENDING',providers:[],closure:[],cases:[]};
 async function cf(path,method='GET',body){
- assert.ok(method==='GET'||(method==='POST'&&/^\/d1\/database\/[a-f0-9-]+\/query$/.test(path)&&body?.sql===journalSql&&Array.isArray(body.params)&&body.params.length===0),'Read-only Cloudflare guard');
+ assert.ok(method==='GET'||(method==='POST'&&/^\/d1\/database\/[a-f0-9-]+\/query$/.test(path)&&isAllowedJournalQuery(body)),'Read-only Cloudflare guard');
  const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
- assert.ok(r.ok,'Cloudflare HTTP '+r.status);const j=await r.json();assert.ok(j.success,'Cloudflare operation failed');return j.result;
+ if(!r.ok)throw Object.assign(new Error('Cloudflare read failed'),{auditStatus:r.status});const j=await r.json();assert.ok(j.success,'Cloudflare operation failed');return j.result;
 }
 async function active(s){
  const d=await cf('/workers/scripts/'+s.name+'/deployments');
  const v=[...(d.deployments??d)].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
+ step.observed={activeVersionCount:v?.length??0,activeTrafficPercent:Number.isInteger(v?.[0]?.percentage)?v[0].percentage:null};
  assert.ok(v?.length===1&&v[0].percentage===100,'Single active staging version required');return v[0].version_id;
 }
 async function inspect(s,version,opened=false,requireActive=true){
- if(requireActive)assert.equal(await active(s),version,'Unexpected active version; stop without further changes');
+ step.check='active-worker-version';
+ if(requireActive){
+  const observed=await active(s);
+  step.observed={activeVersion:/^[a-f0-9-]{36}$/.test(observed??'')?observed:null,expectedVersion:version};
+  assert.equal(observed,version,'Unexpected active version; stop without further changes');
+ }
+ delete step.observed;
+ step.check='worker-version-metadata';
  const versionMeta=await cf('/workers/scripts/'+s.name+'/versions/'+version);
  assert.equal(versionMeta.id,version,'Version identity mismatch');
  const b=versionMeta.resources?.bindings;
  assert.ok(Array.isArray(b),'Version-specific bindings missing');
+ step.observed={bindingCount:b.length,d1BindingCount:b.filter(x=>x.type==='d1').length,serviceBindingCount:b.filter(x=>x.type==='service').length};
+ step.check='worker-d1-binding';
  assert.ok(b.filter(x=>x.type==='d1').length===1&&b.some(x=>x.type==='d1'&&x.name==='DB'&&x.id===s.db),'Worker D1 binding differs');
+ step.check='worker-peer-service-binding';
  assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer),'Worker service binding differs');
+ step.check='worker-binding-types';
  assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)),'Unexpected Worker binding type');
  const vars=Object.fromEntries(b.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]));
+ delete step.observed;
+ step.check='worker-closed-flags';
  assert.equal(vars.BOOKING_EVENT_SCOPE,'staging','Worker booking event scope differs');
  for(const key of [...s.off,'BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','INTEROP_CANCEL_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','INTEROP_CROSS_TEST_APPROVED','INTEROP_LOCAL_FIXTURE_ONLY','HOTEL_ORIGIN_REVIEW_RETRY_ENABLED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED'])assert.ok(opened&&Object.hasOwn(workerOverrides(s),key)?vars[key]===workerOverrides(s)[key]:key===canonical?vars[key]==='false':vars[key]===undefined||vars[key]==='false','Unexpected staging gate: '+key);
+ step.check='worker-staging-peer-urls';
  for(const [key,val] of Object.entries(s.urls))assert.equal(vars[key],val,'Unexpected peer URL: '+key);
  for(const [key,val] of Object.entries(vars))if(/(?:_URL|_ORIGIN)$/.test(key)&&val)assert.ok([origin(s.peer),W].includes(val),'Unexpected non-staging URL: '+key);
+ step.check='worker-empty-cron';
  const cron=await cf('/workers/scripts/'+s.name+'/schedules');assert.deepEqual(Array.isArray(cron)?cron:cron.schedules,[],'Existing staging schedules must be closed');
  const secretNames=b.filter(x=>x.type==='secret_text').map(x=>x.name).sort();
  if(s.vars){
   const expected=opened?{...s.vars,...workerOverrides(s)}:s.vars;
   const changed=Object.keys({...expected,...vars}).filter(key=>vars[key]!==expected[key]);
+  step.check='worker-plain-binding-preservation';
   assert.ok(changed.length===0,'Staging plain bindings changed: '+changed.filter(key=>/^[A-Z][A-Z0-9_]{0,80}$/.test(key)).sort().join(','));
+  step.check='worker-secret-name-preservation';
   same(secretNames,s.secretNames,'Staging secret names changed');
  }
  return {vars,secretNames};
@@ -139,6 +157,13 @@ const windowKeys=['BOOKING_EVENT_ITINERARY_READER_START_AT','BOOKING_EVENT_ITINE
 const envPath='/v10/projects/'+project+'/env';
 const tursoHost='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
 const journalSql='SELECT COUNT(*) AS n, COALESCE(MAX(sequence),0) AS upper FROM canonical_booking_event_outbox';
+const prefixSql='SELECT * FROM canonical_booking_event_outbox WHERE sequence<=? ORDER BY sequence LIMIT 5001';
+const cursorOffset=1_000_000_000_000;
+function isAllowedJournalQuery(body){
+ const params=body?.params;
+ return Array.isArray(params)&&((body.sql===journalSql&&params.length===0)||
+  (body.sql===prefixSql&&params.length===1&&Number.isSafeInteger(params[0])&&params[0]>=0));
+}
 const run=process.env.GITHUB_RUN_ID;
 const label=s=>'PM030 acceptance staging '+s.sha+' '+run;
 const deploymentId=d=>d.id??d.uid;
@@ -164,10 +189,6 @@ const workerOverrides=s=>s.name===S?{
 };
 let stage='protected-inputs',wisataId,originalWisataEnv,wisataChanged=false,wisataJournalBefore;
 const attempted=[];
-async function probe(base,path,headers={}){
- const r=await fetch(base+path,{redirect:'error',signal:AbortSignal.timeout(30000),cache:'no-store',headers:{Accept:'application/json',...headers}});
- return {status:r.status,body:await r.json()};
-}
 // A closed rollout preserves the current bindings. Scheduling a future window is a separate operation.
 function verifyInactiveWindow(vars){
  const [start,end]=windowKeys.map(key=>vars[key]);
@@ -185,17 +206,48 @@ async function workerJournal(s){
  assert.ok(result[0]?.success!==false&&row);
  return journal(row.n,row.upper,s.name===S?100:33);
 }
-async function wisataJournal(){
+async function wisataJournalQuery(sql,params=[]){
+ assert.ok(isAllowedJournalQuery({sql,params}));
  const r=await fetch('https://'+tursoHost+'/v2/pipeline',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
   headers:{Authorization:'Bearer '+process.env.TURSO_STAGING_AUTH_TOKEN,'Content-Type':'application/json'},
-  body:JSON.stringify({requests:[{type:'execute',stmt:{sql:journalSql,args:[],want_rows:true}},{type:'close'}]})});
- assert.ok(r.ok,'Turso read-only aggregate HTTP '+r.status);
+  body:JSON.stringify({requests:[{type:'execute',stmt:{sql,args:params.map(n=>({type:'integer',value:String(n)})),want_rows:true}},{type:'close'}]})});
+ if(!r.ok)throw Object.assign(new Error('Turso read failed'),{auditStatus:r.status});
  const data=await r.json();
  assert.ok(data.baton===null&&data.results?.length===2&&data.results.every(x=>x.type==='ok'));
  const result=data.results[0].response.result;
- assert.ok(result.affected_row_count===0&&result.rows.length===1&&result.rows[0].every(v=>v.type==='integer'));
- const [n,upper]=result.rows[0];
+ assert.equal(result.affected_row_count,0);
+ return result.rows;
+}
+async function wisataJournal(){
+ const rows=await wisataJournalQuery(journalSql);
+ assert.ok(rows.length===1&&rows[0].every(v=>v.type==='integer'));
+ const [n,upper]=rows[0];
  return journal(Number(n.value),Number(upper.value),57);
+}
+async function journalPrefixDigest(spec,cursor){
+ const params=[cursor-cursorOffset];
+ let rows;
+ if(spec){
+  const response=await cf('/d1/database/'+spec.db+'/query','POST',{sql:prefixSql,params});
+  assert.ok(response.length===1&&response[0].success===true);
+  rows=response[0].results;
+ }else rows=await wisataJournalQuery(prefixSql,params);
+ assert.ok(Array.isArray(rows)&&rows.length<=5000);
+ return {count:rows.length,sha256:createHash('sha256').update(JSON.stringify(rows)).digest('hex')};
+}
+function checkPinnedJournal(observed,expectedCount){
+ step.observed={count:observed.count,upperCursor:observed.upperCursor,expectedCount,expectedUpperCursor:cursorOffset+expectedCount};
+ assert.equal(observed.count,expectedCount,'Journal differs from pinned E6 snapshot');
+ assert.equal(observed.upperCursor,cursorOffset+expectedCount);
+}
+async function verifyJournalDuringAudit(spec,before,prefix,after){
+ step.observed={beforeCount:before.count,afterCount:after.count,beforeUpperCursor:before.upperCursor,afterUpperCursor:after.upperCursor};
+ same(after,before,'Journal changed during read-only audit');
+ step.check='journal-prefix-integrity-during-audit';
+ const observed=await journalPrefixDigest(spec,before.upperCursor);
+ step.observed={expectedCount:prefix.count,count:observed.count,prefixDigestMatches:observed.sha256===prefix.sha256};
+ same(observed,prefix,'Journal history changed during read-only audit');
+ delete step.observed;
 }
 async function alias(expected,expectedSha){
  const d=await getDeployment(host);
@@ -205,66 +257,103 @@ async function alias(expected,expectedSha){
 
 const current=['3704bcef-0422-432b-84e0-e585a88460b8','4edfc2f3-959c-41ae-9c0d-074bd0878653'];
 const newWisata='dpl_qWpsDn9wgC9GYCaMb1wyVBmZenDZ';
-const step={name:'credentials'};
+const step={name:'credentials',check:'protected-inputs'};
 async function closedProbe(base){
- const health=await probe(base,'/api/v1/health');
- assert.equal(health.status,200);
- const denial=await probe(base,'/api/v1/interop/booking-events');
- assert.equal(denial.status,401);
- const catalogDenied=await probe(base,'/api/v1/interop/catalog-events?after=0&limit=1');
- assert.equal(catalogDenied.status,401);
- const logDenied=await probe(base,'/api/v1/interop/log?limit=1');
- assert.ok([401,403].includes(logDenied.status));
- return {health:health.status,canonicalAnonymous:denial.status,logAnonymous:logDenied.status,catalogAnonymous:catalogDenied.status};
+ async function check(name,path,statuses){
+  step.check=name;
+  delete step.observed;
+  delete step.httpStatus;
+  // Only the status is needed. Do not retain a response payload in evidence.
+  const response=await fetch(base+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(30000),cache:'no-store'});
+  step.httpStatus=response.status;
+  await response.body?.cancel();
+  assert.ok(statuses.includes(response.status));
+  delete step.httpStatus;
+  return response.status;
+ }
+ return {
+  health:await check('health','/api/v1/health',[200]),
+  canonicalAnonymous:await check('canonical-anonymous','/api/v1/interop/booking-events',[401]),
+  catalogAnonymous:await check('catalog-anonymous','/api/v1/interop/catalog-events?after=0&limit=1',[401]),
+  logAnonymous:await check('interop-log-anonymous','/api/v1/interop/log?limit=1',[401,403]),
+ };
 }
+
 try{
  assert.ok(account&&token&&vercelToken&&process.env.TURSO_STAGING_AUTH_TOKEN,'Protected credentials required');
  for(const [i,s] of specs.entries()){
   step.name=s.name;
+  step.check='staging-d1-identity';
   const dbName=s.name+'-demo-db';
   const matches=(await cf('/d1/database?name='+encodeURIComponent(dbName))).filter(item=>item.name===dbName);
+  step.observed={matchingDatabaseCount:matches.length};
   assert.ok(matches.length===1&&/^[a-f0-9-]{36}$/.test(matches[0].uuid)&&!deny.has(matches[0].uuid));
   s.db=matches[0].uuid;
   Object.assign(s,await inspect(s,s.previous,false,false));
+  step.check='prior-reader-window';
   verifyInactiveWindow(s.vars);
+  step.check='required-secret-names';
   assert.ok(s.secretNames.includes(reader)&&s.secretNames.includes('BOOKING_EVENT_FEED_KEYS')&&s.secretNames.includes('INTEROP_LOG_READ_TOKEN'));
   const currentMetadata=await inspect(s,current[i]);
+  step.check='current-reader-window';
   verifyInactiveWindow(currentMetadata.vars);
+  step.check='temporary-fixture-binding';
   assert.ok(!Object.keys(currentMetadata.vars).some(key=>/ORIGIN_STAGING_E6_BOOKING_ID$/.test(key)),
    'Temporary recovery fixture binding is still present');
+  step.check='rental-refund-policy';
   if(s.name===T)assert.equal(currentMetadata.vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
 
+  step.check='baseline-interop-log-flag';
   assert.equal(s.vars.INTEROP_LOG_ENABLED,'false');
+  step.check='worker-journal-baseline';
   const before=await workerJournal(s);
-  assert.equal(before.count,i===0?128:56);
-  assert.equal(before.upperCursor,1_000_000_000_000+before.count);
+  checkPinnedJournal(before,i===0?128:56);
+  step.check='worker-journal-initial-prefix';
+  const prefix=await journalPrefixDigest(s,before.upperCursor);
+  assert.equal(prefix.count,before.count);
   const probeResult=await closedProbe(origin(s.name));
-  same(await workerJournal(s),before,'Journal changed during read-only audit');
+  step.check='worker-journal-unchanged';
+  await verifyJournalDuringAudit(s,before,prefix,await workerJournal(s));
+  step.check='worker-active-version-unchanged';
   assert.equal(await active(s),current[i]);
-  evidence.providers.push({provider:s.name,priorVersion:s.previous,closedVersion:current[i],sourceCommitFromReviewedPackage:s.sha,stagingStorage:dbName,journal:before,plainBindingsPreserved:true,secretNamesPreserved:true,readerWindowInactive:true,schedulesClosed:true,...probeResult});
+  evidence.providers.push({provider:s.name,priorVersion:s.previous,closedVersion:current[i],sourceCommitFromReviewedPackage:s.sha,stagingStorage:dbName,journal:{...before,prefixDigest:prefix.sha256,prefixUnchangedDuringAudit:true},plainBindingsPreserved:true,secretNamesPreserved:true,readerWindowInactive:true,schedulesClosed:true,...probeResult});
  }
  step.name='wisata';
+ step.check='wisata-alias';
  await alias(newWisata,sha);
+ step.check='wisata-project-configuration';
  const env=await verifyProject();
+ step.check='wisata-protected-and-temporary-binding-names';
  assert.ok(env.some(row=>row.key==='INTEROP_LOG_READ_TOKEN'&&['encrypted','sensitive','secret'].includes(row.type)));
  assert.ok(!env.some(row=>['WISATA_STAGING_E46_ENABLED','WISATA_STAGING_E46_RUN_TAG','CRON_SECRET'].includes(row.key)),
   'Temporary Wisata recovery binding is still present');
+ step.check='wisata-journal-baseline';
  const before=await wisataJournal();
- assert.equal(before.count,78);
- assert.equal(before.upperCursor,1_000_000_000_078);
+ checkPinnedJournal(before,78);
+ step.check='wisata-journal-initial-prefix';
+ const prefix=await journalPrefixDigest(null,before.upperCursor);
+ assert.equal(prefix.count,before.count);
  const probeResult=await closedProbe(W);
- same(await wisataJournal(),before,'Wisata journal changed during read-only audit');
+ step.check='wisata-journal-unchanged';
+ await verifyJournalDuringAudit(null,before,prefix,await wisataJournal());
+ step.check='wisata-alias-unchanged';
  await alias(newWisata,sha);
- evidence.providers.push({provider:name,priorVersion:previous,closedVersion:newWisata,sourceCommit:sha,stagingStorage:tursoHost,schedulesClosed:true,journal:before,stagingSettingsVerified:true,readerWindowInactive:true,...probeResult});
+ evidence.providers.push({provider:name,priorVersion:previous,closedVersion:newWisata,sourceCommit:sha,stagingStorage:tursoHost,schedulesClosed:true,journal:{...before,prefixDigest:prefix.sha256,prefixUnchangedDuringAudit:true},stagingSettingsVerified:true,readerWindowInactive:true,...probeResult});
  evidence.result='PASS_POST_ROTATION_CLOSED_STAGING_REBASELINE';
 }catch(error){
  evidence.result='FAIL_POST_ROTATION_CLOSED_STAGING_REBASELINE';
  evidence.failedStage=step.name;
+ evidence.failedCheck=step.check;
+ if(step.observed)evidence.observed=step.observed;
+ const status=step.httpStatus??error?.auditStatus??(vercelCheck?.kind==='http'?vercelCheck.httpStatus:undefined);
+ if(Number.isInteger(status))evidence.httpStatus=status;
+ evidence.failureCategory=Number.isInteger(status)?'http-status':error?.name==='AssertionError'?'invariant':
+  ['TimeoutError','AbortError'].includes(error?.name)?'timeout':'read-error';
  evidence.failureType=error?.name==='AssertionError'?'AssertionError':'Error';
  if(vercelCheck)evidence.vercelDiagnostic=vercelCheck;
  process.exitCode=1;
 }
 evidence.completedAtUtc=new Date().toISOString();
-evidence.limitations=['Secret values not inspected; only binding names and metadata checked.','Dedicated reader post-expiry and six inbox cursors not revalidated by this script.','Provider positive Interop Log authentication 15/15 was independently reported from local terminal; this script tests anonymous denial only.'];
+evidence.limitations=['Prefix digests verify this audit window only. Growth from the pinned E6 counts is rejected until independently reconciled.','Secret values not inspected; only binding names and metadata checked.','Dedicated reader post-expiry and six inbox cursors not revalidated by this script.','Provider positive Interop Log authentication 15/15 was independently reported from local terminal; this script tests anonymous denial only.'];
 writeFileSync('pm030-postrotation-rebaseline.json',JSON.stringify(evidence,null,2)+'\n');
 console.log(JSON.stringify(evidence));
