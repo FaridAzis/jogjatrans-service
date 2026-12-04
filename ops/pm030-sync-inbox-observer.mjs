@@ -14,6 +14,7 @@ const bookingOutbox="SELECT sequence,occurred_at AS committedAt FROM canonical_b
 const catalogOutbox="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox WHERE julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogInbox="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND julianday(json_extract(payload,'$.occurredAt'))>=julianday(?) AND julianday(json_extract(payload,'$.occurredAt'))<julianday(?) ORDER BY sequence LIMIT 1001";
 const catalogLatest="SELECT sequence,event_type AS type,occurred_at AS committedAt FROM catalog_event_outbox ORDER BY sequence DESC LIMIT 20";
+const catalogCursor="SELECT COALESCE(MAX(sequence),0) AS cursor FROM catalog_event_outbox";
 const catalogBySequence="SELECT sequence,json_extract(payload,'$.eventId') AS eventId,json_extract(payload,'$.type') AS type,json_extract(payload,'$.occurredAt') AS committedAt,received_at AS receivedAt FROM catalog_event_inbox WHERE scope='staging' AND provider=? AND sequence>=? AND sequence<=? ORDER BY sequence LIMIT 1001";
 const catalogOutboxIdentity="SELECT sequence,event_type AS type,occurred_at AS committedAt,resource_id AS resourceId FROM catalog_event_outbox WHERE sequence=?";
 const catalogFixtureRange="SELECT sequence,event_type AS type,occurred_at AS committedAt,resource_id AS resourceId FROM catalog_event_outbox WHERE resource_id=? AND sequence>? AND julianday(occurred_at)>=julianday(?) AND julianday(occurred_at)<julianday(?) ORDER BY sequence LIMIT 2";
@@ -39,7 +40,7 @@ const otherWisataRecoverySql=`SELECT COUNT(*) AS n FROM basket_recovery r WHERE 
  AND r.lease_until_ms<=? AND o.state='CONFIRMED' AND o.owner IS NULL AND b.status='REFUNDED'
  AND b.name LIKE 'PM030-WIS-%' AND b.email LIKE '%@example.test')`;
 const expiringInteropLogsSql="SELECT COUNT(*) AS n FROM interop_log WHERE created_at<?";
-const approvedSql=new Set([sqlCursor,sqlEvents,bookingOutbox,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,catalogFixtureRange,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql,expiringInteropLogsSql]);
+const approvedSql=new Set([sqlCursor,sqlEvents,bookingOutbox,catalogOutbox,catalogInbox,catalogLatest,catalogCursor,catalogBySequence,catalogOutboxIdentity,catalogFixtureRange,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql,expiringInteropLogsSql]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -398,6 +399,30 @@ async function writeCatalogFixtureManifest(file,authorization){
  writeFileSync(file,JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o600});
 }
 
+export async function captureCatalogStart(authorization,read,now=Date.now()){
+ const {scope,startUtc,endUtc}=authorization;
+ const start=Date.parse(startUtc),end=Date.parse(endUtc);
+ assert.equal(scope,'INTERNAL_CATALOG_SYNTHETIC_HTTPS');
+ assert.ok(iso(startUtc)&&iso(endUtc)&&start<=now&&end-now>=120000&&end-start<=7200000);
+ assert.ok(!Object.hasOwn(authorization,'after'),'Use a new approved window to capture source cursors');
+ const cursors=await Promise.all(Object.keys(catalogResource).map(async provider=>{
+  const rows=await read(provider);
+  assert.ok(rows.length===1&&Number.isSafeInteger(rows[0].cursor)&&rows[0].cursor>=0,'Invalid staging catalog cursor for '+provider);
+  return [provider,rows[0].cursor];
+ }));
+ return {scope,startUtc,endUtc,after:Object.fromEntries(cursors)};
+}
+
+async function writeCatalogStart(file,authorization){
+ assert.equal(process.env.PM030_CATALOG_INBOX_APPROVED,'true');
+ const record=JSON.parse(readFileSync(authorization,'utf8'));
+ const proof=await captureCatalogStart(record,async provider=>{
+  const read=await (provider==='WIS'?wisataReader():d1Reader(provider));
+  return read(catalogCursor,[]);
+ });
+ writeFileSync(file,JSON.stringify(proof,null,2)+'\n',{flag:'wx',mode:0o600});
+}
+
 async function catalogExactFixtures(file,manifest){
  assert.equal(process.env.PM030_CATALOG_INBOX_APPROVED,'true');
  const request=JSON.parse(readFileSync(manifest,'utf8'));
@@ -434,12 +459,14 @@ if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
  const catalogSample=args[0]==='--catalog-baseline';
  const catalogFixture=args[0]==='--catalog-fixtures';
  const catalogPrepare=args[0]==='--prepare-catalog-fixtures';
+ const catalogStart=args[0]==='--capture-catalog-start';
  const bookingSample=args[0]==='--booking-baseline';
- const [file,auth]=readCatalog||catalogSample||bookingSample||catalogFixture||catalogPrepare?args.slice(1):args;
- assert.ok(file&&(catalogSample||bookingSample||auth),'Usage: node pm030-sync-inbox-observer.mjs [--catalog|--catalog-baseline|--catalog-fixtures|--prepare-catalog-fixtures|--booking-baseline] evidence-file [approved-window.json]');
+ const [file,auth]=readCatalog||catalogSample||bookingSample||catalogFixture||catalogPrepare||catalogStart?args.slice(1):args;
+ assert.ok(file&&(catalogSample||bookingSample||auth),'Usage: node pm030-sync-inbox-observer.mjs [--catalog|--catalog-baseline|--catalog-fixtures|--prepare-catalog-fixtures|--capture-catalog-start|--booking-baseline] evidence-file [approved-window.json]');
  if(catalogSample)await catalogBaseline(file);
  else if(catalogFixture)await catalogExactFixtures(file,auth);
  else if(catalogPrepare)await writeCatalogFixtureManifest(file,auth);
+ else if(catalogStart)await writeCatalogStart(file,auth);
  else if(bookingSample)await bookingBaseline(file,auth);
  else await (readCatalog?catalog(file,auth):tick(file,auth));
 }

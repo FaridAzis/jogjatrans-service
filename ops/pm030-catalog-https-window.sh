@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# -ne 3 ]]; then
-  echo 'Usage: bash ops/pm030-catalog-https-window.sh prepare|initial|after-replay APPROVAL_OR_MANIFEST EVIDENCE_DIR' >&2
+  echo 'Usage: bash ops/pm030-catalog-https-window.sh capture|prepare|initial|after-replay APPROVAL_OR_MANIFEST EVIDENCE_DIR' >&2
   exit 2
 fi
 
@@ -12,7 +12,7 @@ input=$(realpath -e -- "$2")
 output=$(realpath -m -- "$3")
 ops=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
-[[ "$phase" == prepare || "$phase" == initial || "$phase" == after-replay ]]
+[[ "$phase" == capture || "$phase" == prepare || "$phase" == initial || "$phase" == after-replay ]]
 [[ "${PM030_CATALOG_INBOX_APPROVED:-}" == true ]]
 
 # Use the same UTC window for authenticated reads and durable receipt queries.
@@ -31,6 +31,10 @@ JS
 [[ ${#window[@]} -eq 2 ]]
 
 case "$phase" in
+  capture)
+    mkdir -- "$output"
+    node "$ops/pm030-sync-inbox-observer.mjs" --capture-catalog-start "$output/fixture-approval.json" "$input"
+    ;;
   prepare)
     mkdir -- "$output"
     node "$ops/pm030-sync-inbox-observer.mjs" --prepare-catalog-fixtures "$output/fixtures.json" "$input"
