@@ -23,7 +23,7 @@ export async function waitForTransPartnerRuntime({read,pause,report,requiresChec
 }
 
 export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,runtimeVersion,deadline,
- readRecovery=id=>readWorkerRecovery('TRN',id,runtimeVersion),beforeDeadline,evidence}) {
+ readPayment,readRecovery=id=>readWorkerRecovery('TRN',id,runtimeVersion),beforeDeadline,evidence}) {
  evidence.lastCheck='fixture';
  const {id,date,endDate,vehicleId,roomStock,rentalStock,ticketStock}=fixture;
  assert.match(id,/^RT-[A-F0-9]{10}$/);
@@ -76,7 +76,16 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
   const choice=offers.filter(row=>row.resourceId===resourceId);
   evidence.peerAdmission[provider]={offers:offers.length,matchingFixtures:choice.length};
   assert.equal(choice.length,1,'One approved offer required per provider');
-  assert.ok(typeof choice[0].offerKey==='string'&&Number.isSafeInteger(choice[0].totalPrice)&&choice[0].totalPrice>0);
+  const offer=choice[0];
+  assert.match(offer.offerKey,/^[a-f0-9]{64}$/,'Invalid partner offer key');
+  assert.equal(offer.startDate,date);
+  assert.equal(offer.endDate,last);
+  assert.equal(offer.regionId,provider==='hotel'?'diy:kabupaten-sleman':'diy:'+destination.region);
+  assert.equal(offer.quantity,1);
+  assert.equal(offer.currency,'IDR');
+  assert.equal(offer.simulation,true);
+  assert.ok(Number.isSafeInteger(offer.totalPrice)&&offer.totalPrice>0);
+
   choices.push({provider,offerKey:choice[0].offerKey,expectedTotalPrice:choice[0].totalPrice});
  }
  const payload={method:'simulated_prepaid',consent:true,email:'pm030-trn-e6-'+run+'@example.test',addons:choices};
@@ -93,19 +102,37 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
   assert.equal(initial.status,'UNKNOWN');
   assert.equal(initial.order?.paymentReference,reference);
   assert.equal(initial.order.totalPrice,expected);
+  assert.equal(initial.order.paymentState,'paid');
   assert.equal(initial.addons.find(line=>line.provider==='hotel')?.state,'CONFIRMED');
   await stock(1);
-  const replay=await checkout();
-  assert.equal(replay.order?.paymentReference,reference);
-  assert.deepEqual(replay.addons.map(line=>line.itemId),initial.addons.map(line=>line.itemId));
+  const payment=await readPayment(id);
+  assert.equal(payment.reference,reference);
+  assert.equal(payment.amount,expected);
+  assert.equal(payment.paidBy,'origin:'+reference);
+  assert.ok(typeof payment.paidAt==='string'&&Number.isFinite(Date.parse(payment.paidAt)));
+  assert.equal(payment.heldLines,2);
   evidence.lastCheck='scheduled-recovery';
   const {view,attempts}=await observeScheduledRecovery({initial,read:readStatus,
    state:()=>readRecovery(id),beforeDeadline,expectedUnknownPeer:'wisata'});
   assert.equal(view.order.allocatedTotal,expected);
+  assert.equal(view.order.paymentState,'paid');
+  assert.equal(view.order.paymentReference,reference);
   assert.deepEqual(view.addons.map(line=>[line.provider,line.totalPrice]).sort(),
    choices.map(choice=>[choice.provider,choice.expectedTotalPrice]).sort());
   assert.ok(view.addons.every(line=>line.voucherCode));
   assert.equal(new Set(view.addons.map(line=>line.voucherCode)).size,2);
+  // Replay only once the scheduler has resolved the confirmation outcome.
+  evidence.lastCheck='confirmed-checkout-replay';
+  const replay=await checkout();
+  assert.equal(replay.status,'CONFIRMED');
+  assert.equal(replay.order?.paymentReference,reference);
+  assert.equal(replay.order.paymentState,'paid');
+  assert.equal(replay.order.allocatedTotal,expected);
+  const voucherSnapshot=lines=>lines.map(({itemId,voucherCode})=>[itemId,voucherCode]).sort();
+  assert.deepEqual(voucherSnapshot(replay.addons),voucherSnapshot(view.addons));
+  assert.deepEqual(await readPayment(id),payment,'Checkout replay changed the durable payment record');
+  evidence.paymentReplayAfterRecovery=true;
+  evidence.durablePayment={reference,amount:expected,heldLines:payment.heldLines,unchangedAfterReplay:true};
   evidence.lastCheck='refund-and-stock-restoration';
   const refunded=await cancel();
   assert.equal(refunded.status,'CANCELLED');

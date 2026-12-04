@@ -496,9 +496,25 @@ async function checkTransPartnerAccess(s,trans,report){
  report.capabilities={};
  for(const provider of ['hotel','wisata']){
   report.lastCheck=provider+'-capabilities-before-fixture';
-  const result=await trans(path+'/options',{method:'POST',body:{provider,directAction:'capabilities'},headers});
-  assert.equal(result.ready,true);
-  report.capabilities[provider]=200;
+  const startedAt=new Date().toISOString();
+  try{
+   const result=await trans(path+'/options',{method:'POST',body:{provider,directAction:'capabilities'},headers});
+   assert.equal(result.ready,true);
+   report.capabilities[provider]=200;
+  }catch(error){
+   const [runtime,peerLog]=await Promise.allSettled([
+    trans(path,{headers}),
+    readTransPeerEvidence(provider,[startedAt,new Date().toISOString()]),
+   ]);
+   report.capabilityFailure={
+    provider,
+    runtimeRecognizesPartner:runtime.status==='fulfilled'&&Array.isArray(runtime.value.directBookingProviders)
+     ?runtime.value.directBookingProviders.includes(provider):null,
+    originCheckout:runtime.status==='fulfilled'?runtime.value.originCheckout===true:null,
+    outboundCapabilities:peerLog.status==='fulfilled'?peerLog.value:null,
+   };
+   throw error;
+  }
  }
  await restoreWorker(s);
  delete s.e6Overrides;
@@ -564,6 +580,15 @@ async function runRentalE6(report){
   };
   await runTransE6({trans:runTransRequest,stay,wisata,fixture:{id:record.id,date,endDate,vehicleId,roomStock,rentalStock,ticketStock},
    bookingToken:booking.accessToken,run,runtimeVersion:version,deadline:transactionEnd,evidence:report,
+   readPayment:async id=>{
+    assert.equal(id,record.id);
+    const rows=await query(`SELECT o.reference,o.total AS amount,p.paid_by AS paidBy,p.paid_at AS paidAt,
+     (SELECT COUNT(DISTINCT i.hold_id) FROM rental_origin_items i WHERE i.booking_id=o.booking_id) AS heldLines
+     FROM rental_origin_orders o JOIN rental_booking_options p USING(booking_id)
+     WHERE o.booking_id=? AND o.payment_state='paid' AND p.payment_status='paid'`,[id]);
+    assert.equal(rows.length,1,'Expected one persisted payment record for the owned fixture');
+    return rows[0];
+   },
    beforeDeadline:deadline=>Date.now()<Math.min(deadline,transactionEnd-300000)});
   assert.ok(report.restored&&report.schedulerRestored&&report.scheduledRecoveryAttempts>0);
  }catch(error){
@@ -628,17 +653,21 @@ async function revertE6Phase(){
  delete specs[1].e6Overrides;
  return {restored:true,providers,journals,cursors:evidence.inboxCursors};
 }
+async function readTransPeerEvidence(provider,window){
+ assert.ok(['hotel','wisata'].includes(provider));
+ const result=await cf('/d1/database/'+specs[1].db+'/query','POST',{sql:`SELECT operation,http_status AS status,
+  CASE WHEN error_code IN ('UNAUTHORIZED','INTEROP_NOT_CONFIGURED','OUTCOME_UNKNOWN','NOT_READY',
+   'INVALID_OFFER','NOT_AVAILABLE','VALIDATION_ERROR') THEN error_code END AS code,COUNT(*) AS n
+  FROM interop_log WHERE direction='outbound' AND target=? AND operation IN ('CAPABILITIES','OFFERS')
+  AND julianday(created_at)>=julianday(?) AND julianday(created_at)<=julianday(?) GROUP BY operation,http_status,3`,
+  params:[provider,...window]});
+ assert.ok(result.length===1&&result[0].success!==false&&Array.isArray(result[0].results));
+ return result[0].results;
+}
 async function readPreviousTransOfferEvidence(){
  const windows=[['2026-12-04T11:46:30Z','2026-12-04T11:47:38Z'],['2026-12-04T14:16:16Z','2026-12-04T14:18:44Z']];
  const reports=[];
- for(const params of windows){
-  const result=await cf('/d1/database/'+specs[1].db+'/query','POST',{sql:`SELECT operation,http_status AS status,error_code AS code,COUNT(*) AS n
-  FROM interop_log WHERE direction='outbound' AND target='hotel' AND operation IN ('CAPABILITIES','OFFERS')
-  AND julianday(created_at)>=julianday(?) AND julianday(created_at)<=julianday(?) GROUP BY operation,http_status,error_code`,
-   params});
-  assert.ok(result.length===1&&result[0].success!==false&&Array.isArray(result[0].results));
-  reports.push({window:params,observations:result[0].results});
- }
+ for(const window of windows)reports.push({window,observations:await readTransPeerEvidence('hotel',window)});
  return reports;
 }
 function retainWisataE6(){
@@ -693,7 +722,7 @@ async function execute(){
  verifyE1Closure('canonical-evidence');
  evidence.closureRecoveryRun=47123794788;
  const scope=JSON.parse(readFileSync(wisataE6?'ops/pm030-e6-window-request.json':'ops/pm030-e1-window-request.json','utf8'));
- same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,completedStayRun:47313268386,...(Object.hasOwn(scope,'completedWisataRun')?{completedWisataRun:47349133085,order:['TRN']}:{order:['WIS','TRN']}),
+ same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,completedStayRun:47313268386,...(Object.hasOwn(scope,'completedWisataRun')?{completedWisataRun:47349133085,order:['TRN'],...(Object.hasOwn(scope,'previousTransRun')?{previousTransRun:47352153210}:{})}:{order:['WIS','TRN']}),
   stayDates:['2027-02-21','2027-02-23'],transDates:['2027-02-25','2027-02-26'],wisataDate:'2027-02-27'}:
   {scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,canonicalRecoveryRun:47123794788,browserEvidenceRun:47045294161,
    stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');

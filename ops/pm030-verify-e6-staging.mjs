@@ -34,6 +34,8 @@ function verifySerialEvidence(batch){
         assert.ok(Number.isSafeInteger(row.cronInvocations)&&row.cronInvocations>0);
       }else{
         assert.ok(Number.isSafeInteger(row.primaryTotal)&&row.primaryTotal>0&&row.primaryTotal<row.total);
+        assert.equal(row.paymentReplayAfterRecovery,true);
+        assert.deepEqual(row.durablePayment,{reference:row.reference,amount:row.total,heldLines:2,unchangedAfterReplay:true});
         assert.equal(row.primaryRefund,Math.floor(row.primaryTotal*90/100));
         assert.equal(row.refund,row.total-row.primaryTotal+row.primaryRefund);
       }

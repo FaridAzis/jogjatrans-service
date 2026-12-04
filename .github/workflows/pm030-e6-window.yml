@@ -38,6 +38,7 @@ jobs:
             [47292746622,'81dd56a3fa65b849b0f8a48fb658a3bf2765ea72',15820164302,'pm030-trans-e6-reviewed-worker','c3af7898c03e19eebffce4507f5b5f60c288f7361965e15a6994689fe922c27b','success'],
             [47313268386,'9dba7b3896eccb5c42dfc3ef2896b2a0a26aee74',15830092246,'pm030-e6-staging-evidence','c705d34f1a31122cff48f1658fd56df19d56b2c497d3c963fe67b0a4e7c95eb5','failure'],
             [47349133085,'10dd9452859de3c07e58f6d8e14edab2cd85d96f',15848667780,'pm030-e6-staging-evidence','5911e1db955e51316ad9cd21d139a9c969cda5250951631e1f521a3120bbd783','failure'],
+            [47352153210,'d23808bc39b6b9dfac2d7f5aead5c70e59078c69',15850901130,'pm030-e6-staging-evidence','64b5e71cea09fe4230f6567b236ef557cbc4da93bb358c972f2b927d9eef0b55','failure'],
           ]){
             const [summary,artifacts]=await Promise.all([get('runs/'+run),get('runs/'+run+'/artifacts')]);
             assert.equal(summary.head_sha,head);

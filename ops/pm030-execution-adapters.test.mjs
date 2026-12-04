@@ -30,36 +30,53 @@ test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental re
  const final={status:'CONFIRMED',order:{...initial.order,allocatedTotal:130,pendingAllocation:0},
   addons:[initial.addons[0],{...initial.addons[1],state:'CONFIRMED',voucherCode:'W'}]};
  let checkoutCalls=0,recoveryReads=0,cancelCalls=0,cancelled=false;
+ let hotelCapabilities={ready:true},hotelRegion='diy:kabupaten-sleman';
  const trans=async (path,{body,headers}={})=>{
   if(path.startsWith('/rentals/vehicles?'))return {vehicles:[{id:'SCOOPY',unitsAvailable:cancelled?2:1}]};
   assert.equal(headers['X-Booking-Token'],token);
   if(path===root)return {bookingId:id,customerName:'PM030-TRN-E6-7',vehicleId:'SCOOPY',startDate:date,endDate,totalPrice:100};
   if(path===root+'/options'){
-   if(body.directAction==='capabilities')return {ready:true};
+   if(body.directAction==='capabilities')return body.provider==='hotel'?hotelCapabilities:{ready:true};
    assert.equal(body.region,body.provider==='hotel'?'Sleman':'Bantul');
-   return {offers:[{resourceId:body.provider==='hotel'?'R0802':'66',offerKey:body.provider,totalPrice:body.provider==='hotel'?10:20}]};
+   return {offers:[{resourceId:body.provider==='hotel'?'R0802':'66',offerKey:(body.provider==='hotel'?'a':'b').repeat(64),
+    totalPrice:body.provider==='hotel'?10:20,startDate:body.startDate,endDate:body.endDate,
+    regionId:body.provider==='hotel'?hotelRegion:'diy:kabupaten-bantul',quantity:1,currency:'IDR',simulation:true}]};
   }
   if(path===root+'/origin-checkout'){
    if(!body)return checkoutCalls===0?{status:'NONE'}:final;
    assert.equal(body.method,'simulated_prepaid');
    assert.equal(body.addons.length,2);
    checkoutCalls++;
-   return initial;
+   if(checkoutCalls===1)return initial;
+   assert.ok(recoveryReads>=2,'Checkout replay must wait for scheduled recovery');
+   return final;
   }
   assert.equal(path,root+'/origin-cancel-all');
   cancelCalls++;cancelled=true;
   return {status:'CANCELLED',order:{primaryCancellation:{refundAmount:90},refundedTotal:120},
     addons:final.addons.map(line=>({...line,state:'CANCELLED',refund:{amount:line.totalPrice}}))};
  };
- const evidence=await runTransE6({trans,stay:async()=>[{roomId:'R0802',unitsAvailable:cancelled?4:3}],
+ const execute=()=>runTransE6({trans,stay:async()=>[{roomId:'R0802',unitsAvailable:cancelled?4:3}],
    wisata:async path=>path==='/destinations/66'?{id:66,description:'Isolated PM030 batch fixture',region:'kabupaten-bantul'}:{remaining:cancelled?1:0},
    fixture:{id,date,endDate,vehicleId:'SCOOPY',roomStock:4,rentalStock:2,ticketStock:1},
-   bookingToken:token,run:'7',readRecovery:async booking=>{
+   bookingToken:token,run:'7',readPayment:async()=>({reference,amount:130,paidBy:'origin:'+reference,paidAt:'2026-12-04T14:00:00Z',heldLines:2}),
+   readRecovery:async booking=>{
     assert.equal(booking,id);
     return {state:recoveryReads++?'done':'pending',attempts:recoveryReads-1,deadlineMs:1000};
    },beforeDeadline:()=>true,evidence:{}});
+ hotelCapabilities={};
+ await assert.rejects(execute(),/Provider capabilities are not ready/);
+ hotelCapabilities={ready:false};
+ await assert.rejects(execute(),/Provider capabilities are not ready/);
+ hotelCapabilities={ready:true};
+ hotelRegion='diy:kabupaten-bantul';
+ await assert.rejects(execute(),/diy:kabupaten-sleman/);
+ assert.equal(checkoutCalls,0);
+ hotelRegion='diy:kabupaten-sleman';
+ const evidence=await execute();
  assert.equal(evidence.result,'PASS_TRN_E6_HTTP_FLOW');
  assert.equal(evidence.scheduledRecoveryAttempts,1);
+ assert.equal(evidence.paymentReplayAfterRecovery,true);
  assert.equal(checkoutCalls,2);
  assert.equal(cancelCalls,2);
  assert.ok(!JSON.stringify(evidence).includes(token));
