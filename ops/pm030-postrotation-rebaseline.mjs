@@ -17,7 +17,7 @@ const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
 
 const root='https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account);
-const evidence={scope:'POST_ROTATION_CLOSED_STAGING_REBASELINE',result:'PENDING',providers:[],closure:[],cases:[]};
+const evidence={checkedAtUtc:new Date().toISOString(),scope:'POST_ROTATION_CLOSED_STAGING_REBASELINE',result:'PENDING',providers:[],closure:[],cases:[]};
 async function cf(path,method='GET',body){
  assert.ok(method==='GET'||(method==='POST'&&/^\/d1\/database\/[a-f0-9-]+\/query$/.test(path)&&body?.sql===journalSql&&Array.isArray(body.params)&&body.params.length===0),'Read-only Cloudflare guard');
  const r=await fetch(root+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
@@ -211,9 +211,11 @@ async function closedProbe(base){
  assert.equal(health.status,200);
  const denial=await probe(base,'/api/v1/interop/booking-events');
  assert.equal(denial.status,401);
+ const catalogDenied=await probe(base,'/api/v1/interop/catalog-events?after=0&limit=1');
+ assert.equal(catalogDenied.status,401);
  const logDenied=await probe(base,'/api/v1/interop/log?limit=1');
  assert.ok([401,403].includes(logDenied.status));
- return {health:health.status,canonicalAnonymous:denial.status,logAnonymous:logDenied.status};
+ return {health:health.status,canonicalAnonymous:denial.status,logAnonymous:logDenied.status,catalogAnonymous:catalogDenied.status};
 }
 try{
  assert.ok(account&&token&&vercelToken&&process.env.TURSO_STAGING_AUTH_TOKEN,'Protected credentials required');
@@ -226,27 +228,34 @@ try{
   Object.assign(s,await inspect(s,s.previous,false,false));
   verifyInactiveWindow(s.vars);
   assert.ok(s.secretNames.includes(reader)&&s.secretNames.includes('BOOKING_EVENT_FEED_KEYS')&&s.secretNames.includes('INTEROP_LOG_READ_TOKEN'));
-  await inspect(s,current[i]);
+  const currentMetadata=await inspect(s,current[i]);
+  verifyInactiveWindow(currentMetadata.vars);
+  assert.ok(!Object.keys(currentMetadata.vars).some(key=>/ORIGIN_STAGING_E6_BOOKING_ID$/.test(key)),
+   'Temporary recovery fixture binding is still present');
+  if(s.name===T)assert.equal(currentMetadata.vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
+
   assert.equal(s.vars.INTEROP_LOG_ENABLED,'false');
   const before=await workerJournal(s);
-  assert.equal(before.count,i===0?100:33);
+  assert.equal(before.count,i===0?128:56);
   assert.equal(before.upperCursor,1_000_000_000_000+before.count);
   const probeResult=await closedProbe(origin(s.name));
   same(await workerJournal(s),before,'Journal changed during read-only audit');
   assert.equal(await active(s),current[i]);
-  evidence.providers.push({provider:s.name,priorVersion:s.previous,closedVersion:current[i],journal:before,plainBindingsPreserved:true,secretNamesPreserved:true,readerWindowInactive:true,schedulesClosed:true,...probeResult});
+  evidence.providers.push({provider:s.name,priorVersion:s.previous,closedVersion:current[i],sourceCommitFromReviewedPackage:s.sha,stagingStorage:dbName,journal:before,plainBindingsPreserved:true,secretNamesPreserved:true,readerWindowInactive:true,schedulesClosed:true,...probeResult});
  }
  step.name='wisata';
  await alias(newWisata,sha);
  const env=await verifyProject();
  assert.ok(env.some(row=>row.key==='INTEROP_LOG_READ_TOKEN'&&['encrypted','sensitive','secret'].includes(row.type)));
+ assert.ok(!env.some(row=>['WISATA_STAGING_E46_ENABLED','WISATA_STAGING_E46_RUN_TAG','CRON_SECRET'].includes(row.key)),
+  'Temporary Wisata recovery binding is still present');
  const before=await wisataJournal();
- assert.equal(before.count,57);
- assert.equal(before.upperCursor,1_000_000_000_057);
+ assert.equal(before.count,78);
+ assert.equal(before.upperCursor,1_000_000_000_078);
  const probeResult=await closedProbe(W);
  same(await wisataJournal(),before,'Wisata journal changed during read-only audit');
  await alias(newWisata,sha);
- evidence.providers.push({provider:name,priorVersion:previous,closedVersion:newWisata,journal:before,stagingSettingsVerified:true,readerWindowInactive:true,...probeResult});
+ evidence.providers.push({provider:name,priorVersion:previous,closedVersion:newWisata,sourceCommit:sha,stagingStorage:tursoHost,schedulesClosed:true,journal:before,stagingSettingsVerified:true,readerWindowInactive:true,...probeResult});
  evidence.result='PASS_POST_ROTATION_CLOSED_STAGING_REBASELINE';
 }catch(error){
  evidence.result='FAIL_POST_ROTATION_CLOSED_STAGING_REBASELINE';
@@ -255,6 +264,7 @@ try{
  if(vercelCheck)evidence.vercelDiagnostic=vercelCheck;
  process.exitCode=1;
 }
+evidence.completedAtUtc=new Date().toISOString();
 evidence.limitations=['Secret values not inspected; only binding names and metadata checked.','Dedicated reader post-expiry and six inbox cursors not revalidated by this script.','Provider positive Interop Log authentication 15/15 was independently reported from local terminal; this script tests anonymous denial only.'];
 writeFileSync('pm030-postrotation-rebaseline.json',JSON.stringify(evidence,null,2)+'\n');
 console.log(JSON.stringify(evidence));
