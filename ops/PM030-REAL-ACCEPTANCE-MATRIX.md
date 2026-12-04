@@ -1,6 +1,6 @@
 # PM030 real acceptance matrix — staging only
 
-Updated 2026-12-02 after run 46804099221. 13/18 provider API-level cases + 2 controlled partial; three unrun provider cases. Formal 0/24 joint acceptance. Evidence ledger, not release authorization. Production remains NO-GO.
+Updated 2026-12-04 after run 47305087606. Provider staging API: 15/18 PASS, two controlled partial and one unrun. Joint formal acceptance remains 0/24. Production remains NO-GO.
 
 ## Disposable follow-up on 2 December 2026
 
@@ -26,7 +26,7 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 
 | Origin | Scenario | Status | Evidence |
 |---|---|---|---|
-| STY | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
+| STY | E1 primary + two lines per peer, one checkout, vouchers/allocation | PASS_API_ONLY | [47305087606, artifact 15825927874](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47305087606/artifacts/15825927874). `STY-HB-C8B7F73B1EF6703E`. Simulated payment Rp5,360,000, refund Rp5,276,000, stock and closed deployment restored. |
 | STY | E2 sold-out hold and new consent | PASS_API_BROWSER_RECEIPTS | [46608608792](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46608608792), 15/15, actual competing ticket, revised consent, payment/refund, D1 and receipt screenshots |
 | STY | E3 any price change requires explicit consent | PASS_API_ONLY | [46605608885](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46605608885), [46606581432](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46606581432): +1 IDR, explicit review consent, safe unpaid abandon, journal and stock |
 | STY | E4 payment failure releases holds | PASS_API_ONLY | [46609319097](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46609319097), 9/9, isolated D1 payment failpoint, released actual ticket hold, no charge, replay, both stocks, trigger removed |
@@ -38,7 +38,7 @@ Worker recovery [46578405327](https://github.com/FaridAzis/jogjatrans-service/ac
 | TRN | E4 payment failure releases holds | PASS_API_ATOMIC_ROLLBACK | [46651551527](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46651551527): exact D1 trigger, actual hotel HOLD released, no payment, replay, trigger removed, both stocks restored |
 | TRN | E5 partial refund by actual provider policy | PASS_API_READONLY_RECONCILIATION | [46802947889](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46802947889) actual transaction; [46804099221](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46804099221) successful final read-only audit, 90% rental refund, one payment, two hotel refunds, replay and stocks restored |
 | TRN | E6 peer outage/unknown confirmation, reconcile without duplicate | PENDING_NOT_RUN | — |
-| WIS | E1 primary + two lines per peer, one checkout, vouchers/allocation | PENDING_NOT_RUN | — |
+| WIS | E1 primary + two lines per peer, one checkout, vouchers/allocation | PASS_API_ONLY | [47305087606, artifact 15825927874](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47305087606/artifacts/15825927874). `WIS-WJ-XTIWEPMJ`. Simulated payment Rp5,930,000, refund Rp5,888,000, stock and closed deployment restored. |
 | WIS | E2 sold-out hold and new consent | PASS_API_ONLY | [46637771567](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46637771567): actual R0802 last-unit competition, Rp4,010,000 revised to Rp10,000 with explicit consent, refund and stock restored |
 | WIS | E3 any price change requires explicit consent | PASS_API_ONLY | [46600694590](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46600694590): +1 IDR, released, declined, stock restored; browser/event evidence pending |
 | WIS | E4 payment failure releases holds | PASS_API_ONLY | [46636845466](https://github.com/FaridAzis/jogjatrans-service/actions/runs/46636845466): actual rollback, one hotel HOLD released, no charge, stock restored |
