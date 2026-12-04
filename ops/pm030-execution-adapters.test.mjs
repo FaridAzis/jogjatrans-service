@@ -55,7 +55,7 @@ test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental re
 test('E6 closes a failed prepayment case and stops after unknown checkout or failed rollback',async()=>{
  const events=[];
  const rollback=async()=>{events.push('rollback');return {restored:true,providers:[]};};
- const safe=await runE6Phase({provider:'WIS',rollback,execute:async report=>{
+ const safe=await runE6Phase({provider:'WIS',rollback,diagnose:()=> 'operation-failed',execute:async report=>{
   report.restored=true;
   events.push('cleanup');
   throw Object.assign(new Error('raw private detail'),{httpStatus:503,apiCode:'DIRECT_BOOKING_NOT_READY'});
@@ -64,6 +64,7 @@ test('E6 closes a failed prepayment case and stops after unknown checkout or fai
  assert.equal(safe.safeToContinue,true);
  assert.equal(safe.passed,false);
  assert.equal(safe.report.httpStatus,503);
+ assert.equal(safe.report.failedCheck,'operation-failed');
  assert.ok(!JSON.stringify(safe).includes('raw private detail'));
  const uncertain=await runE6Phase({provider:'WIS',rollback,execute:async report=>{
   report.checkoutStarted=true;

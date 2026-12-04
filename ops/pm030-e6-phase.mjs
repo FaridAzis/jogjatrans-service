@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 
-export async function runE6Phase({provider,execute,rollback}){
+export async function runE6Phase({provider,execute,rollback,diagnose}){
  assert.ok(['WIS','TRN'].includes(provider));
  const report={scenario:'E6',provider,result:'STARTED',restored:true,checkoutStarted:false};
  try{
   await execute(report);
  }catch(error){
   report.result='FAIL_E6_FLOW';
+  if(diagnose)report.failedCheck=diagnose(error);
   if(Number.isInteger(error?.httpStatus))report.httpStatus=error.httpStatus;
   if(error?.apiCode)report.apiCode=error.apiCode;
  }

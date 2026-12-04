@@ -14,6 +14,7 @@ import {runWisata,client as stagingClient,observeWisataRecovery} from './pm030-s
 import {verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 import {wisataRecoveryState} from './pm030-wisata-e6-cron.mjs';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
+import {verifyE6Staging} from './pm030-verify-e6-staging.mjs';
 import {runE6Phase} from './pm030-e6-phase.mjs';
 const wisataE6=process.argv[2]==='--e6';
 const specs=[
@@ -296,7 +297,7 @@ async function activateWorker(s,version){
 function activationDiagnostic(row,target){
  if(row.status==='fulfilled')return {target,ok:true};
  const message=row.reason?.message??'';
- const known=/^(Unexpected staging gate: [A-Z_]+|Unexpected peer URL: [A-Z_]+|Staging plain bindings changed: [A-Z0-9_,]*|Worker (?:service|D1|booking event scope) differs|Version-specific bindings missing|Unexpected Worker binding type|Staging secret names changed|Existing staging schedules must be closed|Could not identify staged Worker version|Unexpected staged Worker annotation|Worker changed during upload)$/;
+ const known=/^(Unexpected staging gate: [A-Z_]+|Unexpected peer URL: [A-Z_]+|Staging plain bindings changed: [A-Z0-9_,]*|Worker (?:service|D1|booking event scope) differs|Version-specific bindings missing|Unexpected Worker binding type|Staging secret names changed|Existing staging schedules must be closed|Could not identify staged Worker version|Unexpected staged Worker annotation|Worker changed during upload|Unexpected concurrent version|Version identity mismatch|Cloudflare HTTP [1-5][0-9][0-9])$/;
  return {target,ok:false,check:known.test(message)?message:row.reason?.name==='AssertionError'?'other-assertion':'operation-failed'};
 }
 async function restoreWorker(s){
@@ -304,6 +305,12 @@ async function restoreWorker(s){
  if(version!==s.previous){
   assert.equal((await cf('/workers/scripts/'+s.name+'/versions/'+version)).annotations?.['workers/message'],label(s),'Unexpected concurrent version');
   await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:s.previous,percentage:100}]});
+  for(let attempt=0;attempt<10;attempt++){
+   const observed=await active(s);
+   if(observed===s.previous)break;
+   assert.equal(observed,version,'Unexpected concurrent version');
+   await sleep(2000);
+  }
  }
  await inspect(s,s.previous);
  if(wisataE6)await verifyJournalPreserved(s,s.beforeJournal,s.journalPrefix);
@@ -478,7 +485,10 @@ async function checkTransPartnerAccess(s,trans,report){
  assert.equal(owned.id,id);
  assert.match(owned.token,/^[A-Za-z0-9_-]{16,256}$/);
  s.e6Overrides=transPeerFlags;
- await activateWorker(s,await stageWorker(s));
+ report.lastCheck='trans-peer-version-staging';
+ const version=await stageWorker(s);
+ report.lastCheck='trans-peer-version-activation';
+ await activateWorker(s,version);
  report.capabilities={};
  for(const provider of ['hotel','wisata']){
   report.lastCheck=provider+'-capabilities-before-fixture';
@@ -601,7 +611,7 @@ async function revertE6Phase(){
  const targets=[...attempted.map(spec=>[spec.name,()=>restoreWorker(spec)]),
   ...(wisataChanged?[[name,restoreWisata]]:[])];
  const results=await Promise.allSettled(targets.map(([,restore])=>restore()));
- const providers=results.map((row,index)=>({provider:targets[index][0],restored:row.status==='fulfilled'}));
+ const providers=results.map((row,index)=>({provider:targets[index][0],restored:row.status==='fulfilled',...(row.status==='rejected'?{check:activationDiagnostic(row,targets[index][0]).check}:{})}));
  const restored=providers.every(row=>row.restored);
  if(!restored)return {restored:false,providers};
  const journals=await revalidateClosed();
@@ -620,13 +630,25 @@ async function readPreviousTransOfferEvidence(){
  assert.ok(result.length===1&&result[0].success!==false&&Array.isArray(result[0].results));
  return result[0].results;
 }
-async function executeE6(refs){
+function retainWisataE6(){
+ const prior=JSON.parse(readFileSync('verified-wisata-e6/pm030-e6-window.json','utf8'));
+ assert.equal(prior.approvedRun,'https://github.com/FaridAzis/jogjatrans-service/actions/runs/47349133085');
+ const verified=verifyE6Staging(prior);
+ assert.equal(verified.result,'PARTIAL_E6_EVIDENCE');
+ assert.ok(verified.cases.some(row=>row.provider==='WIS'&&row.result==='PASS'&&row.correlationId==='WIS-WJ-K74QOHLP'));
+ const proof=prior.cases.find(row=>row.provider==='WIS');
+ assert.equal(proof.refund,proof.total);
+ evidence.cases.push({...proof,evidenceRun:47349133085});
+ evidence.phases.push(prior.phases.find(row=>row.provider==='WIS'));
+}
+async function executeE6(refs,scope){
  retainStayE6();
  evidence.approvedRun='https://github.com/FaridAzis/jogjatrans-service/actions/runs/'+run;
  evidence.environment='interop-staging';
  evidence.approvalVerified=true;
  evidence.phases=[];
- for(const provider of ['WIS','TRN']){
+ if(scope.completedWisataRun)retainWisataE6();
+ for(const provider of scope.order){
   stage='e6-'+provider.toLowerCase();
   const isWisata=provider==='WIS';
   if(!isWisata){
@@ -635,7 +657,7 @@ async function executeE6(refs){
   }
   overrides=isWisata?{...e1Overrides,BASKET_RECOVERY_ENABLED:'true'}:{INTEROP_CANCEL_ENABLED:'true'};
   temporaryWisata=isWisata?{WISATA_STAGING_E46_ENABLED:'true',WISATA_STAGING_E46_RUN_TAG:run,CRON_SECRET:randomBytes(32).toString('hex')}:{};
-  const phase=await runE6Phase({provider,rollback:revertE6Phase,execute:async report=>{
+  const phase=await runE6Phase({provider,rollback:revertE6Phase,diagnose:error=>activationDiagnostic({status:'rejected',reason:error},provider).check,execute:async report=>{
    await revalidateClosed();
    const stay=specs[0];
    await activateWorker(stay,await stageWorker(stay));
@@ -660,7 +682,7 @@ async function execute(){
  verifyE1Closure('canonical-evidence');
  evidence.closureRecoveryRun=47123794788;
  const scope=JSON.parse(readFileSync(wisataE6?'ops/pm030-e6-window-request.json':'ops/pm030-e1-window-request.json','utf8'));
- same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,completedStayRun:47313268386,order:['WIS','TRN'],
+ same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,completedStayRun:47313268386,...(Object.hasOwn(scope,'completedWisataRun')?{completedWisataRun:47349133085,order:['TRN']}:{order:['WIS','TRN']}),
   stayDates:['2027-02-21','2027-02-23'],transDates:['2027-02-25','2027-02-26'],wisataDate:'2027-02-27'}:
   {scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,canonicalRecoveryRun:47123794788,browserEvidenceRun:47045294161,
    stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');
@@ -696,7 +718,7 @@ async function execute(){
  const refs=await prepareWisataFiles();
  const openedAt=Date.now();
  transactionEnd=openedAt+(wisataE6?100:60)*60000;
- if(wisataE6){await executeE6(refs);return;}
+ if(wisataE6){await executeE6(refs,scope);return;}
  stage='stage-worker-versions';
  const staged=await Promise.allSettled(specs.map(stageWorker));
  evidence.workerStaging=staged.map((row,i)=>activationDiagnostic(row,specs[i].name));
