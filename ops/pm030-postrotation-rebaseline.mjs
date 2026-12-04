@@ -1,3 +1,4 @@
+import {observeWorkerRecoveryGate} from './pm030-postrotation-baseline.mjs';
 // Read-only post-rotation rebaseline. No deployment, flag, secret, inventory or transaction mutations.
 import assert from 'node:assert/strict';
 import {writeFileSync,readFileSync,readdirSync,existsSync,rmSync} from 'node:fs';
@@ -297,9 +298,12 @@ try{
   const currentMetadata=await inspect(s,current[i]);
   step.check='current-reader-window';
   verifyInactiveWindow(currentMetadata.vars);
-  step.check='temporary-fixture-binding';
-  assert.ok(!Object.keys(currentMetadata.vars).some(key=>/ORIGIN_STAGING_E6_BOOKING_ID$/.test(key)),
-   'Temporary recovery fixture binding is still present');
+  step.check='worker-recovery-fault-gate';
+  const recoveryGate=observeWorkerRecoveryGate(s.vars,currentMetadata.vars);
+  step.observed=recoveryGate;
+  assert.ok(recoveryGate.fixtureBindingsMatchBaseline&&recoveryGate.baselineFaultFlagsOff&&recoveryGate.activeFaultFlagsOff,
+   'Recovery selector differs from baseline or fault gate is enabled');
+  delete step.observed;
   step.check='rental-refund-policy';
   if(s.name===T)assert.equal(currentMetadata.vars.INTEROP_CANCEL_REFUND_PERCENT,'90');
 
@@ -316,7 +320,7 @@ try{
   await verifyJournalDuringAudit(s,before,prefix,await workerJournal(s));
   step.check='worker-active-version-unchanged';
   assert.equal(await active(s),current[i]);
-  evidence.providers.push({provider:s.name,priorVersion:s.previous,closedVersion:current[i],sourceCommitFromReviewedPackage:s.sha,stagingStorage:dbName,journal:{...before,prefixDigest:prefix.sha256,prefixUnchangedDuringAudit:true},plainBindingsPreserved:true,secretNamesPreserved:true,readerWindowInactive:true,schedulesClosed:true,...probeResult});
+  evidence.providers.push({provider:s.name,priorVersion:s.previous,closedVersion:current[i],sourceCommitFromReviewedPackage:s.sha,stagingStorage:dbName,journal:{...before,prefixDigest:prefix.sha256,prefixUnchangedDuringAudit:true},plainBindingsPreserved:true,secretNamesPreserved:true,readerWindowInactive:true,schedulesClosed:true,recoveryGate,...probeResult});
  }
  step.name='wisata';
  step.check='wisata-alias';

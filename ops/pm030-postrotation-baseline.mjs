@@ -16,6 +16,21 @@ export function verifyInactiveReaderWindow(vars, now=Date.now()){
   Number(start)<Number(end)&&Number(end)*1000<=now,'A configured reader window has not ended or is invalid');
 }
 
+// The provider fault hook requires an explicit true flag. A closed baseline
+// can retain a selector, but the audit must reject a new or changed selector.
+export function observeWorkerRecoveryGate(baseline,current){
+ const keys=new Set([...Object.keys(baseline),...Object.keys(current)]);
+ const selectors=[...keys].filter(key=>key.endsWith('_ORIGIN_STAGING_E6_BOOKING_ID'));
+ const flags=['HOTEL_ORIGIN_STAGING_E6_ENABLED','RENTAL_ORIGIN_STAGING_E6_ENABLED'];
+ const disabled=vars=>flags.every(key=>vars[key]===undefined||vars[key]==='false');
+ return {
+  fixtureBindingPresent:selectors.some(key=>Object.hasOwn(current,key)),
+  fixtureBindingsMatchBaseline:selectors.every(key=>Object.hasOwn(baseline,key)===Object.hasOwn(current,key)&&baseline[key]===current[key]),
+  baselineFaultFlagsOff:disabled(baseline),
+  activeFaultFlagsOff:disabled(current),
+ };
+}
+
 export function compareInboxBaseline(before,after){
  const keys=['STY>TRN','STY>WIS','TRN>STY','TRN>WIS','WIS>STY','WIS>TRN'];
  function read(report){
