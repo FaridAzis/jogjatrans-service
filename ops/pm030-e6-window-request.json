@@ -3,6 +3,7 @@
   "e1Run": 47305087606,
   "transPackageRun": 47292746622,
   "completedStayRun": 47313268386,
+  "order": ["WIS", "TRN"],
   "stayDates": ["2027-02-21", "2027-02-23"],
   "transDates": ["2027-02-25", "2027-02-26"],
   "wisataDate": "2027-02-27"

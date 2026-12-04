@@ -44,10 +44,20 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
  }
 
  const choices=[];
+ const destination=await wisata('/destinations/66');
+ const region={'kota-yogyakarta':'Kota Yogyakarta','kabupaten-sleman':'Sleman','kabupaten-bantul':'Bantul',
+  'kabupaten-gunungkidul':'Gunungkidul','kabupaten-kulon-progo':'Kulon Progo'}[destination.region];
+ assert.ok(region&&Number(destination.id)===66&&destination.description==='Isolated PM030 batch fixture');
+ evidence.peerAdmission={};
  for(const [provider,resourceId,last] of [['hotel','R0802',endDate],['wisata','66',date]]){
+  evidence.lastCheck=provider+'-capabilities';
+  const capabilities=await send('/options',{provider,directAction:'capabilities'});
+  assert.equal(capabilities.ready,true,'Provider capabilities are not ready');
   evidence.lastCheck=provider+'-offer';
-  const {offers}=await send('/options',{provider,directAction:'offers',region:'Sleman',startDate:date,endDate:last,quantity:1});
+  const {offers}=await send('/options',{provider,directAction:'offers',region:provider==='hotel'?'Sleman':region,startDate:date,endDate:last,quantity:1});
+  assert.ok(Array.isArray(offers),'Provider offer response is invalid');
   const choice=offers.filter(row=>row.resourceId===resourceId);
+  evidence.peerAdmission[provider]={offers:offers.length,matchingFixtures:choice.length};
   assert.equal(choice.length,1,'One approved offer required per provider');
   assert.ok(typeof choice[0].offerKey==='string'&&Number.isSafeInteger(choice[0].totalPrice)&&choice[0].totalPrice>0);
   choices.push({provider,offerKey:choice[0].offerKey,expectedTotalPrice:choice[0].totalPrice});
@@ -87,7 +97,8 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
   assert.ok(refunded.addons.every(line=>line.state==='CANCELLED'&&line.refund?.amount===line.totalPrice));
   assert.deepEqual(await cancel(),refunded);
   await stock(0);
-  Object.assign(evidence,{result:'PASS_TRN_E6_HTTP_FLOW',scheduledRecoveryAttempts:attempts,restored:true});
+  Object.assign(evidence,{result:'PASS_TRN_E6_HTTP_FLOW',scheduledRecoveryAttempts:attempts,restored:true,
+   reference,total:expected,refund:refunded.order.refundedTotal,primaryTotal:primary,primaryRefund:refunded.order.primaryCancellation.refundAmount});
  }
  try{
   evidence.lastCheck='temporary-scheduler-admission';

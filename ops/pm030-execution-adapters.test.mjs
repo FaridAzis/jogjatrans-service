@@ -3,6 +3,8 @@ import test from 'node:test';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
 import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
 import {wisataRecoveryState} from './pm030-wisata-e6-cron.mjs';
+import {runE6Phase} from './pm030-e6-phase.mjs';
+import {verifyE6Staging} from './pm030-verify-e6-staging.mjs';
 import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
 import {collectBookingRows,prepareCatalogFixtureManifest,readWorkerRecovery,verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 
@@ -19,7 +21,11 @@ test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental re
   if(path.startsWith('/rentals/vehicles?'))return {vehicles:[{id:'SCOOPY',unitsAvailable:cancelled?2:1}]};
   assert.equal(headers['X-Booking-Token'],token);
   if(path===root)return {bookingId:id,customerName:'PM030-TRN-E6-7',vehicleId:'SCOOPY',startDate:date,endDate,totalPrice:100};
-  if(path===root+'/options')return {offers:[{resourceId:body.provider==='hotel'?'R0802':'66',offerKey:body.provider,totalPrice:body.provider==='hotel'?10:20}]};
+  if(path===root+'/options'){
+   if(body.directAction==='capabilities')return {ready:true};
+   assert.equal(body.region,body.provider==='hotel'?'Sleman':'Bantul');
+   return {offers:[{resourceId:body.provider==='hotel'?'R0802':'66',offerKey:body.provider,totalPrice:body.provider==='hotel'?10:20}]};
+  }
   if(path===root+'/origin-checkout'){
    if(!body)return checkoutCalls===0?{status:'NONE'}:final;
    assert.equal(body.method,'simulated_prepaid');
@@ -33,7 +39,8 @@ test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental re
     addons:final.addons.map(line=>({...line,state:'CANCELLED',refund:{amount:line.totalPrice}}))};
  };
  const evidence=await runTransE6({trans,stay:async()=>[{roomId:'R0802',unitsAvailable:cancelled?4:3}],
-   wisata:async()=>({remaining:cancelled?1:0}),fixture:{id,date,endDate,vehicleId:'SCOOPY',roomStock:4,rentalStock:2,ticketStock:1},
+   wisata:async path=>path==='/destinations/66'?{id:66,description:'Isolated PM030 batch fixture',region:'kabupaten-bantul'}:{remaining:cancelled?1:0},
+   fixture:{id,date,endDate,vehicleId:'SCOOPY',roomStock:4,rentalStock:2,ticketStock:1},
    bookingToken:token,run:'7',readRecovery:async booking=>{
     assert.equal(booking,id);
     return {state:recoveryReads++?'done':'pending',attempts:recoveryReads-1,deadlineMs:1000};
@@ -43,6 +50,45 @@ test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental re
  assert.equal(checkoutCalls,2);
  assert.equal(cancelCalls,2);
  assert.ok(!JSON.stringify(evidence).includes(token));
+});
+
+test('E6 closes a failed prepayment case and stops after unknown checkout or failed rollback',async()=>{
+ const events=[];
+ const rollback=async()=>{events.push('rollback');return {restored:true,providers:[]};};
+ const safe=await runE6Phase({provider:'WIS',rollback,execute:async report=>{
+  report.restored=true;
+  events.push('cleanup');
+  throw Object.assign(new Error('raw private detail'),{httpStatus:503,apiCode:'DIRECT_BOOKING_NOT_READY'});
+ }});
+ assert.deepEqual(events,['cleanup','rollback']);
+ assert.equal(safe.safeToContinue,true);
+ assert.equal(safe.passed,false);
+ assert.equal(safe.report.httpStatus,503);
+ assert.ok(!JSON.stringify(safe).includes('raw private detail'));
+ const uncertain=await runE6Phase({provider:'WIS',rollback,execute:async report=>{
+  report.checkoutStarted=true;
+  throw new Error('unknown settlement');
+ }});
+ assert.equal(uncertain.safeToContinue,false);
+ const unclosed=await runE6Phase({provider:'TRN',execute:async report=>Object.assign(report,{result:'PASS_TRN_E6_HTTP_FLOW',restored:true}),rollback:async()=>({restored:false,providers:[]})});
+ assert.equal(unclosed.safeToContinue,false);
+ assert.equal(unclosed.report.result,'FAIL_E6_ROLLBACK');
+});
+
+test('E6 evidence keeps a verified Wisata result even when Trans fails',()=>{
+ const restored={restored:true,runtimeRestored:true,schedulerRestored:true};
+ const wisata={...restored,scenario:'E6',provider:'WIS',result:'PASS_E6_HTTP_FLOW',checkoutStarted:true,scheduledRecoveryAttempts:1,cronInvocations:1,
+  correlationId:'WIS-WJ-AABBCCDD', reference:'PAY-WIS-WJ-AABBCCDD',total:500,refund:500};
+ const trans={scenario:'E6',provider:'TRN',result:'FAIL_TRANS_E6_PREPAYMENT_RESTORED',restored:true,runtimeRestored:true,checkoutStarted:false};
+ const journals=Object.fromEntries(['jogjastay-interop-02','jogjatrans-interop-02','wisata'].map(id=>[id,{before:2,after:3,preserved:true}]));
+ const cursors=Object.fromEntries(['STY>TRN','STY>WIS','TRN>STY','TRN>WIS','WIS>STY','WIS>TRN'].map(id=>[id,1000000000001]));
+ const batch={scope:'INTERNAL_E6_ISOLATED_STAGING',approvalVerified:true,approvedRun:'https://github.com/FaridAzis/jogjatrans-service/actions/runs/1',environment:'interop-staging',
+  cases:[{...restored,provider:'STY',result:'PASS_E6_HTTP_FLOW',evidenceRun:47313268386},wisata,trans],
+  phases:[{provider:'WIS',restored:true,journals,cursors},{provider:'TRN',restored:true}],result:'FAIL_STAGING_E6_RUNTIME_RESTORED_OR_UNCHANGED'};
+ const proof=verifyE6Staging(batch);
+ assert.deepEqual(proof.cases.map(row=>row.result),['PASS','PASS','INCOMPLETE']);
+ assert.equal(proof.result,'PARTIAL_E6_EVIDENCE');
+ assert.throws(()=>verifyE6Staging({...batch,result:'PASS_STAGING_E6_ALL_ORIGINS'}));
 });
 
 test('catalog fixture preparation rejects multiple outbox events for one approved resource',async()=>{

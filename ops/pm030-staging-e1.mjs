@@ -142,7 +142,11 @@ export function client(host,end){
     const r=await fetch(url,{method,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000),
       headers:{Accept:'application/json',Origin:host,...headers,...(body?{'Content-Type':'application/json'}:{})},
       ...(body?{body:JSON.stringify(body)}:{})});
-    if(r.status!==status){await r.body?.cancel();assert.fail('Unexpected staging status '+r.status);}
+    if(r.status!==status){
+      const body=await r.json().catch(()=>null);
+      const apiCode=typeof body?.code==='string'&&/^[A-Z][A-Z_]{1,63}$/.test(body.code)?body.code:undefined;
+      throw Object.assign(new Error('Unexpected staging status '+r.status),{httpStatus:r.status,apiCode});
+    }
     return r.json();
   };
 }

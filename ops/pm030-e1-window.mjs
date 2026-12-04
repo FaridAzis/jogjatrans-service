@@ -14,6 +14,7 @@ import {runWisata,client as stagingClient,observeWisataRecovery} from './pm030-s
 import {verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 import {wisataRecoveryState} from './pm030-wisata-e6-cron.mjs';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
+import {runE6Phase} from './pm030-e6-phase.mjs';
 const wisataE6=process.argv[2]==='--e6';
 const specs=[
  {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',previous:closedStaging.STY,main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
@@ -130,9 +131,10 @@ async function verifyProject(opened=false){
   verifyVercel('fault-and-webhook-flags',item.type==='plain'&&['','false'].includes(item.value));
  }
  if(wisataE6){
-  for(const [key,value] of Object.entries(temporaryWisata)){
+  for(const key of e6TemporaryKeys){
    const rows=selected.filter(x=>x.key===key);
-   verifyVercel('isolated-recovery-binding',opened?rows.length===1&&rows[0].comment===tempComment&&
+   const value=temporaryWisata[key];
+   verifyVercel('isolated-recovery-binding',opened&&value!==undefined?rows.length===1&&rows[0].comment===tempComment&&
     (key==='CRON_SECRET'?['encrypted','sensitive','secret'].includes(rows[0].type):rows[0].type==='plain'&&rows[0].value===value):rows.length===0,key);
   }
  }
@@ -169,11 +171,11 @@ const obj=rows=>Object.fromEntries(rows.map(v=>[v.key,v.value]));
 const snapshot=rows=>rows.map(v=>[v.id,v.key,v.type,v.target,v.type==='plain'?v.value:null,mutable.includes(v.key)?null:v.updatedAt])
  .sort((a,b)=>a[0].localeCompare(b[0]));
 const canonical='BOOKING_EVENT_CANONICAL_ENABLED';
-const overrides={ADDON_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',BASKET_CANCEL_ENABLED:'true',INTEROP_CORRELATION_ENABLED:'true',
- ...(wisataE6?{BASKET_RECOVERY_ENABLED:'true'}:{})};
-const temporaryWisata=wisataE6?{WISATA_STAGING_E46_ENABLED:'true',WISATA_STAGING_E46_RUN_TAG:run,CRON_SECRET:randomBytes(32).toString('hex')}:{};
+const e1Overrides={ADDON_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',BASKET_CANCEL_ENABLED:'true',INTEROP_CORRELATION_ENABLED:'true'};
+let overrides=e1Overrides,temporaryWisata={};
+const e6TemporaryKeys=['WISATA_STAGING_E46_ENABLED','WISATA_STAGING_E46_RUN_TAG','CRON_SECRET'];
 const tempComment='PM030 isolated Wisata E6 run '+run;
-const mutable=Object.keys(overrides);
+const mutable=[...Object.keys(e1Overrides),...(wisataE6?['BASKET_RECOVERY_ENABLED']:[])];
 const workerOverrides=s=>s.name===S?{
  LODGING_SIMULATED_PAYMENT_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',TRANSPORT_SIMULATED_PAYMENT_ENABLED:'true',
  HOTEL_ORIGIN_CHECKOUT_ENABLED:'true',HOTEL_ORIGIN_CANCEL_ENABLED:'true',
@@ -181,7 +183,9 @@ const workerOverrides=s=>s.name===S?{
 }:{
  INTEROP_SIMULATED_PAYMENT_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',INTEROP_CANCEL_REFUND_PERCENT:'90',
 };
-const openedWorkerVars=s=>({...workerOverrides(s),...s.e6Overrides});
+const openedWorkerVars=s=>({...(!wisataE6?workerOverrides(s):s.name===S?{
+ LODGING_SIMULATED_PAYMENT_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',
+}:workerOverrides(s)),...s.e6Overrides});
 let stage='protected-inputs',wisataId,originalWisataEnv,wisataChanged=false,wisataJournalBefore,wisataPrefix;
 let closedCheck;
 const attempted=[];
@@ -334,7 +338,7 @@ async function activateWisata(refs){
  same(snapshot(await verifyProject()),snapshot(originalWisataEnv),'Concurrent staging project settings change');
  requireTime();
  wisataChanged=true;
- for(const key of mutable){
+ for(const key of Object.keys(overrides)){
   const row=originalWisataEnv.find(item=>item.key===key);
   await patchPlain(row,overrides[key]);
  }
@@ -373,7 +377,7 @@ async function restoreWisata(){
     await api('/v12/deployments/'+wisataId+'/cancel',{method:'PATCH',operation:'cancel-unfinished-staging-candidate'});
   }
  }catch{failures.push('alias');}
- for(const key of mutable){
+ for(const key of Object.keys(overrides)){
   try{
    const old=originalWisataEnv.find(item=>item.key===key);
    const rows=(await readProjectEnv()).filter(item=>item.key===key);
@@ -419,17 +423,20 @@ async function runCase(provider,date,option,openedAt){
  const result=evidence.cases.at(-1);
  assert.ok(result?.provider===provider&&result.result==='PASS_E1_HTTP_FLOW'&&result.restored===true);
 }
-async function runWisataE6(){
+async function runWisataE6(report){
  requireTime();
  const plan=JSON.parse(readFileSync('pm030-internal-case-candidates.json','utf8'));
  const date='2027-02-27';
  assert.ok(plan.dates.includes(date)&&plan.isolatedDestination===66);
- const report={scenario:'E6',provider:'WIS',result:'STARTED',restored:false};
- evidence.cases.push(report);
  const guest='PM030-WIS-E6-'+run;
- const wisata=stagingClient(W,transactionEnd);
+ const call=stagingClient(W,transactionEnd);
+ const wisata=(path,options)=>{
+  if(path.endsWith('/checkout')&&options?.method==='POST')report.checkoutStarted=true;
+  return call(path,options);
+ };
  const readiness=await wisata('/readiness');
  assert.ok(readiness.ready&&readiness.durableStorage&&readiness.simulation);
+ report.restored=false;
  await runWisata({wisata,date,identity:{name:guest,email:guest.toLowerCase()+'@example.test'},evidence:report,
   beforePayment:async id=>{
    requireTime();
@@ -459,14 +466,35 @@ async function armWorker(s,id){
  await activateWorker(s,version);
  return version;
 }
-function e6Case(provider,dates){
+const transPeerFlags={INTEROP_CROSS_TEST_APPROVED:'true',HOTEL_DIRECT_BOOKING_ENABLED:'true',WISATA_DIRECT_BOOKING_ENABLED:'true'};
+async function checkTransPartnerAccess(s,trans,report){
+ const id='RT-BF3BF6B12A';
+ const results=await cf('/d1/database/'+s.db+'/query','POST',{sql:`SELECT b.booking_id AS id,b.access_token AS token
+   FROM rental_bookings b JOIN rental_booking_options p USING(booking_id)
+   WHERE b.booking_id=? AND b.customer_name=? AND b.customer_phone='080000000000' AND b.status='cancelled'
+   AND p.payment_status='unpaid' AND p.paid_at IS NULL AND p.paid_by IS NULL`,params:[id,'PM030-TRN-E6-47315340703']});
+ assert.ok(results.length===1&&results[0].success!==false&&results[0].results?.length===1);
+ const [owned]=results[0].results;
+ assert.equal(owned.id,id);
+ assert.match(owned.token,/^[A-Za-z0-9_-]{16,256}$/);
+ s.e6Overrides=transPeerFlags;
+ await activateWorker(s,await stageWorker(s));
+ report.capabilities={};
+ for(const provider of ['hotel','wisata']){
+  report.lastCheck=provider+'-capabilities-before-fixture';
+  const result=await trans('/rentals/bookings/'+id+'/options',{method:'POST',body:{provider,directAction:'capabilities'},
+   headers:{'X-Booking-Token':owned.token}});
+  assert.equal(result.ready,true);
+  report.capabilities[provider]=200;
+ }
+ await restoreWorker(s);
+ delete s.e6Overrides;
+}
+function checkE6Fixture(provider,dates){
  requireTime();
  const plan=JSON.parse(readFileSync('pm030-internal-case-candidates.json','utf8'));
  assert.ok(plan.cases.some(row=>row.origin===provider&&row.scenario==='E6')&&plan.isolatedDestination===66);
  assert.ok(dates.every(date=>plan.dates.includes(date)),'E6 fixture date not in admitted inventory');
- const report={scenario:'E6',provider,result:'STARTED',restored:false};
- evidence.cases.push(report);
- return report;
 }
 function retainStayE6(){
  const prior=JSON.parse(readFileSync('verified-stay-e6/pm030-e6-window.json','utf8'));
@@ -481,9 +509,9 @@ function retainStayE6(){
  assert.ok(proof.restored&&proof.runtimeRestored&&proof.schedulerRestored&&proof.scheduledRecoveryAttempts>0);
  evidence.cases.push({...proof,evidenceRun:47313268386});
 }
-async function runRentalE6(){
+async function runRentalE6(report){
  const s=specs[1],date='2027-02-25',endDate='2027-02-26',vehicleId='SCOOPY';
- const report=e6Case('TRN',[date]);
+ checkE6Fixture('TRN',[date]);
  const trans=stagingClient(origin(T),transactionEnd),stay=stagingClient(origin(S),transactionEnd),wisata=stagingClient(W,transactionEnd);
  const name='PM030-TRN-E6-'+run,key=name+'-SCOOPY';
  const fleet='/rentals/vehicles?'+new URLSearchParams({startDate:date,endDate,type:'motor',withDriver:'false'});
@@ -496,6 +524,7 @@ async function runRentalE6(){
  const {vehicle,roomStock,ticketStock}=await stock();
  const rentalStock=vehicle?.unitsAvailable;
  assert.ok([vehicle?.totalPrice,rentalStock,roomStock].every(n=>Number.isSafeInteger(n)&&n>0)&&ticketStock===1);
+ await checkTransPartnerAccess(s,trans,report);
  const query=async(sql,params)=>{
   const rows=await cf('/d1/database/'+s.db+'/query','POST',{sql,params});
   assert.ok(rows.length===1&&rows[0].success!==false&&Array.isArray(rows[0].results));
@@ -505,6 +534,7 @@ async function runRentalE6(){
  assert.deepEqual(await own(),[],'E6 fixture from this run already exists');
  let checkoutStarted=false;
  try{
+  report.restored=false;
   const booking=await trans('/rentals/bookings',{method:'POST',status:201,headers:{'Idempotency-Key':key},body:{vehicleId,startDate:date,endDate,
    withDriver:false,customerName:name,customerPhone:'080000000000',paymentMethod:'cash_on_pickup',expectedTotalPrice:vehicle.totalPrice}});
   const [record]=await own();
@@ -513,7 +543,7 @@ async function runRentalE6(){
   const version=await armWorker(s,record.id);
   report.runtimeVersion=version;
   const runTransRequest=(path,options)=>{
-   if(path.endsWith('/origin-checkout')&&options?.method==='POST')checkoutStarted=true;
+  if(path.endsWith('/origin-checkout')&&options?.method==='POST')report.checkoutStarted=checkoutStarted=true;
    return trans(path,options);
   };
   await runTransE6({trans:runTransRequest,stay,wisata,fixture:{id:record.id,date,endDate,vehicleId,roomStock,rentalStock,ticketStock},
@@ -521,6 +551,9 @@ async function runRentalE6(){
    beforeDeadline:deadline=>Date.now()<Math.min(deadline,transactionEnd-300000)});
   assert.ok(report.restored&&report.schedulerRestored&&report.scheduledRecoveryAttempts>0);
  }catch(error){
+  report.checkoutStarted=checkoutStarted;
+  if(Number.isInteger(error?.httpStatus))report.httpStatus=error.httpStatus;
+  if(error?.apiCode)report.apiCode=error.apiCode;
   if(!checkoutStarted){
    const rows=await own();
    assert.ok(rows.length<=1);
@@ -529,13 +562,19 @@ async function runRentalE6(){
     assert.ok(record.status==='recorded'&&!record.paidAt&&(record.paymentStatus===null||record.paymentStatus==='unpaid'));
     const removed=await query("UPDATE rental_bookings SET status='cancelled' WHERE booking_id=? AND idempotency_key=? AND customer_name=? AND status='recorded' AND NOT EXISTS(SELECT 1 FROM rental_booking_options p WHERE p.booking_id=rental_bookings.booking_id AND (p.payment_status<>'unpaid' OR p.paid_at IS NOT NULL OR p.paid_by IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM rental_origin_orders o WHERE o.booking_id=rental_bookings.booking_id) AND NOT EXISTS(SELECT 1 FROM rental_addon_orders a WHERE a.booking_id=rental_bookings.booking_id) AND NOT EXISTS(SELECT 1 FROM interop_holds h WHERE h.booking_id=rental_bookings.booking_id) RETURNING booking_id",[record.id,key,name]);
     assert.equal(removed.length,1,'Exact unpaid E6 fixture requires review');
-    report.restored=(await stock()).vehicle?.unitsAvailable===rentalStock;
-   }
+    const after=await stock();
+    const closed=await own();
+    report.restored=after.vehicle?.unitsAvailable===rentalStock&&after.roomStock===roomStock&&after.ticketStock===ticketStock&&
+     closed.length===1&&closed[0].status==='cancelled'&&!closed[0].paidAt;
+   }else report.restored=true;
+  }
+  if(!checkoutStarted&&report.restored){
+   report.result='FAIL_TRANS_E6_PREPAYMENT_RESTORED';
+   return false;
   }
   throw error;
  }
- await restoreWorker(s);
- report.runtimeRestored=true;
+ return true;
 }
 async function verifyInboxCursor(){
  const read=path=>JSON.parse(readFileSync(path,'utf8'));
@@ -545,6 +584,70 @@ async function verifyInboxCursor(){
  const after=read('pm030-after-closure-inbox.json');
  evidence.inboxCursors=compareInboxBaseline(before,after);
  evidence.legacyInboxCursorsVerified=true;
+}
+async function revalidateClosed(){
+ for(const spec of specs){
+  await inspect(spec,spec.previous);
+  await assertHealth(origin(spec.name));
+ }
+ await alias(previous,sha);
+ same(snapshot(await verifyProject()),snapshot(originalWisataEnv),'Closed Wisata baseline drifted');
+ await assertHealth(W);
+ const journals={wisata:await verifyJournalPreserved(null,wisataJournalBefore,wisataPrefix)};
+ for(const spec of specs)journals[spec.name]=await verifyJournalPreserved(spec,spec.beforeJournal,spec.journalPrefix);
+ return journals;
+}
+async function revertE6Phase(){
+ const targets=[...attempted.map(spec=>[spec.name,()=>restoreWorker(spec)]),
+  ...(wisataChanged?[[name,restoreWisata]]:[])];
+ const results=await Promise.allSettled(targets.map(([,restore])=>restore()));
+ const providers=results.map((row,index)=>({provider:targets[index][0],restored:row.status==='fulfilled'}));
+ const restored=providers.every(row=>row.restored);
+ if(!restored)return {restored:false,providers};
+ const journals=await revalidateClosed();
+ await verifyInboxCursor();
+ attempted.length=0;
+ wisataChanged=false;
+ wisataId=undefined;
+ delete specs[1].e6Overrides;
+ return {restored:true,providers,journals,cursors:evidence.inboxCursors};
+}
+async function readPreviousTransOfferEvidence(){
+ const result=await cf('/d1/database/'+specs[1].db+'/query','POST',{sql:`SELECT operation,http_status AS status,error_code AS code,COUNT(*) AS n
+  FROM interop_log WHERE direction='outbound' AND target='hotel' AND operation IN ('CAPABILITIES','OFFERS')
+  AND julianday(created_at)>=julianday(?) AND julianday(created_at)<=julianday(?) GROUP BY operation,http_status,error_code`,
+  params:['2026-12-04T11:46:30Z','2026-12-04T11:47:38Z']});
+ assert.ok(result.length===1&&result[0].success!==false&&Array.isArray(result[0].results));
+ return result[0].results;
+}
+async function executeE6(refs){
+ retainStayE6();
+ evidence.approvedRun='https://github.com/FaridAzis/jogjatrans-service/actions/runs/'+run;
+ evidence.environment='interop-staging';
+ evidence.approvalVerified=true;
+ evidence.phases=[];
+ for(const provider of ['WIS','TRN']){
+  stage='e6-'+provider.toLowerCase();
+  const isWisata=provider==='WIS';
+  if(!isWisata){
+   evidence.previousTransOffer=await readPreviousTransOfferEvidence();
+   assert.ok(['HOTEL_INTEROP_TOKEN','WISATA_INTEROP_TOKEN'].every(key=>specs[1].secretNames.includes(key)),'Existing Trans-to-peer credentials required');
+  }
+  overrides=isWisata?{...e1Overrides,BASKET_RECOVERY_ENABLED:'true'}:{INTEROP_CANCEL_ENABLED:'true'};
+  temporaryWisata=isWisata?{WISATA_STAGING_E46_ENABLED:'true',WISATA_STAGING_E46_RUN_TAG:run,CRON_SECRET:randomBytes(32).toString('hex')}:{};
+  const phase=await runE6Phase({provider,rollback:revertE6Phase,execute:async report=>{
+   await revalidateClosed();
+   const stay=specs[0];
+   await activateWorker(stay,await stageWorker(stay));
+   await activateWisata(refs);
+   await (isWisata?runWisataE6(report):runRentalE6(report));
+  }});
+  evidence.phases.push({provider,...phase.closure});
+  evidence.cases.push(phase.report);
+  if(phase.passed&&isWisata)phase.report.schedulerRestored=true;
+  assert.ok(phase.safeToContinue,'Stop E6 after an uncertain transaction or rollback');
+ }
+ assert.ok(evidence.cases.every(report=>['PASS_E6_HTTP_FLOW','PASS_TRN_E6_HTTP_FLOW'].includes(report.result)),'One or more E6 cases are incomplete');
 }
 async function execute(){
  assert.match(run??'',/^\d{1,20}$/);
@@ -557,7 +660,7 @@ async function execute(){
  verifyE1Closure('canonical-evidence');
  evidence.closureRecoveryRun=47123794788;
  const scope=JSON.parse(readFileSync(wisataE6?'ops/pm030-e6-window-request.json':'ops/pm030-e1-window-request.json','utf8'));
- same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,completedStayRun:47313268386,
+ same(scope,wisataE6?{scope:'INTERNAL_E6_ISOLATED_STAGING',e1Run:47305087606,transPackageRun:47292746622,completedStayRun:47313268386,order:['WIS','TRN'],
   stayDates:['2027-02-21','2027-02-23'],transDates:['2027-02-25','2027-02-26'],wisataDate:'2027-02-27'}:
   {scope:'INTERNAL_E1_ISOLATED_STAGING',canonicalRun:47094956393,canonicalRecoveryRun:47123794788,browserEvidenceRun:47045294161,
    stayDates:['2027-02-21','2027-02-23'],wisataDate:'2027-02-25'},'Unexpected acceptance scope');
@@ -572,7 +675,6 @@ async function execute(){
   Object.assign(s,await inspect(s,s.previous));
   assert.ok([reader,'BOOKING_EVENT_FEED_KEYS','INTEROP_LOG_READ_TOKEN'].every(name=>s.secretNames.includes(name)));
   verifyInactiveWindow(s.vars);
-  if(wisataE6&&s.name===T)assert.ok(['HOTEL_INTEROP_TOKEN','WISATA_INTEROP_TOKEN'].every(key=>s.secretNames.includes(key)),'Existing Trans-to-peer credentials required');
   closedCheck.check='canonical-journal';
   s.beforeJournal=await workerJournal(s);
   if(wisataE6)s.journalPrefix=await captureE6Journal(s,s.beforeJournal);
@@ -594,6 +696,7 @@ async function execute(){
  const refs=await prepareWisataFiles();
  const openedAt=Date.now();
  transactionEnd=openedAt+(wisataE6?100:60)*60000;
+ if(wisataE6){await executeE6(refs);return;}
  stage='stage-worker-versions';
  const staged=await Promise.allSettled(specs.map(stageWorker));
  evidence.workerStaging=staged.map((row,i)=>activationDiagnostic(row,specs[i].name));
@@ -604,19 +707,6 @@ async function execute(){
  assert.ok(activation.every(row=>row.status==='fulfilled'),'Worker activation failed');
  await activateWisata(refs);
  evidence.activation.push({target:name,ok:true});
- if(wisataE6){
-  stage='reuse-stay-e6';
-  retainStayE6();
-  stage='trans-e6';
-  await runRentalE6();
-  stage='wisata-e6';
-  await runWisataE6();
-  stage='verify-final-cursors-and-journal';
-  evidence.journalPreservation={wisata:await verifyJournalPreserved(null,wisataJournalBefore,wisataPrefix)};
-  for(const spec of specs)evidence.journalPreservation[spec.name]=await verifyJournalPreserved(spec,spec.beforeJournal,spec.journalPrefix);
-  await verifyInboxCursor();
-  return;
- }
  stage='stay-e1';
  const outcomes=[];
  try{await runCase('STY',...scope.stayDates,openedAt);outcomes.push(true);}
@@ -643,11 +733,20 @@ catch(error){
  ];
  const closures=await Promise.allSettled(restoreTargets.map(([,restore])=>restore()));
  evidence.closure=closures.map((row,i)=>({provider:restoreTargets[i][0],restored:row.status==='fulfilled'}));
+ if(wisataE6&&!restoreTargets.length&&evidence.phases?.at(-1)?.restored){
+  evidence.closure=[...specs.map(spec=>spec.name),name].map(provider=>({provider,restored:true}));
+ }
  const restored=closures.every(row=>row.status==='fulfilled');
  const label=wisataE6?'STAGING_E6':'STAGING_E1';
  evidence.result=passed&&restored?(wisataE6?'PASS_STAGING_E6_ALL_ORIGINS':'PASS_STAGING_E1_BOTH_ORIGINS'):
   restored?'FAIL_'+label+'_RUNTIME_RESTORED_OR_UNCHANGED':'FAIL_'+label+'_RESTORE_REQUIRES_REVIEW';
  if(!passed||!restored)process.exitCode=1;
  writeFileSync(wisataE6?'pm030-e6-window.json':'pm030-e1-window.json',JSON.stringify(evidence,null,2)+'\n');
+ if(wisataE6){
+  for(const report of evidence.cases.filter(row=>row.provider==='WIS'||row.provider==='TRN')){
+   writeFileSync('pm030-e6-'+report.provider.toLowerCase()+'-case.json',JSON.stringify({case:report,
+    closure:evidence.phases?.find(row=>row.provider===report.provider)},null,2)+'\n');
+  }
+ }
  console.log(JSON.stringify(evidence));
 }
