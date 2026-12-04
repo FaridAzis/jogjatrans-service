@@ -52,6 +52,8 @@ Runner E6 hanya boleh menjalankan satu booking sintetis per provider secara beru
 
 Wisata menggunakan hook bawaan kandidat `50442e8`, dengan run tag, satu booking milik akun sintetis dan dua hold Stay. Runner `--e6` membaca recovery booking tersebut dan berhenti bila antrean berisi booking lain. Stay memakai hook bawaan yang dipin ke ID booking dan dua tanggal Wisata. Wiring rollout yang mengaktifkan dan memulihkan versi/scheduler masih harus diselesaikan sebelum paket staging gabungan dapat diantrekan. Jangan memanggil cron Wisata secara manual tanpa meninjau cakupannya: endpoint itu juga menjalankan pemeliharaan retensi interop log.
 
+`pm030-e6-worker-scheduler.mjs` mengelola cron sementara hanya pada Worker Stay atau Trans staging yang dipin ke versi dan booking sintetis. Ia memeriksa antrean recovery kosong, feed sync OFF, dan bila Interop Log aktif, tidak ada log yang memenuhi cutoff retensi hingga satu jam setelah batas transaksi. Runner Trans memanggil pengelola cron ketika diberi versi sementara yang telah diverifikasi. Cron dihapus dan keadaan kosong diverifikasi dalam `finally`. Jika versi atau cron berubah di luar scope runner, hentikan paket agar operator bisa memeriksa perubahan tersebut. Rollout masih harus mempromosikan versi sementara yang tepat dan mengembalikan deployment tertutup setelah cron ditutup. Wisata tetap membutuhkan jalur scheduler yang tidak menjalankan pembersihan historis.
+
 
 ## Catalog, independence, dan monitoring
 

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {observeScheduledRecovery} from './pm030-staging-e1.mjs';
 import {readWorkerRecovery} from './pm030-sync-inbox-observer.mjs';
+import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
 
 // The protected rollout owns booking creation, deployment and cleanup of any
 // unpaid fixture. This lifecycle only settles the approved, pre-armed booking.
-export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,runtimeVersion,
+export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,runtimeVersion,deadline,
  readRecovery=id=>readWorkerRecovery('TRN',id,runtimeVersion),beforeDeadline,evidence}) {
  const {id,date,endDate,vehicleId,roomStock,rentalStock,ticketStock}=fixture;
  assert.match(id,/^RT-[A-F0-9]{10}$/);
@@ -55,13 +56,8 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
  const expected=primary+choices.reduce((sum,item)=>sum+item.expectedTotalPrice,0);
  const cancel=()=>send('/origin-cancel-all',{consent:true,cancelAll:true});
  Object.assign(evidence,{bookingId:id,correlationId:reference.slice(4),result:'STARTED'});
- try{
+ async function exercise(){
   assert.ok(beforeDeadline(Number.MAX_SAFE_INTEGER),'Insufficient time to settle the synthetic rental');
-  if(runtimeVersion){
-   // Check the temporary Worker, its D1 binding and the empty recovery queue
-   // before generating a paid booking. The owned recovery row is added later.
-   await readWorkerRecovery('TRN',id,runtimeVersion,{beforeCheckout:true});
-  }
   const initial=await checkout();
   assert.equal(initial.status,'UNKNOWN');
   assert.equal(initial.order?.paymentReference,reference);
@@ -86,6 +82,10 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,run
   assert.deepEqual(await cancel(),refunded);
   await stock(0);
   Object.assign(evidence,{result:'PASS_TRN_E6_HTTP_FLOW',scheduledRecoveryAttempts:attempts,restored:true});
+ }
+ try{
+  if(runtimeVersion)await withE6WorkerSchedule({provider:'TRN',id,version:runtimeVersion,deadline,evidence},exercise);
+  else await exercise();
  }catch(error){
   // Do not retry payment or release an ambiguous provider hold. Preserve its
   // journal for the protected workflow's owned recovery and rollback.

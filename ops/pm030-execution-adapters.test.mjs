@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
+import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
 import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
 import {collectBookingRows,prepareCatalogFixtureManifest,readWorkerRecovery,verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 
@@ -155,4 +156,54 @@ test('Wisata E6 admits an empty recovery queue before checkout and rejects other
  await verifyWisataRecoveryQueue('WJ-ABCDEFGH',{beforeCheckout:true});
  unrelated=1;
  await assert.rejects(verifyWisataRecoveryQueue('WJ-ABCDEFGH',{beforeCheckout:true}),/Another staging recovery job exists/);
+});
+
+test('Worker E6 scheduler refuses log loss and restores closed cron after a failed case',async t=>{
+ const keys=['PM030_E6_SCHEDULER_APPROVED','PM030_E6_RECOVERY_READ_APPROVED','CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN'];
+ const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ t.after(()=>{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
+ Object.assign(process.env,{PM030_E6_SCHEDULER_APPROVED:'true',PM030_E6_RECOVERY_READ_APPROVED:'true',
+  CLOUDFLARE_ACCOUNT_ID:'f'.repeat(32),CLOUDFLARE_API_TOKEN:'synthetic-token'});
+ const id='RT-01ABCDEF23',version='12345678-1234-1234-1234-1234567890ab',db='87654321-4321-4321-4321-ba0987654321';
+ const deadline=Date.now()+30*60000;
+ const flags={BOOKING_EVENT_SCOPE:'staging',RENTAL_ORIGIN_RECOVERY_ENABLED:'true',
+  RENTAL_ORIGIN_STAGING_E6_ENABLED:'true',RENTAL_ORIGIN_STAGING_E6_BOOKING_ID:id,INTEROP_LOG_ENABLED:'true'};
+ const bindings=[{type:'d1',name:'DB',id:db},...Object.entries(flags).map(([name,text])=>({type:'plain_text',name,text}))];
+ const deployment=[{versions:[{version_id:version,percentage:100}]}];
+ let schedules=[],expiring=1;
+ const writes=[];
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  const path=new URL(url).pathname;
+  let result;
+  if(path.endsWith('/deployments'))result=deployment;
+  else if(path.endsWith('/versions/'+version))result={id:version,resources:{bindings}};
+  else if(path.endsWith('/d1/database'))result=[{uuid:db,name:'jogjatrans-interop-02-demo-db'}];
+  else if(path.endsWith('/'+db+'/query')){
+   const {sql,params}=JSON.parse(options.body);
+   assert.match(sql,/^SELECT /);
+   if(sql.includes('FROM interop_log')){
+    assert.deepEqual(params,[new Date(deadline+3600000-90*86400000).toISOString()]);
+    result=[{success:true,results:[{n:expiring}]}];
+   }else result=[{success:true,results:sql.includes('COUNT(*)')?[{n:0}]:[]}];
+  }else{
+   assert.ok(path.endsWith('/workers/scripts/jogjatrans-interop-02/schedules'));
+   if(options.method==='PUT'){
+    schedules=JSON.parse(options.body);
+    writes.push(schedules);
+   }
+   result=schedules;
+  }
+  return Response.json({success:true,result});
+ });
+ const evidence={};
+ const options={provider:'TRN',id,version,deadline,evidence};
+ await assert.rejects(withE6WorkerSchedule(options,()=>assert.fail('case must not run')),/could delete staging history/);
+ assert.deepEqual(writes,[]);
+ expiring=0;
+ await assert.rejects(withE6WorkerSchedule(options,async()=>{
+  assert.deepEqual(schedules,[{cron:'*/2 * * * *'}]);
+  throw new Error('isolated case failure');
+ }),/isolated case failure/);
+ assert.deepEqual(writes,[[{cron:'*/2 * * * *'}],[]]);
+ assert.equal(evidence.schedulerRestored,true);
 });

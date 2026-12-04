@@ -23,7 +23,8 @@ const transRecoverySql="SELECT state,attempts,next_attempt_ms AS nextAttemptMs,d
 const otherStayRecoverySql="SELECT COUNT(*) AS n FROM hotel_origin_recovery WHERE state='pending' AND booking_id<>?";
 const otherTransRecoverySql="SELECT COUNT(*) AS n FROM rental_origin_recovery WHERE state='pending' AND booking_id<>?";
 const otherWisataRecoverySql="SELECT COUNT(*) AS n FROM basket_recovery WHERE state='pending' AND booking_code<>?";
-const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,catalogFixtureRange,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql]);
+const expiringInteropLogsSql="SELECT COUNT(*) AS n FROM interop_log WHERE created_at<?";
+const approvedSql=new Set([sqlCursor,sqlEvents,catalogOutbox,catalogInbox,catalogLatest,catalogBySequence,catalogOutboxIdentity,catalogFixtureRange,wisataRecoverySql,syncTelemetrySql,stayRecoverySql,transRecoverySql,otherStayRecoverySql,otherTransRecoverySql,otherWisataRecoverySql,expiringInteropLogsSql]);
 
 export function projectReceiptRows(from,to,observedAt,cursor,rows,start) {
  assert.ok(Object.hasOwn(providers,from)&&Object.hasOwn(providers,to)&&from!==to);
@@ -155,6 +156,16 @@ export async function readWorkerRecovery(code,id,expectedVersion,{beforeCheckout
  assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
  assert.equal(own.length,beforeCheckout?0:1);
  return own[0];
+}
+
+export async function verifyWorkerRecoveryRetention(code,expectedVersion,deadline){
+ assert.equal(process.env.PM030_E6_RECOVERY_READ_APPROVED,'true');
+ assert.ok(['STY','TRN'].includes(code)&&Number.isSafeInteger(deadline));
+ const read=await d1Reader(code,expectedVersion);
+ // Include a full hour beyond the transaction window for cron propagation.
+ const cutoff=new Date(deadline+3600000-90*86400000).toISOString();
+ const rows=await read(expiringInteropLogsSql,[cutoff]);
+ assert.deepEqual(rows,[{n:0}],'Interop log retention could delete staging history during this window');
 }
 
 export function projectSyncState(row,peer){
