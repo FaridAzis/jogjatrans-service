@@ -15,7 +15,7 @@ const providerRoutes=[
  ['interop-log','/api/v1/interop/log?limit=1',[401,403]],
 ];
 export const checks=Object.keys(origins).flatMap(system=>[
- {system,check:'health',path:'/api/v1/health',expected:[200],auth:'anonymous'},
+ {system,check:'health',path:system==='TRP'?'/api/health':'/api/v1/health',expected:[200],auth:'anonymous'},
  ...(system==='TRP'?[
   ['booking-monitor-closed','/api/interop/events/monitor',[404]],
   ['interop-log','/api/v1/interop/log?limit=1',[401,403,404]],
