@@ -1,0 +1,58 @@
+name: PM030 Phase 11 canonical runtime readiness (READ-ONLY)
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths:
+      - '.github/workflows/pm030-phase11-readonly-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pm030-phase11-runtime-only
+  cancel-in-progress: false
+jobs:
+  offline-self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m py_compile ops/pm030-phase11-readonly-audit.py && python3 ops/pm030-phase11-readonly-audit.py --self-test
+  read-only-staging-audit:
+    needs: offline-self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: interop-staging
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify explicit protected environment approval by provider owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const r=await fetch('https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals',{
+            headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'},redirect:'error'});
+          assert.equal(r.status,200);
+          const approvals=await r.json();
+          assert.ok(approvals.some(a=>a.state==='approved'&&a.user?.login==='FaridAzis'&&a.environments?.some(e=>e.name==='interop-staging')));
+          JS
+      - name: Inspect exact active Worker versions, bindings, D1/Turso journal aggregates and Vercel project environment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+        run: python3 ops/pm030-phase11-readonly-audit.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-phase11-readonly-audit
+          path: pm030-phase11-readonly-audit.json
+          if-no-files-found: warn
+          retention-days: 7
