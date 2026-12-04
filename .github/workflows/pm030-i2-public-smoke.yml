@@ -1,0 +1,25 @@
+name: PM030 I.2 public HTTPS boundary
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['ops/pm030-i2-public-smoke.mjs', '.github/workflows/pm030-i2-public-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  public-get:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check ops/pm030-i2-public-smoke.mjs && node ops/pm030-i2-public-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-i2-public-smoke
+          path: pm030-i2-public-smoke.json
+          if-no-files-found: error
