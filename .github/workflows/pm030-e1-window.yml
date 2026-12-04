@@ -34,9 +34,12 @@ jobs:
           assert.equal(refreshed.head_sha,'f996e587626c22e1765eb004974abc191805bc6e');
           assert.equal(refreshed.conclusion,'success','Protected fixture and inbox refresh must complete successfully');
           const refreshedArtifacts=await get('jogjatrans-service/actions/runs/47301186105/artifacts');
-          for(const name of ['pm030-staging-fixture-ownership-redacted','pm030-vercel-ci-readonly']){
-            assert.equal(refreshedArtifacts.artifacts.filter(x=>x.name===name&&!x.expired).length,1);
-          }
+          assert.deepEqual(refreshedArtifacts.artifacts.filter(x=>x.name==='pm030-staging-fixture-ownership-redacted'&&!x.expired).map(x=>x.id),[15824532754]);
+          const vercelProbe=await get('jogjatrans-service/actions/runs/47304453570');
+          assert.equal(vercelProbe.head_sha,'7c1e98031a9ebe4b69a3cd7789f59a50248de277');
+          assert.equal(vercelProbe.conclusion,'success','Dedicated Vercel credential probe must pass before E1');
+          const vercelArtifacts=await get('jogjatrans-service/actions/runs/47304453570/artifacts');
+          assert.equal(vercelArtifacts.artifacts.filter(x=>x.name==='pm030-vercel-ci-readonly'&&!x.expired).length,1);
           for (const [repo,run,sha,id,name] of [
             ['jogjatrans-service',46925851008,'af77c2210ba6046d083014b9434c8a3199d5bcd9',15628619813,'pm030-final-reviewed-staging-packages'],
             ['jogjawisata-service',46921166500,'50442e84425a71079462715dd6e714895264b90f',15628180958,'wisata-staging-source'],
@@ -68,7 +71,7 @@ jobs:
         with:
           name: pm030-vercel-ci-readonly
           path: verified-access
-          run-id: '47301186105'
+          run-id: '47304453570'
           github-token: ${{ github.token }}
       - name: Require Wisata CI read access before asking for transaction approval
         run: |
