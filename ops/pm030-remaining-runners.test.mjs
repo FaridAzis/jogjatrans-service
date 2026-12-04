@@ -72,9 +72,9 @@ test('PR-16 blocks reused disposable or pre-isolation bookings',()=>{
 
 test('E6 staging evidence requires each reviewed provider, its refund rule and restored baseline',()=>{
   const providers=[
-    ['STY','8da98aa2-938a-44b4-a69f-c975a4906074','5cd4353bd4e95522d01a4eaf3cedab68a3a0399a','WIS'],
-    ['TRN','050cd542-3eaf-46f8-ae54-5bd4fc4a0456','fb5fb5aceec586a171aba58b93593d859d28d231','STY'],
-    ['WIS','dpl_64YKbrhqUn6xnqR9HTx9pv6qhxMe','50442e84425a71079462715dd6e714895264b90f','TRN'],
+    ['STY','3704bcef-0422-432b-84e0-e585a88460b8','5cd4353bd4e95522d01a4eaf3cedab68a3a0399a','WIS'],
+    ['TRN','4edfc2f3-959c-41ae-9c0d-074bd0878653','7bcdd8fb3205613b549c3307e9d3b46a77c2796a','STY'],
+    ['WIS','dpl_qWpsDn9wgC9GYCaMb1wyVBmZenDZ','50442e84425a71079462715dd6e714895264b90f','TRN'],
   ];
   const batch={scope:'INTERNAL_E6_ISOLATED_STAGING',approvedRun:'https://github.com/FaridAzis/jogjatrans-service/actions/runs/123',
     environment:'interop-staging',approvalVerified:true,cases:providers.map(([origin,version,sha,peer])=>{

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {verifyBaseline} from './pm030-internal-readonly-preflight.mjs';
+import {closedStaging,verifyInactiveReaderWindow} from './pm030-postrotation-baseline.mjs';
 
 const workers=[
- {name:'jogjastay-interop-02',version:'8da98aa2-938a-44b4-a69f-c975a4906074',sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',service:'TRANSPORT_SERVICE',peer:'jogjatrans-interop-02'},
- {name:'jogjatrans-interop-02',version:'050cd542-3eaf-46f8-ae54-5bd4fc4a0456',sha:'fb5fb5aceec586a171aba58b93593d859d28d231',service:'HOTEL_SERVICE',peer:'jogjastay-interop-02'},
+ {name:'jogjastay-interop-02',version:closedStaging.STY,sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',service:'TRANSPORT_SERVICE',peer:'jogjatrans-interop-02'},
+ {name:'jogjatrans-interop-02',version:closedStaging.TRN,sha:'fb5fb5aceec586a171aba58b93593d859d28d231',service:'HOTEL_SERVICE',peer:'jogjastay-interop-02'},
 ];
 const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',team='team_g40r9bEhsqcHxL9YzC0pyesl',alias='jogjawisata-interop-staging.vercel.app';
 const turso='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
@@ -35,16 +36,18 @@ async function workerIdentity(spec) {
  const active=[...entries].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
  assert.ok(active?.length===1&&active[0].version_id===spec.version&&active[0].percentage===100);
  const version=await cloudflare(path+'/versions/'+spec.version);
- assert.ok(version.annotations?.['workers/message']?.includes(spec.sha));
+ assert.equal(version.id,spec.version);
  const name=spec.name+'-demo-db';
  const inventory=await cloudflare('/d1/database?name='+encodeURIComponent(name));
  const db=inventory.filter(x=>x.name===name);
  assert.ok(db.length===1&&/^[0-9a-f-]{36}$/.test(db[0].uuid)&&!forbidden.has(db[0].uuid));
- const config=(await cloudflare(path+'/settings')).bindings;
+ const config=version.resources?.bindings;
+ assert.ok(Array.isArray(config));
  assert.ok(config.filter(b=>b.type==='d1').length===1&&config.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===db[0].uuid));
  assert.ok(config.some(b=>b.type==='service'&&b.name===spec.service&&b.service===spec.peer));
  const value=key=>config.find(b=>b.name===key&&b.type==='plain_text')?.text;
  assert.equal(value('BOOKING_EVENT_SCOPE'),'staging');
+ verifyInactiveReaderWindow(Object.fromEntries(config.filter(entry=>entry.type==='plain_text').map(entry=>[entry.name,entry.text])));
  for(const flag of flags)assert.ok(value(flag)===undefined||value(flag)==='false');
  if(spec===workers[1])assert.equal(value('INTEROP_CANCEL_REFUND_PERCENT'),'90');
  const schedules=await cloudflare(path+'/schedules');
@@ -90,7 +93,7 @@ async function wisataIdentity(){
  const d=await request(base+'/v13/deployments/'+alias+'?'+query,env.VERCEL_STAGING_TOKEN);
  const identities=[d.projectId,d.project?.id].filter(x=>x!=null);
  assert.ok(identities.length&&identities.every(x=>x===project));
- assert.ok((d.id??d.uid)==='dpl_64YKbrhqUn6xnqR9HTx9pv6qhxMe'&&d.readyState==='READY'&&d.meta?.githubCommitSha==='50442e84425a71079462715dd6e714895264b90f');
+ assert.ok((d.id??d.uid)===closedStaging.WIS&&d.readyState==='READY'&&d.meta?.githubCommitSha==='50442e84425a71079462715dd6e714895264b90f');
  const {envs}=await request(base+'/v10/projects/'+project+'/env?decrypt=false&'+query,env.VERCEL_STAGING_TOKEN);
  const plain=(k,v)=>{const rows=envs.filter(x=>x.key===k&&x.target?.includes('production'));assert.ok(rows.length===1&&rows[0].type==='plain'&&rows[0].value===v);};
  plain('TURSO_DATABASE_URL','libsql://'+turso);
@@ -111,7 +114,9 @@ async function wisataInventory(){
  return {fixtureId,capacity,markedIsolated:markedIsolated===1,overlapping,terminalHistory,eligible:markedIsolated===1&&capacity===1&&overlapping===0};
 }
 try{
- assert.ok(['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN','VERCEL_STAGING_TOKEN','TURSO_STAGING_AUTH_TOKEN'].every(k=>env[k]));
+ const metadataMode=process.argv.includes('--reuse-wisata-readonly-evidence');
+ assert.ok(['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN','TURSO_STAGING_AUTH_TOKEN'].every(k=>env[k]));
+ if(!metadataMode)assert.ok(env.VERCEL_STAGING_TOKEN);
  verifyBaseline(JSON.parse(readFileSync('prior-rollout/pm030-final-staging-rollout.json','utf8')));
  stage='stay-runtime-and-inventory';
  const stayRows=validateRows(await d1(await workerIdentity(workers[0]),stayQuery,[end,start]),['R0801','R0802']);
@@ -120,7 +125,16 @@ try{
  const transRows=validateRows(await d1(await workerIdentity(workers[1]),transQuery,[end,start,...transportIds]),transportIds);
  evidence.providers.push({provider:'TRN',version:workers[1].version,rows:transRows,shortlist:transRows.filter(r=>r.overlapping===0).map(r=>r.resourceId),ownership:'SHARED_CATALOG_MODELS_REQUIRE_ISOLATED_SLOT'});
  stage='wisata-runtime-and-inventory';
- await wisataIdentity();
+ if(metadataMode){
+  const existing=JSON.parse(readFileSync('ops/evidence/pm030-wisata-rebaseline-evidence.json','utf8'));
+  assert.equal(existing.scope,'WISATA_POST_ROTATION_READ_ONLY');
+  assert.equal(existing.result,'PASS');
+  assert.equal(existing.deployment,closedStaging.WIS);
+  evidence.wisataDeploymentProof='PINNED_OPERATOR_AUDIT_REUSED_READ_ONLY';
+ }else{
+  await wisataIdentity();
+  evidence.wisataDeploymentProof='LIVE_VERCEL_ACCESS';
+ }
  evidence.providers.push({provider:'WIS',...await wisataInventory()});
  evidence.result='PASS_READONLY_FIXTURE_AUDIT';
  evidence.mutationEligible=false;

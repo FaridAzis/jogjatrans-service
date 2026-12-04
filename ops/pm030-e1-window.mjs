@@ -6,12 +6,13 @@ import {promisify} from 'node:util';
 import {resolve,join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {verifyE1Closure} from './pm030-verify-e1-closure.mjs';
+import {closedStaging,readerWindowKeys as windowKeys,verifyInactiveReaderWindow as verifyInactiveWindow,compareInboxBaseline} from './pm030-postrotation-baseline.mjs';
 const S='jogjastay-interop-02',T='jogjatrans-interop-02',W='https://jogjawisata-interop-staging.vercel.app';
 const origin=s=>'https://'+s+'.jogjawisata.workers.dev';
 import {createHash} from 'node:crypto';
 const specs=[
- {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',previous:'8da98aa2-938a-44b4-a69f-c975a4906074',main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
- {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'fb5fb5aceec586a171aba58b93593d859d28d231',previous:'050cd542-3eaf-46f8-ae54-5bd4fc4a0456',main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED','INTEROP_CROSS_TEST_APPROVED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED','INTEROP_LOCAL_FIXTURE_ONLY']}
+ {name:S,folder:'hotel',peer:T,binding:'TRANSPORT_SERVICE',sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',previous:closedStaging.STY,main:'src/worker.mjs',date:'2026-11-19',tables:['bookings','lodging_holds','lodging_simulated_payments','lodging_cancellations'],urls:{TRANSPORT_ORIGIN:origin(T),WISATA_API_BASE_URL:W,WISATA_INTEROP_ORIGIN:W},off:['LODGING_SIMULATED_PAYMENT_ENABLED','TRANSPORT_SIMULATED_PAYMENT_ENABLED','HOTEL_ORIGIN_CHECKOUT_ENABLED','HOTEL_ORIGIN_CANCEL_ENABLED','HOTEL_ORIGIN_RECOVERY_ENABLED','HOTEL_ORIGIN_STAGING_E6_ENABLED','WISATA_INTEROP_CHECKOUT_ENABLED','WEBHOOKS_ENABLED']},
+ {name:T,folder:'transport',peer:S,binding:'HOTEL_SERVICE',sha:'fb5fb5aceec586a171aba58b93593d859d28d231',previous:closedStaging.TRN,main:'build/worker/shim.mjs',date:'2026-11-01',tables:['rental_bookings','interop_holds','interop_simulated_payments','interop_cancellations'],urls:{HOTEL_API_BASE_URL:origin(S),WISATA_API_BASE_URL:W},off:['INTEROP_SIMULATED_PAYMENT_ENABLED','RENTAL_ORIGIN_CHECKOUT_ENABLED','RENTAL_ORIGIN_CANCEL_ENABLED','RENTAL_ORIGIN_RECOVERY_ENABLED','INTEROP_STAGING_CHECKER_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','HOTEL_DIRECT_BOOKING_ENABLED','WISATA_DIRECT_BOOKING_ENABLED','INTEROP_CROSS_TEST_APPROVED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED','INTEROP_LOCAL_FIXTURE_ONLY']}
 ];
 const deny=new Set(['f125d151-21c3-4867-a0b8-bb3b01f90095','0f30817f-8752-4c67-8864-77565c5335c0']);
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
@@ -37,6 +38,7 @@ async function inspect(s,version,opened=false,requireActive=true){
  assert.ok(b.filter(x=>x.type==='service').length===1&&b.some(x=>x.type==='service'&&x.name===s.binding&&x.service===s.peer),'Worker service binding differs');
  assert.ok(b.every(x=>['plain_text','secret_text','d1','service','assets'].includes(x.type)),'Unexpected Worker binding type');
  const vars=Object.fromEntries(b.filter(x=>x.type==='plain_text').map(x=>[x.name,x.text]));
+ verifyInactiveWindow(vars);
  assert.equal(vars.BOOKING_EVENT_SCOPE,'staging','Worker booking event scope differs');
  for(const key of [...s.off,'BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','INTEROP_CANCEL_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_STAGING_PAID_FIXTURE_ENABLED','INTEROP_CROSS_TEST_APPROVED','INTEROP_LOCAL_FIXTURE_ONLY','HOTEL_ORIGIN_REVIEW_RETRY_ENABLED','RENTAL_ORIGIN_REVIEW_RETRY_ENABLED'])assert.ok(opened&&Object.hasOwn(workerOverrides(s),key)?vars[key]===workerOverrides(s)[key]:key===canonical?vars[key]==='false':vars[key]===undefined||vars[key]==='false','Unexpected staging gate: '+key);
  for(const [key,val] of Object.entries(s.urls))assert.equal(vars[key],val,'Unexpected peer URL: '+key);
@@ -53,7 +55,7 @@ async function inspect(s,version,opened=false,requireActive=true){
 }
 const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',team='team_g40r9bEhsqcHxL9YzC0pyesl';
 const name='jogjawisata-interop-staging',host=name+'.vercel.app';
-const previous='dpl_64YKbrhqUn6xnqR9HTx9pv6qhxMe';
+const previous=closedStaging.WIS;
 const sha='50442e84425a71079462715dd6e714895264b90f';
 const vercelToken=process.env.VERCEL_STAGING_TOKEN;
 
@@ -116,7 +118,7 @@ async function verifyProject(opened=false){
   verifyVercel('configuration-type',rows[0].type==='plain',key);
   verifyVercel('configuration-value',rows[0].value===(opened&&Object.hasOwn(overrides,key)?overrides[key]:value),key);
  }
- for(const key of ['TURSO_AUTH_TOKEN','SECRET_KEY','INTEROP_OFFER_SIGNING_KEY','PARTNER_KEYS','BOOKING_EVENT_FEED_KEYS',reader])verifyVercel('protected-binding',selected.some(x=>x.key===key&&['encrypted','sensitive','secret'].includes(x.type)),key);
+ for(const key of ['TURSO_AUTH_TOKEN','SECRET_KEY','INTEROP_OFFER_SIGNING_KEY','PARTNER_KEYS','BOOKING_EVENT_FEED_KEYS','INTEROP_LOG_READ_TOKEN',reader])verifyVercel('protected-binding',selected.some(x=>x.key===key&&['encrypted','sensitive','secret'].includes(x.type)),key);
  for(const item of selected.filter(x=>/STAGING_E[46]|FAILPOINT|WEBHOOK_URLS/.test(x.key)))verifyVercel('fault-and-webhook-flags',item.type==='plain'&&['','false'].includes(item.value));
  const windows=selected.filter(x=>windowKeys.includes(x.key));
  verifyVercel('reader-window-shape',windows.length===2&&windows.every(x=>x.type==='plain'));
@@ -134,7 +136,6 @@ function files(dir,base=''){
 
 
 const reader='BOOKING_EVENT_ITINERARY_READER_TOKEN';
-const windowKeys=['BOOKING_EVENT_ITINERARY_READER_START_AT','BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT'];
 const envPath='/v10/projects/'+project+'/env';
 const tursoHost='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
 const journalSql='SELECT COUNT(*) AS n, COALESCE(MAX(sequence),0) AS upper FROM canonical_booking_event_outbox';
@@ -168,12 +169,6 @@ async function probe(base,path,headers={}){
  return {status:r.status,body:await r.json()};
 }
 // A closed rollout preserves the current bindings. Scheduling a future window is a separate operation.
-function verifyInactiveWindow(vars){
- const [start,end]=windowKeys.map(key=>vars[key]);
- if(start===undefined&&end===undefined)return;
- assert.ok([start,end].every(value=>/^\d{10}$/.test(value))&&Number(start)<Number(end)&&Number(end)*1000<=Date.now(),
-  'A configured reader window has not ended or is invalid');
-}
 function journal(n,upper,baseline){
  assert.ok(Number.isSafeInteger(n)&&Number.isSafeInteger(upper)&&n>=baseline&&upper>=n,'Canonical journal below baseline');
  return {count:n,upperCursor:1_000_000_000_000+upper,baseline};
@@ -209,7 +204,7 @@ async function stageWorker(s){
  await inspect(s,s.previous);
  requireTime();
  same(await workerJournal(s),s.beforeJournal,'Journal changed before upload');
- const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,keep_vars:true,
+ const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,keep_vars:false,
   d1_databases:[{binding:'DB',database_name:s.name+'-demo-db',database_id:s.db}],
   services:[{binding:s.binding,service:s.peer}],vars:{...s.vars,...workerOverrides(s)}};
  if(s.name===S)cfg.assets={directory:'./public',binding:'ASSETS',run_worker_first:true};
@@ -357,10 +352,7 @@ async function verifyInboxCursor(){
  await promisify(execFile)(process.execPath,['ops/pm030-sync-inbox-observer.mjs','--booking-baseline','pm030-after-closure-inbox.json'],
   {env:{...process.env,PM030_INBOX_MONITOR_APPROVED:'true'},timeout:180000,maxBuffer:2*1024*1024});
  const after=read('pm030-after-closure-inbox.json');
- const cursors=report=>Object.fromEntries(report.rows.map(row=>{assert.equal(row.ok,true);return [row.from+'>'+row.to,row.cursor];}));
- const prior=cursors(before),current=cursors(after);
- assert.equal(Object.keys(current).length,6);
- same(current,prior,'Inbox cursor changed during the canonical-only window');
+ evidence.inboxCursors=compareInboxBaseline(before,after);
  evidence.legacyInboxCursorsVerified=true;
 }
 async function execute(){
@@ -379,22 +371,19 @@ async function execute(){
   assert.ok(matches.length===1&&/^[a-f0-9-]{36}$/.test(matches[0].uuid)&&!deny.has(matches[0].uuid));
   s.db=matches[0].uuid;
   Object.assign(s,await inspect(s,s.previous));
-  assert.ok(s.secretNames.includes(reader)&&s.secretNames.includes('BOOKING_EVENT_FEED_KEYS'));
+  assert.ok([reader,'BOOKING_EVENT_FEED_KEYS','INTEROP_LOG_READ_TOKEN'].every(name=>s.secretNames.includes(name)));
   verifyInactiveWindow(s.vars);
   s.beforeJournal=await workerJournal(s);
   assert.equal(s.beforeJournal.count,i===0?100:33);
   s.item={provider:s.name,baselineVersion:s.previous,journal:s.beforeJournal};evidence.providers.push(s.item);
  }
+ stage='verify-wisata-deployment-access';
  await alias(previous,sha);
  originalWisataEnv=await verifyProject();
  for(const key of ['ADDON_HOTEL_TOKEN','ADDON_TRANSPORT_TOKEN'])
   assert.ok(originalWisataEnv.some(row=>row.key===key&&['encrypted','sensitive','secret'].includes(row.type)));
  wisataJournalBefore=await wisataJournal();
  assert.equal(wisataJournalBefore.count,57);
- stage='compare-prior-worker-activation';
- const priorVersions=['aa4f86dd-f8ee-4475-aa49-d6d7cd94a8c4','8ff6bd39-8165-4dbc-bde5-f4c4f1d47aa5'];
- const prior=await Promise.allSettled(specs.map((s,i)=>inspect(s,priorVersions[i],true,false)));
- evidence.priorWorkerActivation=prior.map((row,i)=>activationDiagnostic(row,specs[i].name));
  stage='verify-inbox-cursors-after-closure';
  await verifyInboxCursor();
  stage='stage-reviewed-wisata-files';

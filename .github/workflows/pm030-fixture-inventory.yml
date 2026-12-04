@@ -1,4 +1,4 @@
-name: PM030 staged fixture inventory discovery
+name: PM030 refresh staging fixture and six inbox cursors
 on:
   push:
     branches: [ops/stage-contract-02-final]
@@ -29,6 +29,7 @@ jobs:
           run-id: '47038256490'
           github-token: ${{ github.token }}
       - name: Verify exact rollout artifact and owner review
+        id: owner-review
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
@@ -46,19 +47,38 @@ jobs:
           assert.equal(rollout.conclusion,'success');
           const a=await get('47038256490/artifacts');
           assert.deepEqual(a.artifacts.filter(x=>x.name==='pm030-final-staging-rollout'&&!x.expired).map(x=>x.id),[15686614588]);
+          const inbox=await get('47092623085/artifacts');
+          assert.ok(inbox.artifacts.some(x=>!x.expired&&x.id===15712361506&&x.name==='pm030-internal-staging-readonly-evidence'));
           const approvals=await get(process.env.RUN_ID+'/approvals');
           assert.ok(approvals.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(e=>e.name==='interop-staging')));
           JS
+      - name: Download verified historical inbox cursor baseline
+        uses: actions/download-artifact@v4
+        with:
+          name: pm030-internal-staging-readonly-evidence
+          path: baseline
+          run-id: '47092623085'
+          github-token: ${{ github.token }}
       - name: Verify scoped staging bindings and query aggregate fixture history
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
           TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
-        run: node ops/pm030-fixture-ownership.mjs
+        run: node ops/pm030-fixture-ownership.mjs --reuse-wisata-readonly-evidence
+      - name: Compare six live inbox cursors against the pinned baseline
+        if: ${{ !cancelled() && steps.owner-review.outcome == 'success' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+          PM030_INBOX_MONITOR_APPROVED: 'true'
+          PM030_PIN_POSTROTATION_BASELINE: 'true'
+        run: node ops/pm030-sync-inbox-observer.mjs --booking-baseline pm030-postrotation-inbox.json baseline/pm030-booking-inbox-baseline.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pm030-staging-fixture-ownership-redacted
-          path: pm030-fixture-ownership.json
+          path: |
+            pm030-fixture-ownership.json
+            pm030-postrotation-inbox.json
           if-no-files-found: warn

@@ -55,6 +55,7 @@ jobs:
           for (const [repo,run,sha,id,name] of [
             ['jogjatrans-service',46925851008,'af77c2210ba6046d083014b9434c8a3199d5bcd9',15628619813,'pm030-final-reviewed-staging-packages'],
             ['jogjawisata-service',46921166500,'50442e84425a71079462715dd6e714895264b90f',15628180958,'wisata-staging-source'],
+            ['jogjatrans-service',47038256490,'4aa49f2bdb0dcdfa9debc3bbaa3239c3e899b1e2',15686614588,'pm030-final-staging-rollout'],
             ['jogjatrans-service',47046343524,'b9ec415f85c067a2acf48859c05c7209d915e054',15691596091,'pm030-staging-fixture-ownership-redacted'],
             ['jogjatrans-service',47045294161,'f25febf4445f6f49662714da75805aabdb5b5f0e',15688469020,'pm030-public-staging-browser-evidence']
           ]) {
@@ -64,6 +65,8 @@ jobs:
             const a=await get(repo+'/actions/runs/'+run+'/artifacts');
             assert.deepEqual(a.artifacts.filter(x=>x.name===name&&!x.expired).map(x=>x.id),[id]);
           }
+          const rotation=await get('jogjatrans-service/actions/runs/47279898656/artifacts');
+          assert.ok(rotation.artifacts.some(x=>x.id===15817381189&&x.name==='pm030-postrotation-rebaseline'&&!x.expired));
           const baseline=await get('jogjatrans-service/actions/runs/47092623085/artifacts');
           assert.equal(baseline.artifacts.find(x=>x.id===15712361506&&!x.expired)?.name,'pm030-internal-staging-readonly-evidence');
           const jobs=await get('jogjatrans-service/actions/runs/47092623085/jobs');
@@ -90,9 +93,9 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
-          name: pm030-staging-fixture-ownership-redacted
-          path: fixture
-          run-id: '47046343524'
+          name: pm030-final-staging-rollout
+          path: prior-rollout
+          run-id: '47038256490'
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
@@ -108,6 +111,13 @@ jobs:
           github-token: ${{ github.token }}
       - name: Revalidate exact canonical closure and post-expiry denial
         run: node ops/pm030-verify-e1-closure.mjs canonical-evidence
+      - name: Require live Vercel access and recheck fixture ownership before activation
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+        run: node ops/pm030-fixture-ownership.mjs
       - name: Verify and unpack reviewed artifacts without credentials
         run: |
           set -euo pipefail
@@ -125,7 +135,7 @@ jobs:
           unzip -q wisata-package/wisata-staging-source.zip -d wisata
           test -f wisata/app.py
           node --check ops/pm030-e1-window.mjs
-          node ops/pm030-internal-acceptance-admission.mjs fixture/pm030-fixture-ownership.json fixture-http/internal-preflight.json
+          node ops/pm030-internal-acceptance-admission.mjs pm030-fixture-ownership.json fixture-http/internal-preflight.json
           npm ci --prefix hotel --ignore-scripts --no-audit --no-fund
           npm install --prefix transport --ignore-scripts --no-audit --no-fund
       - name: Run approved Stay and Wisata E1 and restore closed versions
@@ -146,4 +156,5 @@ jobs:
             pm030-wis-e1.json
             pm030-after-closure-inbox.json
             pm030-internal-case-candidates.json
+            pm030-fixture-ownership.json
           if-no-files-found: warn

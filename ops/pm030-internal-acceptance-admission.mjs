@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
+import {closedStaging as version} from './pm030-postrotation-baseline.mjs';
 
 const cases=[
   ['STY','E1',['TRN','WIS']],['WIS','E1',['STY','TRN']],
   ['STY','E6',['TRN','WIS']],['TRN','E6',['STY','WIS']],['WIS','E6',['STY','TRN']],
 ];
-const version={
-  STY:'8da98aa2-938a-44b4-a69f-c975a4906074',
-  TRN:'050cd542-3eaf-46f8-ae54-5bd4fc4a0456',
-  WIS:'dpl_64YKbrhqUn6xnqR9HTx9pv6qhxMe',
-};
 const sourceSha={STY:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',TRN:'fb5fb5aceec586a171aba58b93593d859d28d231',WIS:'50442e84425a71079462715dd6e714895264b90f'};
 const roomIds=['R0801','R0802'];
 const fixtureVehicles=['HONDA_VARIO_125','NMAX','SCOOPY'];
@@ -54,7 +50,9 @@ export function validateCaseProof(record) {
   assert.ok(spec&&iso(record.observedAt));
   assert.match(record.correlationId,new RegExp('^'+spec[0]+'-[A-Z0-9][A-Z0-9-]{5,95}$'));
   assert.equal(record.closedBaselineVersion,version[spec[0]]);
-  assert.equal(record.runtimeSourceSha,sourceSha[spec[0]]);
+  const candidate=record.origin==='TRN'&&record.scenario==='E6'?
+    '7bcdd8fb3205613b549c3307e9d3b46a77c2796a':sourceSha[spec[0]];
+  assert.equal(record.runtimeSourceSha,candidate);
   assert.match(record.runtimeVersion,spec[0]==='WIS'?/^dpl_[A-Za-z0-9]+$/:/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
   assert.ok(rupiah(record.primaryTotal)&&record.primaryTotal>0&&Array.isArray(record.addons)&&record.addons.length>0);
   assert.ok(record.allHoldsValidBeforePayment===true&&record.exactPriceAccepted===true&&record.paymentAttempts===1);

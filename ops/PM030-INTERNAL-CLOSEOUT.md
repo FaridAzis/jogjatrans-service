@@ -20,6 +20,14 @@ Workflow `pm030-e1-window.yml` memakai environment terlindungi yang sama dengan 
 
 [Run 47172432502](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47172432502) melewati approval pemilik dan evidence gate. Kedua Worker gagal pada validasi versi sementara setelah aktivasi. Wisata berhasil diaktifkan dalam jendela tersebut, tetapi runner berhenti sebelum membuat booking. [Artefak 15757908667](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47172432502/artifacts/15757908667) mencatat rollback tiga provider berhasil dan `cases: []`. Pemeriksaan kedua versi Worker yang gagal sekarang melaporkan nama pemeriksaan dan nama binding yang berbeda tanpa nilai. Worker pengganti diunggah tanpa promosi, keduanya diverifikasi sebelum promosi pertama, dan Wisata baru diaktifkan setelah Worker lulus. Runtime checks, approval, dan rollback tetap diwajibkan.
 
+## Baseline pascarotasi
+
+[Indeks bukti](evidence/pm030-postrotation-evidence-index-2026-12-04.json) memindahkan pin aktif ke Stay `3704bcef`, Trans `4edfc2f3`, dan Wisata `dpl_qWpsDn9wgC9GYCaMb1wyVBmZenDZ`. Bukti canonical closure lama tetap berlaku untuk jendela yang telah selesai. Bukti tersebut tidak dipakai sebagai ID deployment pascarotasi.
+
+Runner E1 menyusun konfigurasi Worker dari binding versi aktif yang dipin dan menonaktifkan penggabungan variabel dashboard dari unggahan terbaru. Kedua timestamp dibawa persis jika memang ada pada baseline sah dan harus membentuk jendela yang sudah berakhir. Jika baseline tidak memuat keduanya, versi sementara juga tidak boleh memuatnya. Perbandingan binding dan nama secret tetap ketat sebelum promosi.
+
+Workflow refresh fixture dan enam cursor memakai SQL SELECT dan approval `interop-staging`. Ia menggunakan bukti operator Wisata yang dipin untuk identitas alias; otorisasi mutasi tetap memerlukan pemeriksaan Vercel langsung di CI. Evidence gate E1 membaca ulang kepemilikan fixture tepat sebelum transaksi dan membandingkan enam cursor terhadap artefak historis yang dipin. E1 belum diantrekan kembali selama kredensial CI masih menghasilkan HTTP 403.
+
 ## E6 pada kandidat staging saat ini
 
 | Provider | Bukti tersedia | Kebutuhan untuk eksekusi staging |

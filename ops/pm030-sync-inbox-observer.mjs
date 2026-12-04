@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
+import {closedStaging,compareInboxBaseline} from './pm030-postrotation-baseline.mjs';
 const providers={STY:'hotel',TRN:'transport',WIS:'wisata'};
 const receiverByName={STY:'jogjastay-interop-02',TRN:'jogjatrans-interop-02'};
 const tursoHost='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
@@ -63,6 +64,7 @@ async function d1Reader(code) {
  const active=[...(deployments.deployments??deployments)]
   .sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
  assert.ok(active?.length===1&&active[0].percentage===100);
+ if(process.env.PM030_PIN_POSTROTATION_BASELINE==='true')assert.equal(active[0].version_id,closedStaging[code]);
  const version=await cf(script+'/versions/'+active[0].version_id);
  assert.equal(version.id,active[0].version_id);
  const bindings=version.resources?.bindings;
@@ -187,13 +189,17 @@ async function tick(file,authorization){
  logBookingRows(rows,'six internal directions only');
 }
 
-async function bookingBaseline(file){
+async function bookingBaseline(file,prior){
  assert.equal(process.env.PM030_INBOX_MONITOR_APPROVED,'true','Operator authorization required');
  const now=Date.now();
  const rows=await collectBookingRows(new Date(now-86400000).toISOString(),now+65000);
  const scope='INTERNAL_BOOKING_INBOX_BASELINE_SINGLE_PROBE';
  writeFileSync(file,JSON.stringify({scope,observedAt:new Date().toISOString(),rows},null,2)+'\n',{mode:0o600});
  logBookingRows(rows,scope);
+ if(prior){
+  const cursors=compareInboxBaseline(JSON.parse(readFileSync(prior,'utf8')),{scope,rows});
+  console.log(JSON.stringify({result:'PASS_SIX_INBOX_CURSORS',cursors}));
+ }
 }
 
 function logBookingRows(rows,scope){
@@ -370,6 +376,6 @@ if(process.argv[1]&&new URL(import.meta.url).pathname===process.argv[1]){
  if(catalogSample)await catalogBaseline(file);
  else if(catalogFixture)await catalogExactFixtures(file,auth);
  else if(catalogPrepare)await writeCatalogFixtureManifest(file,auth);
- else if(bookingSample)await bookingBaseline(file);
+ else if(bookingSample)await bookingBaseline(file,auth);
  else await (readCatalog?catalog(file,auth):tick(file,auth));
 }
