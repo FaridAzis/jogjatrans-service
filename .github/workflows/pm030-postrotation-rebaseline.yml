@@ -1,0 +1,44 @@
+name: PM030 post-rotation read-only evidence
+on:
+  push:
+    branches: [ops/pm030-postrotation-rebaseline-20261204]
+    paths:
+      - 'ops/pm030-postrotation-rebaseline.mjs'
+      - '.github/workflows/pm030-postrotation-rebaseline.yml'
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check ops/pm030-postrotation-rebaseline.mjs
+  audit:
+    needs: syntax
+    runs-on: ubuntu-latest
+    environment: interop-staging
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit closed staging without mutations
+        run: node ops/pm030-postrotation-rebaseline.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-postrotation-rebaseline
+          path: pm030-postrotation-rebaseline.json
+          if-no-files-found: error
