@@ -1,0 +1,72 @@
+{
+  "scope": "POST_ROTATION_EVIDENCE_INDEX",
+  "status": "PARTIAL_GATE_PROVIDER_COUNTS_VERIFIED",
+  "sources": {
+    "cloudflare": {
+      "run": 47279898656,
+      "attempt": 3,
+      "artifact": 15817381189,
+      "workflowConclusion": "failure",
+      "wisataDiagnostic": "Vercel project GET HTTP 403",
+      "providerChecks": "PASS for Stay and Trans in job 144877095385"
+    },
+    "wisata": {
+      "origin": "Operator-uploaded local read-only audit; not a GitHub Actions result",
+      "time": "2026-12-04T06:57:44.655Z",
+      "deployment": "dpl_qWpsDn9wgC9GYCaMb1wyVBmZenDZ",
+      "checks": [
+        "Vercel project access",
+        "Active deployment",
+        "Staging isolation",
+        "Safety flags",
+        "Interop Log binding",
+        "Journal 57/57",
+        "Upper cursor",
+        "Health HTTP 200",
+        "Canonical closure HTTP 401",
+        "Journal unchanged"
+      ],
+      "result": "PASS"
+    },
+    "jogjatrip": {
+      "origin": "Partner operator report; artifact pending",
+      "workerClosedVersion": "624f803d-ca50-4cdc-82c8-b0b99b1e26c3",
+      "authProviders": "3/3 PASS",
+      "monitorSystems": "4/4 readable",
+      "correlationId": "WIS-WJ-JZ3X5UFX",
+      "logs": 4,
+      "errors": 0,
+      "flagsOff": 18
+    }
+  },
+  "providers": [
+    {
+      "name": "Stay",
+      "closedVersion": "3704bcef-0422-432b-84e0-e585a88460b8",
+      "count": 100,
+      "upperCursor": 1000000000100
+    },
+    {
+      "name": "Trans",
+      "closedVersion": "4edfc2f3-959c-41ae-9c0d-074bd0878653",
+      "count": 33,
+      "upperCursor": 1000000000033
+    },
+    {
+      "name": "Wisata",
+      "closedVersion": "dpl_qWpsDn9wgC9GYCaMb1wyVBmZenDZ",
+      "count": 57,
+      "upperCursor": 1000000000057
+    }
+  ],
+  "total": 190,
+  "limitations": [
+    "Counts and upper cursors are not row-by-row integrity hashes.",
+    "CI Vercel access remains unverified (403).",
+    "Six inbox cursors and dedicated reader post-expiry still require current validation.",
+    "Old Interop Log token denial not explicitly tested; original values may be unavailable.",
+    "No acceptance or release approval implied."
+  ],
+  "production": "NO_GO",
+  "I6": "NO_GO"
+}
