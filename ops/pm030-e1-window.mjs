@@ -183,7 +183,8 @@ const workerOverrides=s=>s.name===S?{
  INTEROP_SIMULATED_PAYMENT_ENABLED:'true',INTEROP_CANCEL_ENABLED:'true',INTEROP_CANCEL_REFUND_PERCENT:'90',
 };
 const openedWorkerVars=s=>({...workerOverrides(s),...s.e6Overrides});
-let stage='protected-inputs',wisataId,originalWisataEnv,wisataChanged=false,wisataJournalBefore;
+let stage='protected-inputs',wisataId,originalWisataEnv,wisataChanged=false,wisataJournalBefore,wisataPrefix;
+let closedCheck;
 const attempted=[];
 async function probe(base,path,headers={}){
  const r=await fetch(base+path,{redirect:'error',signal:AbortSignal.timeout(30000),cache:'no-store',headers:{Accept:'application/json',...headers}});
@@ -200,17 +201,53 @@ async function workerJournal(s){
  assert.ok(result[0]?.success!==false&&row);
  return journal(row.n,row.upper,s.name===S?100:33);
 }
-async function wisataJournal(){
+async function wisataJournalQuery(sql,args=[]){
  const r=await fetch('https://'+tursoHost+'/v2/pipeline',{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
   headers:{Authorization:'Bearer '+process.env.TURSO_STAGING_AUTH_TOKEN,'Content-Type':'application/json'},
-  body:JSON.stringify({requests:[{type:'execute',stmt:{sql:journalSql,args:[],want_rows:true}},{type:'close'}]})});
+  body:JSON.stringify({requests:[{type:'execute',stmt:{sql,args:args.map(value=>({type:'integer',value:String(value)})),want_rows:true}},{type:'close'}]})});
  assert.ok(r.ok,'Turso read-only aggregate HTTP '+r.status);
  const data=await r.json();
  assert.ok(data.baton===null&&data.results?.length===2&&data.results.every(x=>x.type==='ok'));
  const result=data.results[0].response.result;
+ assert.equal(result.affected_row_count,0);
+ return result;
+}
+async function wisataJournal(){
+ const result=await wisataJournalQuery(journalSql);
  assert.ok(result.affected_row_count===0&&result.rows.length===1&&result.rows[0].every(v=>v.type==='integer'));
  const [n,upper]=result.rows[0];
  return journal(Number(n.value),Number(upper.value),57);
+}
+const prefixSql='SELECT * FROM canonical_booking_event_outbox WHERE sequence<=? ORDER BY sequence LIMIT 5001';
+async function journalPrefix(s,limit){
+ assert.ok(Number.isSafeInteger(limit)&&limit>=0);
+ const upper=limit-1_000_000_000_000;
+ assert.ok(upper>=0);
+ let rows;
+ if(s){
+  const result=await cf('/d1/database/'+s.db+'/query','POST',{sql:prefixSql,params:[upper]});
+  assert.ok(result.length===1&&result[0].success!==false);
+  rows=result[0].results;
+ }else rows=(await wisataJournalQuery(prefixSql,[upper])).rows;
+ assert.ok(Array.isArray(rows)&&rows.length<=5000,'Canonical journal capture exceeds the bounded read');
+ return {count:rows.length,sha256:createHash('sha256').update(JSON.stringify(rows)).digest('hex')};
+}
+async function captureE6Journal(s,before){
+ const historical=await journalPrefix(s,1_000_000_000_000+before.baseline);
+ assert.equal(historical.count,before.baseline,'Original canonical journal prefix is incomplete');
+ const prefix=await journalPrefix(s,before.upperCursor);
+ assert.equal(prefix.count,before.count,'Canonical journal changed during initial capture');
+ return prefix;
+}
+async function verifyJournalPreserved(s,before,prefix){
+ const current=await (s?workerJournal(s):wisataJournal());
+ assert.ok(current.count>=before.count&&current.upperCursor>=before.upperCursor,'Canonical journal counts or cursor regressed');
+ same(await journalPrefix(s,before.upperCursor),prefix,'Canonical journal prefix changed');
+ return {before:before.count,after:current.count,upperCursor:current.upperCursor,preserved:true};
+}
+async function verifyWorkerJournalForRollout(s){
+ if(wisataE6)return verifyJournalPreserved(s,s.beforeJournal,s.journalPrefix);
+ same(await workerJournal(s),s.beforeJournal,'Journal changed before rollout');
 }
 async function alias(expected,expectedSha){
  const d=await getDeployment(host);
@@ -224,7 +261,7 @@ function requireTime(){
 async function stageWorker(s){
  await inspect(s,s.previous);
  requireTime();
- same(await workerJournal(s),s.beforeJournal,'Journal changed before upload');
+ await verifyWorkerJournalForRollout(s);
  const cfg={name:s.name,main:s.main,compatibility_date:s.date,workers_dev:true,keep_vars:false,
   d1_databases:[{binding:'DB',database_name:s.name+'-demo-db',database_id:s.db}],
   services:[{binding:s.binding,service:s.peer}],vars:{...s.vars,...openedWorkerVars(s)}};
@@ -247,7 +284,7 @@ async function activateWorker(s,version){
  await inspect(s,s.previous);
  await inspect(s,version,true,false);
  requireTime();
- same(await workerJournal(s),s.beforeJournal,'Journal changed before activation');
+ await verifyWorkerJournalForRollout(s);
  if(!attempted.includes(s))attempted.push(s);
  await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:version,percentage:100}]});
  s.item.openedVersion=version;
@@ -266,7 +303,8 @@ async function restoreWorker(s){
   await cf('/workers/scripts/'+s.name+'/deployments','POST',{strategy:'percentage',versions:[{version_id:s.previous,percentage:100}]});
  }
  await inspect(s,s.previous);
- assert.ok((await workerJournal(s)).count>=s.beforeJournal.count,'Canonical journal lost records');
+ if(wisataE6)await verifyJournalPreserved(s,s.beforeJournal,s.journalPrefix);
+ else assert.ok((await workerJournal(s)).count>=s.beforeJournal.count,'Canonical journal lost records');
 }
 async function readProjectEnv(){
  const data=await api(envPath+'?decrypt=false',{operation:'environment-metadata'});
@@ -360,7 +398,8 @@ async function restoreWisata(){
  }
  await alias(previous,sha);
  same(snapshot(await verifyProject()),snapshot(originalWisataEnv),'Restored staging configuration differs');
- assert.ok((await wisataJournal()).count>=wisataJournalBefore.count,'Wisata canonical journal lost records');
+ if(wisataE6)await verifyJournalPreserved(null,wisataJournalBefore,wisataPrefix);
+ else assert.ok((await wisataJournal()).count>=wisataJournalBefore.count,'Wisata canonical journal lost records');
 }
 async function assertHealth(base){
  assert.equal((await probe(base,'/api/v1/health')).status,200);
@@ -528,23 +567,29 @@ async function execute(){
  stage='verify-closed-baselines';
  for(const [i,s] of specs.entries()){
   const dbName=s.name+'-demo-db';
+  closedCheck={provider:s.name,check:'staging-d1-binding'};
   const matches=(await cf('/d1/database?name='+encodeURIComponent(dbName))).filter(item=>item.name===dbName);
   assert.ok(matches.length===1&&/^[a-f0-9-]{36}$/.test(matches[0].uuid)&&!deny.has(matches[0].uuid));
   s.db=matches[0].uuid;
+  closedCheck.check='closed-deployment-bindings-and-flags';
   Object.assign(s,await inspect(s,s.previous));
   assert.ok([reader,'BOOKING_EVENT_FEED_KEYS','INTEROP_LOG_READ_TOKEN'].every(name=>s.secretNames.includes(name)));
   verifyInactiveWindow(s.vars);
+  closedCheck.check='canonical-journal';
   s.beforeJournal=await workerJournal(s);
-  assert.equal(s.beforeJournal.count,i===0?100:33);
+  if(wisataE6)s.journalPrefix=await captureE6Journal(s,s.beforeJournal);
+  else assert.equal(s.beforeJournal.count,i===0?100:33);
   s.item={provider:s.name,baselineVersion:s.previous,journal:s.beforeJournal};evidence.providers.push(s.item);
  }
+ closedCheck=undefined;
  stage='verify-wisata-deployment-access';
  await alias(previous,sha);
  originalWisataEnv=await verifyProject();
  for(const key of ['ADDON_HOTEL_TOKEN','ADDON_TRANSPORT_TOKEN'])
   assert.ok(originalWisataEnv.some(row=>row.key===key&&['encrypted','sensitive','secret'].includes(row.type)));
  wisataJournalBefore=await wisataJournal();
- assert.equal(wisataJournalBefore.count,57);
+ if(wisataE6)wisataPrefix=await captureE6Journal(null,wisataJournalBefore);
+ if(!wisataE6)assert.equal(wisataJournalBefore.count,57);
  stage='verify-inbox-cursors-after-closure';
  await verifyInboxCursor();
  stage='stage-reviewed-wisata-files';
@@ -572,8 +617,8 @@ async function execute(){
   stage='wisata-e6';
   await runWisataE6();
   stage='verify-final-cursors-and-journal';
-  same(await wisataJournal(),wisataJournalBefore,'Wisata canonical journal changed during E6');
-  for(const spec of specs)same(await workerJournal(spec),spec.beforeJournal,'Worker canonical journal changed during E6');
+  evidence.journalPreservation={wisata:await verifyJournalPreserved(null,wisataJournalBefore,wisataPrefix)};
+  for(const spec of specs)evidence.journalPreservation[spec.name]=await verifyJournalPreserved(spec,spec.beforeJournal,spec.journalPrefix);
   await verifyInboxCursor();
   return;
  }
@@ -594,6 +639,7 @@ try{await execute();passed=true;}
 catch(error){
  evidence.failedStage=stage;
  evidence.failureType=error?.name==='AssertionError'?'AssertionError':'Error';
+ if(closedCheck)evidence.closedCheck=closedCheck;
  if(vercelCheck)evidence.vercelDiagnostic=vercelCheck;
 }finally{
  const restoreTargets=[
