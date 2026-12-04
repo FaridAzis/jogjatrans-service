@@ -30,6 +30,8 @@ Workflow refresh fixture dan enam cursor memakai SQL SELECT dan approval `intero
 
 [Run audit 47291851961](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47291851961) melewati review pemilik dan pemeriksaan artefak. [Artefak 15820437485](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47291851961/artifacts/15820437485) mencatat HTTP 401 ketika SQL SELECT fixture Wisata mengakses Turso melalui `TURSO_STAGING_AUTH_TOKEN`. Empat arah inbox D1 bisa dibaca. `STY>WIS` dan `TRN>WIS` gagal dibaca sehingga perbandingan enam cursor berhenti sebelum pemeriksaan kesamaan. Tidak ada bukti cursor berubah. Pulihkan hanya token baca database `jogjawisata-interop-staging` pada environment CI dan verifikasi enam arah sebelum transaksi. Akses Vercel langsung tetap diperiksa terpisah oleh gate mutasi.
 
+[Audit lanjutan 47301186105](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47301186105) memverifikasi akses Turso yang diperbarui. [Artefak fixture dan inbox 15824532754](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47301186105/artifacts/15824532754) mencatat fixture ketiga provider terbaca dan enam cursor sama persis dengan baseline. Wisata #66 terisolasi dengan kuota 1 dan konflik 0. `mutationEligible=false` tetap berlaku karena approval hanya untuk read-only. [Artefak Vercel 15825026855](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47301186105/artifacts/15825026855) mencatat kelima endpoint masih HTTP 403. Gate E1 tetap menahan approval transaksi sampai akses Wisata dari CI terverifikasi.
+
 ## E6 pada kandidat staging saat ini
 
 | Provider | Bukti tersedia | Kebutuhan untuk eksekusi staging |
