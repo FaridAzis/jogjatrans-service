@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {appendFileSync,readFileSync,writeFileSync} from 'node:fs';
-import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
+import {approvedFixtures,catalogResource} from './pm030-catalog-event-readonly.mjs';
 import {closedStaging,compareInboxBaseline} from './pm030-postrotation-baseline.mjs';
 const providers={STY:'hotel',TRN:'transport',WIS:'wisata'};
 const receiverByName={STY:'jogjastay-interop-02',TRN:'jogjatrans-interop-02'};
@@ -43,10 +43,13 @@ async function request(url,token,body) {
  const r=await fetch(url,{method:body?'POST':'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),headers:{
   Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})
  },...(body?{body:JSON.stringify(body)}:{})});
- assert.ok(r.ok,'Observer request failed');
+ if(!r.ok){
+  await r.body?.cancel();
+  throw Object.assign(new Error('Observer request failed'),{httpStatus:r.status});
+ }
  return r.json();
 }
-async function d1Reader(code) {
+async function d1Reader(code,expectedVersion) {
  const {CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:token}=process.env;
  assert.ok(account&&token);
  const worker=receiverByName[code],name=worker+'-demo-db';
@@ -64,7 +67,8 @@ async function d1Reader(code) {
  const active=[...(deployments.deployments??deployments)]
   .sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
  assert.ok(active?.length===1&&active[0].percentage===100);
- if(process.env.PM030_PIN_POSTROTATION_BASELINE==='true')assert.equal(active[0].version_id,closedStaging[code]);
+ const versionPin=expectedVersion??(process.env.PM030_PIN_POSTROTATION_BASELINE==='true'?closedStaging[code]:null);
+ if(versionPin)assert.equal(active[0].version_id,versionPin);
  const version=await cf(script+'/versions/'+active[0].version_id);
  assert.equal(version.id,active[0].version_id);
  const bindings=version.resources?.bindings;
@@ -107,20 +111,21 @@ export async function collectBookingRows(startUtc,end){
  assert.ok(iso(startUtc)&&Number.isFinite(end)&&Date.parse(startUtc)<=Date.now()&&end>=Date.now());
 
  const ticks=await Promise.all(Object.keys(providers).map(async to=>{
-  const reader=await (to==='WIS'?wisataReader():d1Reader(to)).catch(()=>null);
+  const reader=to==='WIS'?wisataReader():d1Reader(to);
   return Promise.all(Object.entries(providers).filter(([from])=>from!==to).map(async([from,peer])=>{
    try{
-    assert.ok(reader);
-    const latest=await reader(sqlCursor,[peer,cutoff]);
+    const read=await reader;
+    const latest=await read(sqlCursor,[peer,cutoff]);
     assert.ok(latest.length===1);
-    const events=await reader(sqlEvents,[peer,cutoff,startUtc]);
+    const events=await read(sqlEvents,[peer,cutoff,startUtc]);
     const observedAt=new Date().toISOString();
     if(Date.parse(observedAt)>end)return null;
     // The MAX is read first. A concurrent new receipt above it is sampled on the next tick.
     return projectReceiptRows(from,to,observedAt,latest[0].cursor,events.filter(e=>e.sequence<=latest[0].cursor),startUtc);
-   }catch{
+   }catch(error){
     const observedAt=new Date().toISOString();
-    return Date.parse(observedAt)<=end?{from,to,observedAt,ok:false,events:[]}:null;
+    const httpStatus=Number.isInteger(error?.httpStatus)?error.httpStatus:null;
+    return Date.parse(observedAt)<=end?{from,to,observedAt,ok:false,events:[],failure:{storage:to==='WIS'?'TURSO':'D1',httpStatus}}:null;
    }
   }));
  }));
@@ -137,11 +142,12 @@ export async function verifyWisataRecoveryQueue(id){
  return own[0];
 }
 
-export async function readWorkerRecovery(code,id){
+export async function readWorkerRecovery(code,id,expectedVersion){
  assert.equal(process.env.PM030_E6_RECOVERY_READ_APPROVED,'true');
  assert.ok(['STY','TRN'].includes(code));
  assert.match(id,code==='STY'?/^HB-[A-F0-9]{16}$/:/^RT-[A-F0-9]{10}$/);
- const read=await d1Reader(code);
+ assert.match(expectedVersion,/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i,'Pin the reviewed temporary Worker version');
+ const read=await d1Reader(code,expectedVersion);
  const [own,other]=await Promise.all([
   read(code==='STY'?stayRecoverySql:transRecoverySql,[id]),
   read(code==='STY'?otherStayRecoverySql:otherTransRecoverySql,[id]),
@@ -197,14 +203,16 @@ async function bookingBaseline(file,prior){
  writeFileSync(file,JSON.stringify({scope,observedAt:new Date().toISOString(),rows},null,2)+'\n',{mode:0o600});
  logBookingRows(rows,scope);
  if(prior){
+  if(rows.length!==6||rows.some(row=>!row.ok))return;
   const cursors=compareInboxBaseline(JSON.parse(readFileSync(prior,'utf8')),{scope,rows});
   console.log(JSON.stringify({result:'PASS_SIX_INBOX_CURSORS',cursors}));
  }
 }
 
 function logBookingRows(rows,scope){
- console.log(JSON.stringify({scope,observed:rows.length,failed:rows.filter(r=>!r.ok).length}));
- if(rows.length!==6||rows.some(r=>!r.ok))process.exitCode=1;
+ const failures=rows.filter(row=>!row.ok).map(({from,to,failure})=>({from,to,...failure}));
+ console.log(JSON.stringify({scope,observed:rows.length,failed:failures.length,...(failures.length?{failures}:{})}));
+ if(rows.length!==6||failures.length)process.exitCode=1;
 }
 
 const catalogTypes=new Set(['catalog.created','catalog.changed','catalog.deleted']);
@@ -300,8 +308,6 @@ async function catalogBaseline(file){
  console.log(JSON.stringify({complete:report.complete,directions:directions.map(({from,to,result})=>({from,to,result}))}));
  if(!report.complete)process.exitCode=1;
 }
-
-const catalogResource={STY:'R0802',TRN:'SCOOPY',WIS:'66'};
 
 export async function prepareCatalogFixtureManifest(approval,read,now=Date.now()){
  const {startUtc,endUtc,scope,after}=approval;

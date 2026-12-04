@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
-import {prepareCatalogFixtureManifest} from './pm030-sync-inbox-observer.mjs';
+import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
+import {collectBookingRows,prepareCatalogFixtureManifest,readWorkerRecovery} from './pm030-sync-inbox-observer.mjs';
 
 test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental refund',async()=>{
  const id='RT-01ABCDEF23',date='2027-02-27',endDate='2027-02-28',token='synthetic-lookup-token-only';
@@ -69,4 +70,38 @@ test('independence execution restores isolation even when the native booking dri
   },
  }),/controlled fixture error/);
  assert.deepEqual(visits,['/rooms?checkIn=2027-02-27&checkOut=2027-02-28','restore-TRN']);
+});
+
+test('booking observer preserves sanitized Wisata 401 evidence for both inbound directions',async t=>{
+ const keys=['PM030_INBOX_MONITOR_APPROVED','TURSO_STAGING_AUTH_TOKEN','CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN'];
+ const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ t.after(()=>{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
+ process.env.PM030_INBOX_MONITOR_APPROVED='true';
+ process.env.TURSO_STAGING_AUTH_TOKEN='synthetic-test-credential';
+ delete process.env.CLOUDFLARE_ACCOUNT_ID;
+ delete process.env.CLOUDFLARE_API_TOKEN;
+ t.mock.method(globalThis,'fetch',async()=>new Response('private response body',{status:401}));
+ const now=Date.now();
+ const rows=await collectBookingRows(new Date(now-1000).toISOString(),now+30000);
+ assert.equal(rows.length,6);
+ assert.deepEqual(rows.filter(row=>row.to==='WIS').map(({from,ok,failure})=>({from,ok,failure})),[
+  {from:'STY',ok:false,failure:{storage:'TURSO',httpStatus:401}},
+  {from:'TRN',ok:false,failure:{storage:'TURSO',httpStatus:401}},
+ ]);
+ assert.doesNotMatch(JSON.stringify(rows),/private response body|synthetic-test-credential/);
+});
+
+test('catalog evidence rejects a syntactically valid resource outside the approved fixture set',async()=>{
+ const start=Date.parse('2026-12-04T03:00:00Z'),end=start+7200000;
+ const approval={scope:'INTERNAL_CATALOG_SYNTHETIC_HTTPS',startUtc:new Date(start).toISOString(),endUtc:new Date(end).toISOString(),after:{STY:0,TRN:0,WIS:0}};
+ const manifest=await prepareCatalogFixtureManifest(approval,async(_code,resourceId)=>[{resourceId,sequence:1,type:'catalog.changed',committedAt:new Date(start+1000).toISOString()}],start+2000);
+ manifest.fixtures.WIS.resourceId='67';
+ assert.throws(()=>approvedFixtures(manifest,start,end),/Unexpected catalog fixture for WIS/);
+});
+
+test('E6 worker recovery requires a pinned version before accessing D1',async t=>{
+ const original=process.env.PM030_E6_RECOVERY_READ_APPROVED;
+ process.env.PM030_E6_RECOVERY_READ_APPROVED='true';
+ t.after(()=>{if(original===undefined)delete process.env.PM030_E6_RECOVERY_READ_APPROVED;else process.env.PM030_E6_RECOVERY_READ_APPROVED=original;});
+ await assert.rejects(readWorkerRecovery('TRN','RT-01ABCDEF23','unreviewed'),/Pin the reviewed temporary Worker version/);
 });

@@ -28,6 +28,8 @@ Runner E1 menyusun konfigurasi Worker dari binding versi aktif yang dipin dan me
 
 Workflow refresh fixture dan enam cursor memakai SQL SELECT dan approval `interop-staging`. Ia menggunakan bukti operator Wisata yang dipin untuk identitas alias; otorisasi mutasi tetap memerlukan pemeriksaan Vercel langsung di CI. Evidence gate E1 membaca ulang kepemilikan fixture tepat sebelum transaksi dan membandingkan enam cursor terhadap artefak historis yang dipin. E1 belum diantrekan kembali selama kredensial CI masih menghasilkan HTTP 403.
 
+[Run audit 47291851961](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47291851961) melewati review pemilik dan pemeriksaan artefak. [Artefak 15820437485](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47291851961/artifacts/15820437485) mencatat HTTP 401 ketika SQL SELECT fixture Wisata mengakses Turso melalui `TURSO_STAGING_AUTH_TOKEN`. Empat arah inbox D1 bisa dibaca. `STY>WIS` dan `TRN>WIS` gagal dibaca sehingga perbandingan enam cursor berhenti sebelum pemeriksaan kesamaan. Tidak ada bukti cursor berubah. Pulihkan hanya token baca database `jogjawisata-interop-staging` pada environment CI dan verifikasi enam arah sebelum transaksi. Akses Vercel langsung tetap diperiksa terpisah oleh gate mutasi.
+
 ## E6 pada kandidat staging saat ini
 
 | Provider | Bukti tersedia | Kebutuhan untuk eksekusi staging |

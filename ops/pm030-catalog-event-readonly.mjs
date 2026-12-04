@@ -10,6 +10,7 @@ const directions=Object.keys(providers).flatMap(sender=>Object.keys(providers).f
 const types=new Set(['catalog.created','catalog.changed','catalog.deleted']);
 const path='/api/v1/interop/catalog-events';
 const pageSize=2;
+export const catalogResource=Object.freeze({STY:'R0802',TRN:'SCOOPY',WIS:'66'});
 
 export function validatePage(page,provider,after) {
   assert.ok(Array.isArray(page?.events)&&page.events.length<=pageSize&&typeof page.hasMore==='boolean');
@@ -36,7 +37,7 @@ export function approvedFixtures(record,start,end){
     assert.ok(Number.isSafeInteger(fixture.after)&&fixture.after>=0);
     assert.ok(Number.isSafeInteger(fixture.sequence)&&fixture.sequence>fixture.after);
     assert.equal(fixture.eventId,providers[sender].name+':catalog:'+fixture.sequence);
-    assert.match(fixture.resourceId,/^[A-Za-z0-9_.:-]{1,160}$/);
+    assert.equal(fixture.resourceId,catalogResource[sender],'Unexpected catalog fixture for '+sender);
     assert.ok(types.has(fixture.type));
     assert.ok(Date.parse(fixture.occurredAt)>=start&&Date.parse(fixture.occurredAt)<end);
   }
