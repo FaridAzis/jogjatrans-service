@@ -148,7 +148,7 @@ function client(host,end){
 }
 
 async function checkout({send,path,payload,read,cancel,assertHeld,primary,quotes,provider,id,evidence,beforePayment,settle=async view=>view}){
-  beforePayment();
+  await beforePayment(id);
   const paid=await settle(await send(path,payload),()=>send(path,payload));
   const proof=assertPayment(paid,provider,id,primary,quotes);
   await assertHeld();
@@ -411,7 +411,10 @@ async function main(){
     assert.ok(ready.ready&&ready.durableStorage&&ready.simulation);
     const name='PM030-'+provider+'-'+scenario+'-'+run+(e6?'':'-'+randomBytes(4).toString('hex'));
     const context={stay,wisata,date,nextDate,identity:{name,email:name.toLowerCase()+'@example.test'},evidence:report,
-      beforePayment:()=>assert.ok(end-Date.now()>=(e6?15:10)*60000,'Insufficient time for recovery and cancellation'),
+      beforePayment:async id=>{
+        if(e6)await verifyWisataRecoveryQueue(id,{beforeCheckout:true});
+        assert.ok(end-Date.now()>=(e6?15:10)*60000,'Insufficient time for recovery and cancellation');
+      },
       ...(e6?{recovery:(initial,read,id)=>observeWisataRecovery(initial,read,()=>verifyWisataRecoveryQueue(id),
         deadline=>Date.now()<Math.min(deadline,end-5*60000))}:{})};
     report.result='STARTED';

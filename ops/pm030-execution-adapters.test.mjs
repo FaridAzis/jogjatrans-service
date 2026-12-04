@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {runTransE6} from './pm030-trans-e6-staging.mjs';
 import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
-import {collectBookingRows,prepareCatalogFixtureManifest,readWorkerRecovery} from './pm030-sync-inbox-observer.mjs';
+import {collectBookingRows,prepareCatalogFixtureManifest,readWorkerRecovery,verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 
 test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental refund',async()=>{
  const id='RT-01ABCDEF23',date='2027-02-27',endDate='2027-02-28',token='synthetic-lookup-token-only';
@@ -133,4 +133,26 @@ test('Trans E6 pre-check rejects unrelated recovery work before paying',async t=
  await readWorkerRecovery('TRN','RT-01ABCDEF23',version,{beforeCheckout:true});
  unrelated=1;
  await assert.rejects(readWorkerRecovery('TRN','RT-01ABCDEF23',version,{beforeCheckout:true}),/Another staging recovery job exists/);
+});
+
+test('Wisata E6 admits an empty recovery queue before checkout and rejects other pending work',async t=>{
+ const keys=['PM030_WISATA_E6_CRON_APPROVED','TURSO_STAGING_AUTH_TOKEN'];
+ const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ t.after(()=>{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
+ process.env.PM030_WISATA_E6_CRON_APPROVED='true';
+ process.env.TURSO_STAGING_AUTH_TOKEN='synthetic-token';
+ let unrelated=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  assert.equal(new URL(url).pathname,'/v2/pipeline');
+  const [query,close]=JSON.parse(options.body).requests;
+  assert.equal(close.type,'close');
+  assert.match(query.stmt.sql,/^SELECT /);
+  const aggregate=query.stmt.sql.includes('COUNT(*)');
+  const result={affected_row_count:0,cols:aggregate?[{name:'n'}]:[],
+   rows:aggregate?[[{type:'integer',value:String(unrelated)}]]:[]};
+  return Response.json({baton:null,results:[{type:'ok',response:{result}},{type:'ok'}]});
+ });
+ await verifyWisataRecoveryQueue('WJ-ABCDEFGH',{beforeCheckout:true});
+ unrelated=1;
+ await assert.rejects(verifyWisataRecoveryQueue('WJ-ABCDEFGH',{beforeCheckout:true}),/Another staging recovery job exists/);
 });

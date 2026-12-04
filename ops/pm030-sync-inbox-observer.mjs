@@ -132,13 +132,13 @@ export async function collectBookingRows(startUtc,end){
  return ticks.flat().filter(Boolean);
 }
 
-export async function verifyWisataRecoveryQueue(id){
+export async function verifyWisataRecoveryQueue(id,{beforeCheckout=false}={}){
  assert.equal(process.env.PM030_WISATA_E6_CRON_APPROVED,'true');
  assert.match(id,/^WJ-[A-Z0-9]{8}$/);
  const read=await wisataReader();
  const [own,other]=await Promise.all([read(wisataRecoverySql,[id]),read(otherWisataRecoverySql,[id])]);
- assert.equal(own.length,1);
  assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
+ assert.equal(own.length,beforeCheckout?0:1);
  return own[0];
 }
 
