@@ -82,3 +82,14 @@ jobs:
             pm030-fixture-ownership.json
             pm030-postrotation-inbox.json
           if-no-files-found: warn
+      - name: Diagnose Vercel CI access independently of the database audit
+        if: ${{ !cancelled() && steps.owner-review.outcome == 'success' }}
+        env:
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: node ops/pm030-vercel-ci-readonly.mjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.owner-review.outcome == 'success' }}
+        with:
+          name: pm030-vercel-ci-readonly
+          path: pm030-vercel-ci-readonly.json
+          if-no-files-found: error
