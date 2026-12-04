@@ -1,0 +1,55 @@
+name: PM030 Vercel access isolation
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths: ['.github/workflows/pm030-vercel-access-isolation.yml']
+permissions:
+  contents: read
+concurrency:
+  group: interop-02-staging
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    environment: interop-staging
+    timeout-minutes: 5
+    steps:
+      - name: Probe exact staging resource permissions without mutations
+        env:
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const token=process.env.VERCEL_STAGING_TOKEN;
+          const team='team_g40r9bEhsqcHxL9YzC0pyesl';
+          const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp';
+          const deployment='dpl_qWpsDn9wgC9GYCaMb1wyVBmZenDZ';
+          const checks=[
+            ['project','/v9/projects/'+project],
+            ['deployment-id','/v13/deployments/'+deployment],
+            ['deployment-alias','/v13/deployments/jogjawisata-interop-staging.vercel.app'],
+            ['domains','/v9/projects/'+project+'/domains'],
+            ['env-metadata','/v10/projects/'+project+'/env?decrypt=false']
+          ];
+          const results=[];
+          for(const [check,path] of checks){
+            if(!token){results.push({check,status:'MISSING_SECRET'});continue;}
+            try{
+              const url=new URL(path,'https://api.vercel.com');
+              url.searchParams.set('teamId',team);
+              const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+token,Accept:'application/json'}});
+              results.push({check,status:r.status,requestId:r.headers.get('x-vercel-id')??null});
+              await r.body?.cancel();
+            }catch{results.push({check,status:'NETWORK_ERROR'});}
+          }
+          const evidence={scope:'STAGING_VERCEL_READ_ONLY_PERMISSION_MATRIX',results,production:'NO_GO'};
+          fs.writeFileSync('pm030-vercel-permissions.json',JSON.stringify(evidence,null,2));
+          console.log(JSON.stringify(evidence));
+          if(results.some(x=>x.status!==200))process.exitCode=1;
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-vercel-permissions
+          path: pm030-vercel-permissions.json
+          if-no-files-found: error
