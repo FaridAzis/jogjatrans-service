@@ -1,0 +1,41 @@
+name: PM030 Phase 11 Trans form QA (isolated fixtures)
+on:
+  push:
+    branches: [ops/pm030-phase11-form-qa-20261205]
+    paths: ['.github/workflows/pm030-phase11-form-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pm030-phase11-qa-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  chromium-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated Chromium browser only
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Form validation, stale price, stock, add-on selection (all API writes mocked)
+        run: BASE_URL=http://127.0.0.1:8789 node tests/addons-browser-smoke.mjs
+      - name: Direct add-on and origin checkout/recovery (fixtures only)
+        run: |
+          node tests/direct-addon-browser-smoke.mjs
+          LOCAL_QA_ORIGIN_UI=true node tests/direct-addon-browser-smoke.mjs
+      - name: Record immutable source
+        run: git rev-parse HEAD
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: trans-form-qa-failures
+          path: |
+            addons-browser-failure.png
+            direct-addon-browser-failure.png
+          if-no-files-found: ignore
