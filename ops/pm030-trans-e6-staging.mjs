@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {observeScheduledRecovery} from './pm030-staging-e1.mjs';
+import {readWorkerRecovery} from './pm030-sync-inbox-observer.mjs';
 
 // The protected rollout owns booking creation, deployment and cleanup of any
 // unpaid fixture. This lifecycle only settles the approved, pre-armed booking.
-export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,
- readRecovery,beforeDeadline,evidence}) {
+export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,runtimeVersion,
+ readRecovery=id=>readWorkerRecovery('TRN',id,runtimeVersion),beforeDeadline,evidence}) {
  const {id,date,endDate,vehicleId,roomStock,rentalStock,ticketStock}=fixture;
  assert.match(id,/^RT-[A-F0-9]{10}$/);
  assert.match(run,/^\d{1,20}$/);
@@ -56,6 +57,11 @@ export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,
  Object.assign(evidence,{bookingId:id,correlationId:reference.slice(4),result:'STARTED'});
  try{
   assert.ok(beforeDeadline(Number.MAX_SAFE_INTEGER),'Insufficient time to settle the synthetic rental');
+  if(runtimeVersion){
+   // Check the temporary Worker, its D1 binding and the empty recovery queue
+   // before generating a paid booking. The owned recovery row is added later.
+   await readWorkerRecovery('TRN',id,runtimeVersion,{beforeCheckout:true});
+  }
   const initial=await checkout();
   assert.equal(initial.status,'UNKNOWN');
   assert.equal(initial.order?.paymentReference,reference);

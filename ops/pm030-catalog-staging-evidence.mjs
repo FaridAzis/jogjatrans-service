@@ -23,6 +23,7 @@ export function verifyCatalogStaging(manifest,https,first,replay){
   assert.equal(direct?.result,'PASS_AUTHENTICATED_FEED_READ');
   assert.equal(direct.fixture?.eventId,fixture.eventId);
   assert.equal(direct.fixture.sequence,fixture.sequence);
+  assert.equal(Date.parse(direct.fixture.occurredAt),Date.parse(fixture.occurredAt));
   for(const key of ['invalid-cursor','authenticated-schema','replay-consistent-prefix','next-page-monotonic','exact-approved-catalog-fixture','exact-approved-fixture-replay'])
    assert.ok(direct.checks.some(check=>check.key===key&&check.pass===true));
   const initial=first.directions.find(row=>row.from===from&&row.to===to);

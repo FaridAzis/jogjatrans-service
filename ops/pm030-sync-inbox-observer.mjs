@@ -142,7 +142,7 @@ export async function verifyWisataRecoveryQueue(id){
  return own[0];
 }
 
-export async function readWorkerRecovery(code,id,expectedVersion){
+export async function readWorkerRecovery(code,id,expectedVersion,{beforeCheckout=false}={}){
  assert.equal(process.env.PM030_E6_RECOVERY_READ_APPROVED,'true');
  assert.ok(['STY','TRN'].includes(code));
  assert.match(id,code==='STY'?/^HB-[A-F0-9]{16}$/:/^RT-[A-F0-9]{10}$/);
@@ -152,8 +152,8 @@ export async function readWorkerRecovery(code,id,expectedVersion){
   read(code==='STY'?stayRecoverySql:transRecoverySql,[id]),
   read(code==='STY'?otherStayRecoverySql:otherTransRecoverySql,[id]),
  ]);
- assert.equal(own.length,1);
  assert.equal(other[0]?.n,0,'Another staging recovery job exists; leave scheduler untouched');
+ assert.equal(own.length,beforeCheckout?0:1);
  return own[0];
 }
 

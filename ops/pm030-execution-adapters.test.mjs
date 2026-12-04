@@ -105,3 +105,32 @@ test('E6 worker recovery requires a pinned version before accessing D1',async t=
  t.after(()=>{if(original===undefined)delete process.env.PM030_E6_RECOVERY_READ_APPROVED;else process.env.PM030_E6_RECOVERY_READ_APPROVED=original;});
  await assert.rejects(readWorkerRecovery('TRN','RT-01ABCDEF23','unreviewed'),/Pin the reviewed temporary Worker version/);
 });
+
+test('Trans E6 pre-check rejects unrelated recovery work before paying',async t=>{
+ const keys=['PM030_E6_RECOVERY_READ_APPROVED','CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN'];
+ const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ t.after(()=>{for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}});
+ process.env.PM030_E6_RECOVERY_READ_APPROVED='true';
+ process.env.CLOUDFLARE_ACCOUNT_ID='synthetic-account';
+ process.env.CLOUDFLARE_API_TOKEN='synthetic-token';
+ const version='12345678-1234-1234-1234-1234567890ab',db='87654321-4321-4321-4321-ba0987654321';
+ const active=[{versions:[{version_id:version,percentage:100}]}];
+ let unrelated=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  const path=new URL(url).pathname;
+  let result;
+  if(path.endsWith('/d1/database'))result=[{uuid:db,name:'jogjatrans-interop-02-demo-db'}];
+  else if(path.endsWith('/deployments'))result=active;
+  else if(path.endsWith('/versions/'+version))result={id:version,resources:{bindings:[{type:'d1',name:'DB',id:db},{type:'plain_text',name:'BOOKING_EVENT_SCOPE',text:'staging'}]}};
+  else{
+   assert.ok(path.endsWith('/'+db+'/query'));
+   const {sql}=JSON.parse(options.body);
+   assert.match(sql,/^SELECT /);
+   result=[{success:true,results:sql.includes('COUNT(*)')?[{n:unrelated}]:[]}];
+  }
+  return Response.json({success:true,result});
+ });
+ await readWorkerRecovery('TRN','RT-01ABCDEF23',version,{beforeCheckout:true});
+ unrelated=1;
+ await assert.rejects(readWorkerRecovery('TRN','RT-01ABCDEF23',version,{beforeCheckout:true}),/Another staging recovery job exists/);
+});
