@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {runTransE6} from './pm030-trans-e6-staging.mjs';
+import {runTransE6, waitForTransPartnerRuntime} from './pm030-trans-e6-staging.mjs';
 import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
 import {wisataRecoveryState} from './pm030-wisata-e6-cron.mjs';
 import {runE6Phase} from './pm030-e6-phase.mjs';
 import {verifyE6Staging} from './pm030-verify-e6-staging.mjs';
 import {approvedFixtures} from './pm030-catalog-event-readonly.mjs';
 import {collectBookingRows,prepareCatalogFixtureManifest,readWorkerRecovery,verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
+
+test('Trans E6 waits for both runtime partner configurations and rejects the wrong checkout gate',async()=>{
+ const report={};
+ let reads=0;
+ let pauses=0;
+ await waitForTransPartnerRuntime({read:async()=>++reads===1?{}:{directBookingProviders:['hotel','wisata']},
+  pause:async()=>{pauses++;},report});
+ assert.deepEqual(report.runtimePartnerConfiguration,{hotel:true,wisata:true,originCheckout:false});
+ assert.equal(reads,2);
+ assert.equal(pauses,1);
+ await assert.rejects(waitForTransPartnerRuntime({read:async()=>({directBookingProviders:['hotel','wisata']}),
+  pause:async()=>{},report,requiresCheckout:true}),/did not match the approved phase/);
+});
 
 test('Trans E6 lifecycle keeps one payment and verifies the 90 percent rental refund',async()=>{
  const id='RT-01ABCDEF23',date='2027-02-27',endDate='2027-02-28',token='synthetic-lookup-token-only';

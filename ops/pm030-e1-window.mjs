@@ -13,7 +13,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {runWisata,client as stagingClient,observeWisataRecovery} from './pm030-staging-e1.mjs';
 import {verifyWisataRecoveryQueue} from './pm030-sync-inbox-observer.mjs';
 import {wisataRecoveryState} from './pm030-wisata-e6-cron.mjs';
-import {runTransE6} from './pm030-trans-e6-staging.mjs';
+import {runTransE6, waitForTransPartnerRuntime} from './pm030-trans-e6-staging.mjs';
 import {verifyE6Staging} from './pm030-verify-e6-staging.mjs';
 import {runE6Phase} from './pm030-e6-phase.mjs';
 const wisataE6=process.argv[2]==='--e6';
@@ -489,11 +489,14 @@ async function checkTransPartnerAccess(s,trans,report){
  const version=await stageWorker(s);
  report.lastCheck='trans-peer-version-activation';
  await activateWorker(s,version);
+ const path='/rentals/bookings/'+id;
+ const headers={'X-Booking-Token':owned.token};
+ report.lastCheck='trans-peer-runtime-configuration';
+ await waitForTransPartnerRuntime({read:()=>trans(path,{headers}),pause:sleep,report});
  report.capabilities={};
  for(const provider of ['hotel','wisata']){
   report.lastCheck=provider+'-capabilities-before-fixture';
-  const result=await trans('/rentals/bookings/'+id+'/options',{method:'POST',body:{provider,directAction:'capabilities'},
-   headers:{'X-Booking-Token':owned.token}});
+  const result=await trans(path+'/options',{method:'POST',body:{provider,directAction:'capabilities'},headers});
   assert.equal(result.ready,true);
   report.capabilities[provider]=200;
  }
@@ -552,6 +555,9 @@ async function runRentalE6(report){
   report.bookingId=record.id;
   const version=await armWorker(s,record.id);
   report.runtimeVersion=version;
+  report.lastCheck='trans-fixture-runtime-configuration';
+  await waitForTransPartnerRuntime({read:()=>trans('/rentals/bookings/'+record.id,{headers:{'X-Booking-Token':booking.accessToken}}),
+   pause:sleep,report,requiresCheckout:true});
   const runTransRequest=(path,options)=>{
   if(path.endsWith('/origin-checkout')&&options?.method==='POST')report.checkoutStarted=checkoutStarted=true;
    return trans(path,options);
@@ -623,12 +629,17 @@ async function revertE6Phase(){
  return {restored:true,providers,journals,cursors:evidence.inboxCursors};
 }
 async function readPreviousTransOfferEvidence(){
- const result=await cf('/d1/database/'+specs[1].db+'/query','POST',{sql:`SELECT operation,http_status AS status,error_code AS code,COUNT(*) AS n
+ const windows=[['2026-12-04T11:46:30Z','2026-12-04T11:47:38Z'],['2026-12-04T14:16:16Z','2026-12-04T14:18:44Z']];
+ const reports=[];
+ for(const params of windows){
+  const result=await cf('/d1/database/'+specs[1].db+'/query','POST',{sql:`SELECT operation,http_status AS status,error_code AS code,COUNT(*) AS n
   FROM interop_log WHERE direction='outbound' AND target='hotel' AND operation IN ('CAPABILITIES','OFFERS')
   AND julianday(created_at)>=julianday(?) AND julianday(created_at)<=julianday(?) GROUP BY operation,http_status,error_code`,
-  params:['2026-12-04T11:46:30Z','2026-12-04T11:47:38Z']});
- assert.ok(result.length===1&&result[0].success!==false&&Array.isArray(result[0].results));
- return result[0].results;
+   params});
+  assert.ok(result.length===1&&result[0].success!==false&&Array.isArray(result[0].results));
+  reports.push({window:params,observations:result[0].results});
+ }
+ return reports;
 }
 function retainWisataE6(){
  const prior=JSON.parse(readFileSync('verified-wisata-e6/pm030-e6-window.json','utf8'));

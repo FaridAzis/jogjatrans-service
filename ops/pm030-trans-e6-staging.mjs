@@ -5,6 +5,23 @@ import {withE6WorkerSchedule} from './pm030-e6-worker-scheduler.mjs';
 
 // The protected rollout owns booking creation, deployment and cleanup of any
 // unpaid fixture. This lifecycle only settles the approved, pre-armed booking.
+// Use the owner-scoped GET to confirm the live Worker sees both partner configurations.
+export async function waitForTransPartnerRuntime({read,pause,report,requiresCheckout=false}){
+ for(let attempt=0;attempt<6;attempt++){
+  const booking=await read();
+  const providers=booking.directBookingProviders;
+  report.runtimePartnerConfiguration={
+   hotel:Array.isArray(providers)&&providers.includes('hotel'),
+   wisata:Array.isArray(providers)&&providers.includes('wisata'),
+   originCheckout:booking.originCheckout===true,
+  };
+  const {hotel,wisata,originCheckout}=report.runtimePartnerConfiguration;
+  if(hotel&&wisata&&originCheckout===requiresCheckout)return;
+  if(attempt<5)await pause(2000);
+ }
+ throw new Error('Trans live runtime partner configuration did not match the approved phase');
+}
+
 export async function runTransE6({trans,stay,wisata,fixture,bookingToken,run,runtimeVersion,deadline,
  readRecovery=id=>readWorkerRecovery('TRN',id,runtimeVersion),beforeDeadline,evidence}) {
  evidence.lastCheck='fixture';
