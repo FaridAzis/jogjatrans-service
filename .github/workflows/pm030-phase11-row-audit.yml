@@ -4,6 +4,7 @@ on:
     branches: [ops/stage-contract-02-final]
     paths:
       - .github/workflows/pm030-phase11-row-audit.yml
+      - ops/pm030-phase11-row-integrity.py
   workflow_dispatch:
 permissions:
   contents: read
