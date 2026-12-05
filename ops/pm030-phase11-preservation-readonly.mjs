@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 // Reader time windows are observed separately; they must not prevent read-only stock/cursor preservation checks.
 // Exact post-reinstallation serving versions; older fixture inventory pins are not reused.
 const closedStaging=Object.freeze({STY:'b8671e98-de2d-4891-a756-fff4341cd3a8',TRN:'75ccba6a-f278-4e3b-9b8a-a8290423eb21',WIS:'dpl_2YRQXAbg7J2orfGvAWjTvXVgT7wX'});
 
+const startEpoch='1796478300', endEpoch='1796481900';
+function auditTarget(){
+ try{
+  const t=JSON.parse(readFileSync(new URL('./pm030-phase11-preservation-target.json',import.meta.url),'utf8'));
+  assert.ok(t.mode==='on'||t.mode==='closed','Invalid mode');
+  assert.deepEqual(Object.keys(t.versions).sort(),['STY','TRN','WIS']);
+  for(const who of ['STY','TRN'])assert.match(t.versions[who],/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);
+  assert.match(t.versions.WIS,/^dpl_[A-Za-z0-9]+$/);
+  return t;
+ }catch(error){
+  if(error.code==='ENOENT')return {mode:'closed',versions:closedStaging};
+  throw error;
+ }
+}
+const target=auditTarget(), onMode=target.mode==='on', pins=target.versions;
 const workers=[
- {name:'jogjastay-interop-02',version:closedStaging.STY,sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',service:'TRANSPORT_SERVICE',peer:'jogjatrans-interop-02'},
- {name:'jogjatrans-interop-02',version:closedStaging.TRN,sha:'fb5fb5aceec586a171aba58b93593d859d28d231',service:'HOTEL_SERVICE',peer:'jogjastay-interop-02'},
+ {name:'jogjastay-interop-02',version:pins.STY,sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',service:'TRANSPORT_SERVICE',peer:'jogjatrans-interop-02'},
+ {name:'jogjatrans-interop-02',version:pins.TRN,sha:'fb5fb5aceec586a171aba58b93593d859d28d231',service:'HOTEL_SERVICE',peer:'jogjastay-interop-02'},
 ];
 const project='prj_zmCIx1f1ETAUPvtOL85tamzOsvTp',team='team_g40r9bEhsqcHxL9YzC0pyesl',alias='jogjawisata-interop-staging.vercel.app';
 const turso='jogjawisata-interop-staging-prophetic-leo-tp5sp7.aws-ap-southeast-1.turso.io';
@@ -36,8 +51,8 @@ const evidence={
  scope:'PM030_PHASE11_POSTDEPLOY_PRESERVATION_READ_ONLY',
  readerWindows:{},workerGuards:{},
  baseline:{fixtureRun:47301186105,artifact:15824532754,utc:'2026-12-04T08:59:14Z',inventoryWindow:{start,end}},
- observedAt:new Date().toISOString(),versions:closedStaging,inventory:{},cursors:{},journals:{},vercelMetadata:{inRunner:'NOT_CHECKED',requiresExternalVerification:true},
- authorization:'NO_LIVE_GET_OR_CONFIG_OR_MUTATIONS',result:'PENDING'
+ observedAt:new Date().toISOString(),mode:target.mode,versions:pins,inventory:{},cursors:{},journals:{},vercelMetadata:{inRunner:'NOT_CHECKED',requiresExternalVerification:true},
+ authorization:onMode?'SCOPED_GET_ONLY_AND_SELECT_NO_CONFIG_OR_MUTATIONS':'NO_LIVE_GET_OR_CONFIG_OR_MUTATIONS',result:'PENDING'
 };
 let stage='protected-inputs',check='not-started';
 const env=process.env;
@@ -65,7 +80,7 @@ function inspectReaderWindow(config){
  else if(Math.floor(Date.now()/1000)>=Number(b))state='EXPIRED';
  else if(Math.floor(Date.now()/1000)<Number(a))state='FUTURE';
  else state='CURRENT_WINDOW';
- return {state,preConfigWindowReady:state==='FUTURE'};
+ return {state,preConfigWindowReady:state==='FUTURE',matchesApprovedWindow:a===startEpoch&&b===endEpoch};
 }
 async function workerIdentity(spec) {
  check='worker-deployment';
@@ -96,7 +111,10 @@ async function workerIdentity(spec) {
  // Reader epochs and closed safety flags are admission gates, not SELECT-storage identity checks.
  check='worker-closed-flags-observation';
  const observedFlags=Object.fromEntries(flags.map(key=>[key,value(key)??'UNSET']));
- const unsafeFlags=flags.filter(key=>!([undefined,'false'].includes(value(key))));
+ const unsafeFlags=flags.filter(key=>onMode
+  ? value(key)!==(key==='BOOKING_EVENT_CANONICAL_ENABLED'?'true':'false')
+  : !([undefined,'false'].includes(value(key))));
+ const windowMatches=!onMode||(evidence.readerWindows[spec.name].matchesApprovedWindow&&evidence.readerWindows[spec.name].state==='CURRENT_WINDOW');
  const refundPolicy=spec===workers[1]?value('INTEROP_CANCEL_REFUND_PERCENT'):null;
  check='worker-schedules-observation';
  const schedules=await cloudflare(path+'/schedules');
@@ -112,7 +130,8 @@ async function workerIdentity(spec) {
   scheduledJobs:scheduleRows.length,
   missingProtectedBindings:missingBindings,
   refundPolicyMatches:refundPolicy===null||refundPolicy==='90',
-  closed:unsafeFlags.length===0&&scheduleRows.length===0&&missingBindings.length===0&&(refundPolicy===null||refundPolicy==='90')
+  windowMatches,
+   safe:windowMatches&&unsafeFlags.length===0&&scheduleRows.length===0&&missingBindings.length===0&&(onMode&&spec===workers[1]?refundPolicy==='90':refundPolicy===null||refundPolicy==='90')
  };
  return db[0].uuid;
 }
@@ -155,19 +174,21 @@ async function wisataIdentity(){
  const d=await request(base+'/v13/deployments/'+alias+'?'+query,env.VERCEL_STAGING_TOKEN);
  const identities=[d.projectId,d.project?.id].filter(x=>x!=null);
  assert.ok(identities.length&&identities.every(x=>x===project));
- assert.ok((d.id??d.uid)===closedStaging.WIS&&d.readyState==='READY','WIS active alias or readiness changed');
+ assert.ok((d.id??d.uid)===pins.WIS&&d.readyState==='READY','WIS active alias or readiness changed');
  const {envs}=await request(base+'/v10/projects/'+project+'/env?decrypt=false&'+query,env.VERCEL_STAGING_TOKEN);
  const plain=(k,v)=>{const rows=envs.filter(x=>x.key===k&&x.target?.includes('production'));assert.ok(rows.length===1&&rows[0].type==='plain'&&rows[0].value===v);};
  plain('TURSO_DATABASE_URL','libsql://'+turso);
  plain('WISATA_STAGING_ONLY','true');
  plain('BOOKING_EVENT_SCOPE','staging');
- for(const flag of [...flags,'ADDON_ENABLED','BASKET_CANCEL_ENABLED','BASKET_RECOVERY_ENABLED','INTEROP_CORRELATION_ENABLED'])plain(flag,'false');
+ for(const flag of [...flags,'ADDON_ENABLED','BASKET_CANCEL_ENABLED','BASKET_RECOVERY_ENABLED','INTEROP_CORRELATION_ENABLED'])plain(flag,onMode&&flag==='BOOKING_EVENT_CANONICAL_ENABLED'?'true':'false');
+ const epochs=['BOOKING_EVENT_ITINERARY_READER_START_AT','BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT'];
+ if(onMode){plain(epochs[0],startEpoch);plain(epochs[1],endEpoch);}
  const protectedKeys=['BOOKING_EVENT_FEED_KEYS','BOOKING_EVENT_ITINERARY_READER_TOKEN','PARTNER_KEYS','TURSO_AUTH_TOKEN'];
  for(const key of protectedKeys)assert.ok(envs.some(x=>x.key===key&&x.target?.includes('production')&&x.type!=='plain'),'Required protected WIS binding absent');
- const mustPrecedeDeploy=['BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','ADDON_ENABLED','BASKET_CANCEL_ENABLED','BASKET_RECOVERY_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_CANCEL_ENABLED'];
+ const mustPrecedeDeploy=['BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','ADDON_ENABLED','BASKET_CANCEL_ENABLED','BASKET_RECOVERY_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_CANCEL_ENABLED',...(onMode?epochs:[])];
  for(const key of mustPrecedeDeploy){const v=envs.find(x=>x.key===key&&x.target?.includes('production'));
   assert.ok(v&&Number.isSafeInteger(v.updatedAt),'WIS guard missing update timestamp: '+key);
-  if(key==='BOOKING_EVENT_CANONICAL_ENABLED'){
+  if(!onMode&&key==='BOOKING_EVENT_CANONICAL_ENABLED'){
    // Documented 5 Dec Window A safe-stop reactivated the pre-existing OFF baseline alias,
    // then explicitly reset project canonical to false after that baseline was created.
    // Verify this ordering and the closed guard instead of claiming env predates the rollback baseline.
@@ -247,6 +268,28 @@ function fixtureComparison(provider,actual){
  return {preserved,historyDeltas:historicalDeltas,observedRows:observed.length,inventoryWindow:{start,end}};
 }
 
+const readerConfig={
+ STY:['https://jogjastay-interop-02.jogjawisata.workers.dev','TRIP_EVENT_STAY_TOKEN','hotel'],
+ TRN:['https://jogjatrans-interop-02.jogjawisata.workers.dev','TRIP_EVENT_TRANS_TOKEN','transport'],
+ WIS:['https://jogjawisata-interop-staging.vercel.app','TRIP_EVENT_WISATA_TOKEN','wisata'],
+};
+function assertCurrentSlot(now=Math.floor(Date.now()/1000)){
+ assert.ok(now>=Number(startEpoch)&&now<=Number(endEpoch)-540,'Authorized audit must have nine minutes remaining');
+}
+async function probeReader(provider){
+ assertCurrentSlot();
+ const [base,key,expectedProvider]=readerConfig[provider];
+ const token=env[key];
+ assert.ok(typeof token==='string'&&/^[0-9a-f]{64}$/.test(token),'Protected reader missing or malformed');
+ const page=await request(base+'/api/v1/interop/booking-events?after=1000000000000&limit=1',token);
+ assert.ok(Array.isArray(page.events)&&page.events.length===1&&typeof page.hasMore==='boolean','Missing canonical page');
+ const [event]=page.events;
+ assert.equal(event.schemaVersion,'1');
+ assert.equal(event.provider,expectedProvider);
+ assert.ok(Number.isSafeInteger(event.sequence)&&event.sequence>1000000000000);
+ assert.equal(page.nextCursor,event.sequence);
+ return {httpStatus:200,canonicalSchema:true};
+}
 async function main(){
  const failures=[];
  let sdb=null,tdb=null;
@@ -262,7 +305,8 @@ async function main(){
  }
  try{
   assert.ok(['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN','TURSO_STAGING_AUTH_TOKEN','VERCEL_STAGING_TOKEN'].every(k=>env[k]),'Protected read-only credentials required');
-  sdb=await probe('STY active worker and peer-map',()=>workerIdentity(workers[0]));
+  if(onMode){assertCurrentSlot();assert.ok(Object.values(readerConfig).every(([,key])=>Boolean(env[key])),'Three protected readers required');}
+   sdb=await probe('STY active worker and peer-map',()=>workerIdentity(workers[0]));
   if(sdb)await probe('STY inventory comparison',async()=>{
    check='STY-inventory-select';
    const rows=validateRows(await d1(sdb,stayQuery,[end,start]),['R0801','R0802']);
@@ -332,12 +376,22 @@ async function main(){
    });
   }
   for(const [worker,guard] of Object.entries(evidence.workerGuards)){
-   if(!guard.closed)failures.push({stage:worker+' Window A safety gate',check:'closed-flags-and-bindings',errorType:'SafetyGateBlocked',
-    unsafeFlags:guard.unsafeFlags,missingBindings:guard.missingProtectedBindings,scheduledJobs:guard.scheduledJobs,refundPolicyMatches:guard.refundPolicyMatches});
+   if(!guard.safe)failures.push({stage:worker+' Window A safety gate',check:'mode-flags-epochs-and-bindings',errorType:'SafetyGateBlocked',
+    unsafeFlags:guard.unsafeFlags,windowMatches:guard.windowMatches,missingBindings:guard.missingProtectedBindings,scheduledJobs:guard.scheduledJobs,refundPolicyMatches:guard.refundPolicyMatches});
   }
-  evidence.failures=failures;
+  if(onMode&&failures.length===0){
+    evidence.readerAuthentication={};
+    for(const provider of Object.keys(readerConfig)){
+     const result=await probe('scoped reader '+provider,async()=>{
+      check='authenticated-canonical-page';
+      return probeReader(provider);
+     });
+     evidence.readerAuthentication[provider]=result??{canonicalSchema:false};
+    }
+   }
+   evidence.failures=failures;
   evidence.preservationPassed=Object.keys(evidence.inventory).length===3&&Object.values(evidence.inventory).every(x=>x.preserved)&&Object.keys(evidence.cursors).length===6&&Object.values(evidence.cursors).every(x=>x.preserved)&&Object.keys(evidence.journals).length===3&&Object.values(evidence.journals).every(x=>x.preserved);
-  evidence.workerGuardrailsPassed=Object.keys(evidence.workerGuards).length===2&&Object.values(evidence.workerGuards).every(x=>x.closed);
+  evidence.workerGuardrailsPassed=Object.keys(evidence.workerGuards).length===2&&Object.values(evidence.workerGuards).every(x=>x.safe);
   evidence.guardrailsPassed=evidence.workerGuardrailsPassed&&evidence.wisataFrozenMetadataVerified===true;
   const databaseAuditPass=failures.length===0&&evidence.preservationPassed&&evidence.workerGuardrailsPassed;
   evidence.result=databaseAuditPass
@@ -351,10 +405,14 @@ async function main(){
  }finally{
   evidence.completedAt=new Date().toISOString();
   writeFileSync('pm030-phase11-preservation.json',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
-  console.log(JSON.stringify({result:evidence.result,preservationPassed:evidence.preservationPassed,workerGuardrailsPassed:evidence.workerGuardrailsPassed,guardrailsPassed:evidence.guardrailsPassed,vercelMetadata:evidence.vercelMetadata,failures:evidence.failures,inventory:evidence.inventory,cursors:evidence.cursors,journals:evidence.journals,workerGuards:evidence.workerGuards,readerWindows:evidence.readerWindows}));
+  console.log(JSON.stringify({result:evidence.result,preservationPassed:evidence.preservationPassed,workerGuardrailsPassed:evidence.workerGuardrailsPassed,guardrailsPassed:evidence.guardrailsPassed,vercelMetadata:evidence.vercelMetadata,failures:evidence.failures,inventory:evidence.inventory,cursors:evidence.cursors,journals:evidence.journals,workerGuards:evidence.workerGuards,readerWindows:evidence.readerWindows,mode:evidence.mode,versions:evidence.versions,readerAuthentication:evidence.readerAuthentication}));
  }
 }
 if(process.argv.includes('--self-test')){
+ assert.doesNotThrow(()=>assertCurrentSlot(Number(startEpoch)));
+ assert.throws(()=>assertCurrentSlot(Number(startEpoch)-1));
+ assert.throws(()=>assertCurrentSlot(Number(endEpoch)-539));
+ assert.equal(inspectReaderWindow([{name:'BOOKING_EVENT_ITINERARY_READER_START_AT',type:'plain_text',text:startEpoch},{name:'BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT',type:'plain_text',text:endEpoch}]).matchesApprovedWindow,true);
  assert.equal(Object.keys(expectedCursors).length,6);
  assert.ok(Object.values(expectedCursors).every(v=>Number.isSafeInteger(v)&&v>1000000000000));
  assert.deepEqual(Object.keys(expectedInventory).sort(),['STY','TRN','WIS']);

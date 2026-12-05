@@ -4,6 +4,7 @@ on:
     branches: [ops/stage-contract-02-final]
     paths:
       - ops/pm030-phase11-preservation-readonly.mjs
+      - ops/pm030-phase11-preservation-target.json
       - .github/workflows/pm030-phase11-preservation-readonly.yml
 permissions:
   contents: read
@@ -48,12 +49,15 @@ jobs:
           const approvals=await r.json();
           assert.ok(approvals.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(y=>y.name==='interop-staging')));
           JS
-      - name: Compare active inventory and six inbox cursors against 4 December baseline (SELECT only)
+      - name: Validate pinned staging mode, journal, stock, cursors and scoped reader
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
           VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+          TRIP_EVENT_STAY_TOKEN: ${{ secrets.TRIP_EVENT_STAY_TOKEN }}
+          TRIP_EVENT_TRANS_TOKEN: ${{ secrets.TRIP_EVENT_TRANS_TOKEN }}
+          TRIP_EVENT_WISATA_TOKEN: ${{ secrets.TRIP_EVENT_WISATA_TOKEN }}
         run: node ops/pm030-phase11-preservation-readonly.mjs
       - uses: actions/upload-artifact@v4
         if: always()
