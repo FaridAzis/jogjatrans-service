@@ -29,11 +29,14 @@ const expectedCursors={
  'STY>WIS':1000000000025,'TRN>WIS':1000000000015
 };
 const cursorSql="SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>?";
+// Same frozen 262-event postdeploy journal baseline (STY 128 + TRN 56 + WIS 78).
+const journalSql='SELECT COUNT(*) AS n, COALESCE(MAX(sequence),0) AS upper FROM canonical_booking_event_outbox';
+const expectedJournals=Object.freeze({STY:128,TRN:56,WIS:78});
 const evidence={
  scope:'PM030_PHASE11_POSTDEPLOY_PRESERVATION_READ_ONLY',
  readerWindows:{},workerGuards:{},
  baseline:{fixtureRun:47301186105,artifact:15824532754,utc:'2026-12-04T08:59:14Z',inventoryWindow:{start,end}},
- observedAt:new Date().toISOString(),versions:closedStaging,inventory:{},cursors:{},
+ observedAt:new Date().toISOString(),versions:closedStaging,inventory:{},cursors:{},journals:{},vercelMetadata:{inRunner:'NOT_CHECKED',requiresExternalVerification:true},
  authorization:'NO_LIVE_GET_OR_CONFIG_OR_MUTATIONS',result:'PENDING'
 };
 let stage='protected-inputs',check='not-started';
@@ -203,6 +206,22 @@ async function d1Cursor(db,from){
  return rows[0].cursor;
 }
 
+// SQL-only journal aggregates; no event rows, PII, writes or credentials in evidence.
+async function tursoJournal(){
+ const r=await request('https://'+turso+'/v2/pipeline',env.TURSO_STAGING_AUTH_TOKEN,{requests:[
+  {type:'execute',stmt:{sql:journalSql,args:[],want_rows:true}},{type:'close'}
+ ]});
+ assert.ok(r.baton===null&&r.results?.length===2&&r.results.every(x=>x.type==='ok'));
+ const o=r.results[0].response.result;
+ assert.equal(o.affected_row_count,0);
+ assert.ok(o.rows.length===1&&o.rows[0].length===2&&o.rows[0].every(x=>x.type==='integer'));
+ return {n:Number(o.rows[0][0].value),upper:Number(o.rows[0][1].value)};
+}
+function journalComparison(provider,observed){
+ const baseline=expectedJournals[provider];
+ assert.ok(Number.isSafeInteger(observed.n)&&Number.isSafeInteger(observed.upper));
+ return {count:observed.n,upper:observed.upper,baseline,preserved:observed.n===baseline&&observed.upper===baseline};
+}
 function fixtureComparison(provider,actual){
  const baseline=expectedInventory[provider];
  const observed=provider==='WIS'?[actual]:actual;
@@ -259,9 +278,18 @@ async function main(){
    evidence.inventory.TRN=fixtureComparison('TRN',rows);
    assert.ok(evidence.inventory.TRN.preserved,'TRN active fixture availability or history regressed');
   });
+  // The GitHub runner's Vercel API token may be denied 403 even while its Turso
+  // SELECT credential is valid. Keep metadata explicitly separate from DB proof.
+  // An external official Vercel check MUST be documented; do not claim its PASS here.
   await probe('WIS active alias and frozen environment',async()=>{
    check='WIS-alias-and-flags';
-   await wisataIdentity();
+   try{
+    await wisataIdentity();
+    evidence.vercelMetadata={inRunner:'PASS',requiresExternalVerification:false};
+   }catch(error){
+    if(error?.httpStatus!==403)throw error;
+    evidence.vercelMetadata={inRunner:'HTTP_403',requiresExternalVerification:true};
+   }
   });
   await probe('WIS inventory comparison',async()=>{
    check='WIS-inventory-select';
@@ -270,6 +298,21 @@ async function main(){
    evidence.inventory.WIS=fixtureComparison('WIS',row);
    assert.ok(evidence.inventory.WIS.preserved,'WIS isolated fixture availability/quota or history regressed');
   });
+  for(const [provider,read] of [
+   ['STY',sdb?()=>d1(sdb,journalSql,[]):null],
+   ['TRN',tdb?()=>d1(tdb,journalSql,[]):null],
+   ['WIS',()=>tursoJournal()]
+  ]){
+   if(!read){failures.push({stage:'journal '+provider,check:'worker-identity-unverified',errorType:'BlockedDependency'});continue;}
+   await probe('journal '+provider,async()=>{
+    check='journal-read-'+provider;
+    const result=await read();
+    const observed=provider==='WIS'?result:result[0];
+    check='journal-compare-'+provider;
+    evidence.journals[provider]=journalComparison(provider,observed);
+    assert.ok(evidence.journals[provider].preserved,'Canonical journal count/upper changed');
+   });
+  }
   const entries=[
    ['TRN>STY',sdb?()=>d1Cursor(sdb,'transport'):null],
    ['WIS>STY',sdb?()=>d1Cursor(sdb,'wisata'):null],
@@ -293,10 +336,14 @@ async function main(){
     unsafeFlags:guard.unsafeFlags,missingBindings:guard.missingProtectedBindings,scheduledJobs:guard.scheduledJobs,refundPolicyMatches:guard.refundPolicyMatches});
   }
   evidence.failures=failures;
-  evidence.preservationPassed=Object.keys(evidence.inventory).length===3&&Object.values(evidence.inventory).every(x=>x.preserved)&&Object.keys(evidence.cursors).length===6&&Object.values(evidence.cursors).every(x=>x.preserved);
-  evidence.guardrailsPassed=Object.keys(evidence.workerGuards).length===2&&Object.values(evidence.workerGuards).every(x=>x.closed)&&evidence.wisataFrozenMetadataVerified===true;
-  evidence.result=failures.length===0&&evidence.preservationPassed&&evidence.guardrailsPassed?'PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS':'BLOCKED_POSTDEPLOY_PRESERVATION';
-  if(evidence.result!=='PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS')process.exitCode=1;
+  evidence.preservationPassed=Object.keys(evidence.inventory).length===3&&Object.values(evidence.inventory).every(x=>x.preserved)&&Object.keys(evidence.cursors).length===6&&Object.values(evidence.cursors).every(x=>x.preserved)&&Object.keys(evidence.journals).length===3&&Object.values(evidence.journals).every(x=>x.preserved);
+  evidence.workerGuardrailsPassed=Object.keys(evidence.workerGuards).length===2&&Object.values(evidence.workerGuards).every(x=>x.closed);
+  evidence.guardrailsPassed=evidence.workerGuardrailsPassed&&evidence.wisataFrozenMetadataVerified===true;
+  const databaseAuditPass=failures.length===0&&evidence.preservationPassed&&evidence.workerGuardrailsPassed;
+  evidence.result=databaseAuditPass
+   ? (evidence.guardrailsPassed?'PASS_POSTDEPLOY_DATA_AND_GUARDS':'PASS_POSTDEPLOY_DATA_VERCEL_METADATA_EXTERNAL_REQUIRED')
+   : 'BLOCKED_POSTDEPLOY_PRESERVATION';
+  if(!databaseAuditPass)process.exitCode=1;
  }catch(error){
   evidence.result='BLOCKED_PROTECTED_AUDIT';
   evidence.failures=[...failures,{stage,check,errorType:error?.name??'Error'}];
@@ -304,14 +351,15 @@ async function main(){
  }finally{
   evidence.completedAt=new Date().toISOString();
   writeFileSync('pm030-phase11-preservation.json',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
-  console.log(JSON.stringify({result:evidence.result,preservationPassed:evidence.preservationPassed,guardrailsPassed:evidence.guardrailsPassed,failures:evidence.failures,inventory:evidence.inventory,cursors:evidence.cursors,workerGuards:evidence.workerGuards,readerWindows:evidence.readerWindows}));
+  console.log(JSON.stringify({result:evidence.result,preservationPassed:evidence.preservationPassed,workerGuardrailsPassed:evidence.workerGuardrailsPassed,guardrailsPassed:evidence.guardrailsPassed,vercelMetadata:evidence.vercelMetadata,failures:evidence.failures,inventory:evidence.inventory,cursors:evidence.cursors,journals:evidence.journals,workerGuards:evidence.workerGuards,readerWindows:evidence.readerWindows}));
  }
 }
 if(process.argv.includes('--self-test')){
  assert.equal(Object.keys(expectedCursors).length,6);
  assert.ok(Object.values(expectedCursors).every(v=>Number.isSafeInteger(v)&&v>1000000000000));
  assert.deepEqual(Object.keys(expectedInventory).sort(),['STY','TRN','WIS']);
- assert.ok([stayQuery,transQuery,wisataQuery,cursorSql].every(x=>/^SELECT\b/i.test(x)&&!x.includes(';')),'Only fixed SELECT statements allowed');
+ assert.ok([stayQuery,transQuery,wisataQuery,cursorSql,journalSql].every(x=>/^SELECT\b/i.test(x)&&!x.includes(';')),'Only fixed SELECT statements allowed');
+ assert.equal(Object.values(expectedJournals).reduce((a,b)=>a+b,0),262);
  const mk=(a,b)=>[{name:'BOOKING_EVENT_ITINERARY_READER_START_AT',type:'plain_text',text:a},{name:'BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT',type:'plain_text',text:b}];
  assert.equal(inspectReaderWindow([]).state,'NOT_CONFIGURED');
  assert.equal(inspectReaderWindow(mk('1796405400','1796409000')).state,'EXPIRED');
