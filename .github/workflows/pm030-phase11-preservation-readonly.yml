@@ -1,0 +1,64 @@
+name: PM030 Phase 11 postdeploy inventory and six cursors (READ ONLY)
+on:
+  push:
+    branches: [ops/stage-contract-02-final]
+    paths:
+      - ops/pm030-phase11-preservation-readonly.mjs
+      - .github/workflows/pm030-phase11-preservation-readonly.yml
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pm030-phase11-preservation-readonly
+  cancel-in-progress: false
+jobs:
+  offline-validator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check ops/pm030-phase11-preservation-readonly.mjs && node ops/pm030-phase11-preservation-readonly.mjs --self-test
+  protected-readonly:
+    needs: offline-validator
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: interop-staging
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify explicit approval for this protected staging audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const u='https://api.github.com/repos/FaridAzis/jogjatrans-service/actions/runs/'+process.env.RUN_ID+'/approvals';
+          const r=await fetch(u,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+          assert.equal(r.status,200);
+          const approvals=await r.json();
+          assert.ok(approvals.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(y=>y.name==='interop-staging')));
+          JS
+      - name: Compare active inventory and six inbox cursors against 4 December baseline (SELECT only)
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TURSO_STAGING_AUTH_TOKEN: ${{ secrets.TURSO_STAGING_AUTH_TOKEN }}
+          VERCEL_STAGING_TOKEN: ${{ secrets.VERCEL_STAGING_TOKEN }}
+        run: node ops/pm030-phase11-preservation-readonly.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pm030-phase11-postdeploy-preservation
+          path: pm030-phase11-preservation.json
+          retention-days: 7
+          if-no-files-found: warn
