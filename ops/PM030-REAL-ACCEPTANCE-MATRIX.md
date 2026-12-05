@@ -1,5 +1,19 @@
 # PM030 real acceptance matrix — staging only
 
+## 5 December 2026 — Final Window A: PASS and canonical CLOSED 3/3
+
+**Verified final checkpoint for the 6 December course handoff (newer than the dated acceptance rows below):**
+- Trip's actual LIVE `main` Window A *booking canonical GET-only* checker [#47528597803](https://github.com/Sapexxx/jogjatrip-itinerary/actions/runs/47528597803), artifact `15935794705`, **SUCCESS, 24/24 GET checks PASS**; independently approved exact 20:45–21:45 WIB slot, restricted read-only scope.
+- After the checker, all three provider canonical endpoints were returned **OFF**: STY `6f4aa924-3b43-458e-b093-ef1ed095940c` and TRN `e6b5c6dc-0e8d-46fb-8fdb-07859d6f86c2` (100% Worker traffic, health 200, valid-reader denial 401); WIS `dpl_6XYSw4pWU5tDR5uPnunYsUo7Ljsm` READY on dedicated staging alias, canonical/sync OFF, confirmed by official Vercel connection.
+- Owner-approved protected final closure [#47529138176](https://github.com/FaridAzis/jogjatrans-service/actions/runs/47529138176) **SUCCESS**, artifact `15936039314`; fresh SELECT-only journal count and upper sequence STY128 + TRN56 + WIS78 = **262/262**, inventory **3/3**, inbox cursors **6/6** unchanged. Vercel *runner metadata API* still returned HTTP403, with separate official Vercel identity/flag check; do not claim runner metadata PASS.
+- Final provider handoff: [PM030-WINDOW-A-CLOSURE-2026-12-05.md](./PM030-WINDOW-A-CLOSURE-2026-12-05.md), and [Trip/PM final Issue #65 checkpoint](https://github.com/Sapexxx/jogjatrip-itinerary/issues/65#issuecomment-7439394379).
+- **Important scope distinction:** 24/24 *Window A GET checks* are **NOT** the 24 real E1–E6 transactional cases from four application origins. All 18 provider API scenario cells in the table below have provider-side API evidence with varying completeness; they are **not** equivalent to formally signed 24/24 staging-origin/browser/event acceptance. All six TRP E1–E6 remain `PENDING_NOT_RUN` in the latest verified formal matrix. Do not silently promote them or infer browser flow completion.
+- **Three formal independence scenarios** (STY/TRN/WIS `E1_TRIP_OFF`) and continuous **24-hour monitoring** remain independent outstanding gates as of this checkpoint. A historical Trans–Wisata independent receipt audit is useful but is not equivalent to all three `E1_TRIP_OFF` tests. Production/I6 remains **NO-GO**.
+- **Screenshot handoff for ChatGPT Work:** capture actual currently accessible staging app screens, four-origin flows/receipts **only where those flows or preexisting synthetic receipts can be verified**, HTTP source/address bar, >=1280px, zoom 100%, synthetic IDs and timestamps, existing GitHub Actions evidence links. File names should encode provider/scenario/time, and all screenshots need a manifest linking the exact case and originating artifact/log. Do not create orders/payments, turn canonical or sync ON, reuse expired Window A authorization, or fabricate a formal PASS. If a case requires new transactions/approved isolated staging window, mark `PENDING_AUTHORIZED_MUTATION` instead of screenshot-only PASS.
+- For deadline **6 December 2026**, submit technical completion with the actual evidence and an **explicit exclusions/outstanding-gates table**, unless the course owner separately requires production release. A 24-hour *continuous* observation cannot be certified by a short GET-only window.
+
+---
+
 Updated 2026-12-04 after run 47354651795. Provider staging API: 18/18 PASS. JogjaStay, JogjaTrans, and JogjaWisata each passed 6/6. Joint formal acceptance remains 0/24. Production and I6 remain NO-GO.
 
 ## Disposable follow-up on 2 December 2026
