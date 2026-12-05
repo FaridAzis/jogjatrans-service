@@ -2,7 +2,7 @@ name: PM030 Phase11 Trans serving WASM code provenance (READ ONLY)
 on:
   push:
     branches: [ops/stage-contract-02-final]
-    paths: ['.github/workflows/pm030-phase11-provenance.yml']
+    paths: ['.github/workflows/pm030-phase11-provenance.yml', 'ops/pm030-phase11-worker-source-provenance.py']
   workflow_dispatch:
 permissions:
   contents: read
