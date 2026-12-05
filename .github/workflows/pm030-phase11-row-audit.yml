@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 10
     environment: interop-staging
     env:
-      PM030_AUDIT_PROVIDER: ${{ github.event_name == 'workflow_dispatch' && inputs.provider || 'ALL' }}
+      PM030_AUDIT_PROVIDER: ${{ (github.event_name == 'workflow_dispatch' && inputs.provider) || (contains(github.event.head_commit.message, '[WIS-ONLY]') && 'WIS') || 'ALL' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
