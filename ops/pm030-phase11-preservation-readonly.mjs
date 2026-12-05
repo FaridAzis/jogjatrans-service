@@ -184,57 +184,79 @@ async function d1Cursor(db,from){
  return rows[0].cursor;
 }
 async function main(){
+ const failures=[];
+ let sdb=null,tdb=null;
+ async function probe(name,fn){
+  stage=name;check='begin';
+  try{return await fn();}
+  catch(error){
+   const item={stage:name,check,errorType:error?.name??'Error'};
+   if(Number.isInteger(error?.httpStatus))item.httpStatus=error.httpStatus;
+   failures.push(item);
+   return null;
+  }
+ }
  try{
   assert.ok(['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN','TURSO_STAGING_AUTH_TOKEN','VERCEL_STAGING_TOKEN'].every(k=>env[k]),'Protected read-only credentials required');
-  stage='STY inventory and active worker peer-map';
-  const sdb=await workerIdentity(workers[0]);
-  check='STY-inventory-select';
-  const stayRows=validateRows(await d1(sdb,stayQuery,[end,start]),['R0801','R0802']);
-  check='STY-inventory-compare';
-  evidence.stayComparison={matched:JSON.stringify(stayRows)===JSON.stringify(expectedInventory.STY),rowCount:stayRows.length};
-  if(!evidence.stayComparison.matched)evidence.stayComparison.aggregates=stayRows;
-  assert.deepEqual(stayRows,expectedInventory.STY,'STY inventory changed from 4 Dec baseline');
-  evidence.inventory.STY='UNCHANGED';
-  stage='TRN inventory and active worker peer-map';
-  const tdb=await workerIdentity(workers[1]);
-  check='TRN-inventory-select';
-  const transRows=validateRows(await d1(tdb,transQuery,[end,start,...transportIds]),transportIds);
-  check='TRN-inventory-compare';
-  assert.deepEqual(transRows,expectedInventory.TRN,'TRN inventory changed from 4 Dec baseline');
-  evidence.inventory.TRN='UNCHANGED';
-  stage='WIS alias, frozen flags and inventory';
-  check='WIS-alias-and-flags';
-  await wisataIdentity();
-  check='WIS-inventory-select';
-  const wis=await wisataInventory();
-  check='WIS-inventory-compare';
-  assert.deepEqual(wis,expectedInventory.WIS,'WIS isolated inventory changed from 4 Dec baseline');
-  evidence.inventory.WIS='UNCHANGED';
-  const reads=[
-   ['TRN>STY',()=>d1Cursor(sdb,'transport')],['WIS>STY',()=>d1Cursor(sdb,'wisata')],
-   ['STY>TRN',()=>d1Cursor(tdb,'hotel')],['WIS>TRN',()=>d1Cursor(tdb,'wisata')],
-   ['STY>WIS',()=>tursoCursor('hotel')],['TRN>WIS',()=>tursoCursor('transport')]
+  sdb=await probe('STY active worker and peer-map',()=>workerIdentity(workers[0]));
+  if(sdb)await probe('STY inventory comparison',async()=>{
+   check='STY-inventory-select';
+   const rows=validateRows(await d1(sdb,stayQuery,[end,start]),['R0801','R0802']);
+   check='STY-inventory-compare';
+   evidence.inventory.STY={preserved:JSON.stringify(rows)===JSON.stringify(expectedInventory.STY)};
+   if(!evidence.inventory.STY.preserved)evidence.inventory.STY.aggregates=rows;
+   assert.deepEqual(rows,expectedInventory.STY,'STY inventory changed');
+  });
+  tdb=await probe('TRN active worker and peer-map',()=>workerIdentity(workers[1]));
+  if(tdb)await probe('TRN inventory comparison',async()=>{
+   check='TRN-inventory-select';
+   const rows=validateRows(await d1(tdb,transQuery,[end,start,...transportIds]),transportIds);
+   check='TRN-inventory-compare';
+   evidence.inventory.TRN={preserved:JSON.stringify(rows)===JSON.stringify(expectedInventory.TRN)};
+   if(!evidence.inventory.TRN.preserved)evidence.inventory.TRN.aggregates=rows;
+   assert.deepEqual(rows,expectedInventory.TRN,'TRN inventory changed');
+  });
+  await probe('WIS active alias and frozen environment',async()=>{
+   check='WIS-alias-and-flags';
+   await wisataIdentity();
+  });
+  await probe('WIS inventory comparison',async()=>{
+   check='WIS-inventory-select';
+   const row=await wisataInventory();
+   check='WIS-inventory-compare';
+   evidence.inventory.WIS={preserved:JSON.stringify(row)===JSON.stringify(expectedInventory.WIS)};
+   if(!evidence.inventory.WIS.preserved)evidence.inventory.WIS.aggregates=row;
+   assert.deepEqual(row,expectedInventory.WIS,'WIS inventory changed');
+  });
+  const entries=[
+   ['TRN>STY',sdb?()=>d1Cursor(sdb,'transport'):null],
+   ['WIS>STY',sdb?()=>d1Cursor(sdb,'wisata'):null],
+   ['STY>TRN',tdb?()=>d1Cursor(tdb,'hotel'):null],
+   ['WIS>TRN',tdb?()=>d1Cursor(tdb,'wisata'):null],
+   ['STY>WIS',()=>tursoCursor('hotel')],
+   ['TRN>WIS',()=>tursoCursor('transport')]
   ];
-  for(const [key,readCursor] of reads){
-   stage='cursor '+key;
-   check='cursor-'+key+'-select';
-   const current=await readCursor();
-   check='cursor-'+key+'-compare';
-   evidence.cursors[key]={current,baseline:expectedCursors[key],preserved:current===expectedCursors[key]};
-   assert.equal(current,expectedCursors[key],'Inbox cursor drift: '+key);
+  for(const [key,read] of entries){
+   if(!read){failures.push({stage:'cursor '+key,check:'pinned-worker-identity-not-verified',errorType:'BlockedDependency'});continue;}
+   await probe('cursor '+key,async()=>{
+    check='cursor-select-'+key;
+    const current=await read();
+    check='cursor-compare-'+key;
+    evidence.cursors[key]={current,baseline:expectedCursors[key],preserved:current===expectedCursors[key]};
+    assert.equal(current,expectedCursors[key],'Inbox cursor drift');
+   });
   }
-  evidence.result='PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS';
+  evidence.failures=failures;
+  evidence.result=failures.length===0&&Object.keys(evidence.inventory).length===3&&Object.keys(evidence.cursors).length===6&&evidence.wisataFrozenMetadataVerified===true?'PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS':'BLOCKED_POSTDEPLOY_PRESERVATION';
+  if(evidence.result!=='PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS')process.exitCode=1;
  }catch(error){
-  evidence.result='BLOCKED_POSTDEPLOY_PRESERVATION';
-  evidence.failedStage=stage;
-  evidence.failedCheck=check;
-  evidence.errorType=error?.name??'Error';
-  if(Number.isInteger(error?.httpStatus))evidence.httpStatus=error.httpStatus;
+  evidence.result='BLOCKED_PROTECTED_AUDIT';
+  evidence.failures=[...failures,{stage,check,errorType:error?.name??'Error'}];
   process.exitCode=1;
  }finally{
   evidence.completedAt=new Date().toISOString();
   writeFileSync('pm030-phase11-preservation.json',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
-  console.log(JSON.stringify({result:evidence.result,failedStage:evidence.failedStage,failedCheck:evidence.failedCheck,inventory:evidence.inventory,cursors:evidence.cursors,versions:evidence.versions}));
+  console.log(JSON.stringify({result:evidence.result,failures:evidence.failures,inventory:evidence.inventory,cursors:evidence.cursors,readerWindows:evidence.readerWindows}));
  }
 }
 if(process.argv.includes('--self-test')){
