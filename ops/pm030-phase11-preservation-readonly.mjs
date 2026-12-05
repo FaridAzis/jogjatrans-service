@@ -35,7 +35,7 @@ const evidence={
  observedAt:new Date().toISOString(),versions:closedStaging,inventory:{},cursors:{},
  authorization:'NO_LIVE_GET_OR_CONFIG_OR_MUTATIONS',result:'PENDING'
 };
-let stage='protected-inputs';
+let stage='protected-inputs',check='not-started';
 const env=process.env;
 async function request(url,token,body) {
  const r=await fetch(url,{method:body?'POST':'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000),
@@ -50,29 +50,37 @@ async function cloudflare(path,body) {
  return r.result;
 }
 async function workerIdentity(spec) {
+ check='worker-deployment';
  const path='/workers/scripts/'+spec.name;
  const deployment=await cloudflare(path+'/deployments');
  const entries=deployment.deployments??deployment;
  assert.ok(Array.isArray(entries));
  const active=[...entries].sort((a,b)=>b.created_on.localeCompare(a.created_on))[0]?.versions;
  assert.ok(active?.length===1&&active[0].version_id===spec.version&&active[0].percentage===100);
+ check='worker-version-metadata';
  const version=await cloudflare(path+'/versions/'+spec.version);
  assert.equal(version.id,spec.version);
+ check='worker-d1-name';
  const name=spec.name+'-demo-db';
  const inventory=await cloudflare('/d1/database?name='+encodeURIComponent(name));
  const db=inventory.filter(x=>x.name===name);
  assert.ok(db.length===1&&/^[0-9a-f-]{36}$/.test(db[0].uuid)&&!forbidden.has(db[0].uuid));
+ check='worker-binding-identity';
  const config=version.resources?.bindings;
  assert.ok(Array.isArray(config));
  assert.ok(config.filter(b=>b.type==='d1').length===1&&config.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===db[0].uuid));
  assert.ok(config.some(b=>b.type==='service'&&b.name===spec.service&&b.service===spec.peer));
+ check='worker-staging-flags';
  const value=key=>config.find(b=>b.name===key&&b.type==='plain_text')?.text;
  assert.equal(value('BOOKING_EVENT_SCOPE'),'staging');
+ check='worker-reader-window-expired';
  verifyInactiveReaderWindow(Object.fromEntries(config.filter(entry=>entry.type==='plain_text').map(entry=>[entry.name,entry.text])));
  for(const flag of flags)assert.ok(value(flag)===undefined||value(flag)==='false');
  if(spec===workers[1])assert.equal(value('INTEROP_CANCEL_REFUND_PERCENT'),'90');
+ check='worker-cron-off';
  const schedules=await cloudflare(path+'/schedules');
  assert.deepEqual(Array.isArray(schedules)?schedules:schedules.schedules,[]);
+ check='worker-protected-binding-names';
  const bindings=config.filter(b=>b.type==='secret_text').map(b=>b.name);
  assert.ok(bindings.includes('BOOKING_EVENT_FEED_KEYS')&&bindings.includes('BOOKING_EVENT_ITINERARY_READER_TOKEN'),'Required protected reader/peer bindings absent');
  return db[0].uuid;
@@ -163,17 +171,26 @@ async function main(){
   assert.ok(['CLOUDFLARE_ACCOUNT_ID','CLOUDFLARE_API_TOKEN','TURSO_STAGING_AUTH_TOKEN','VERCEL_STAGING_TOKEN'].every(k=>env[k]),'Protected read-only credentials required');
   stage='STY inventory and active worker peer-map';
   const sdb=await workerIdentity(workers[0]);
+  check='STY-inventory-select';
   const stayRows=validateRows(await d1(sdb,stayQuery,[end,start]),['R0801','R0802']);
+  check='STY-inventory-compare';
+  evidence.stayComparison={matched:JSON.stringify(stayRows)===JSON.stringify(expectedInventory.STY),rowCount:stayRows.length};
+  if(!evidence.stayComparison.matched)evidence.stayComparison.aggregates=stayRows;
   assert.deepEqual(stayRows,expectedInventory.STY,'STY inventory changed from 4 Dec baseline');
   evidence.inventory.STY='UNCHANGED';
   stage='TRN inventory and active worker peer-map';
   const tdb=await workerIdentity(workers[1]);
+  check='TRN-inventory-select';
   const transRows=validateRows(await d1(tdb,transQuery,[end,start,...transportIds]),transportIds);
+  check='TRN-inventory-compare';
   assert.deepEqual(transRows,expectedInventory.TRN,'TRN inventory changed from 4 Dec baseline');
   evidence.inventory.TRN='UNCHANGED';
   stage='WIS alias, frozen flags and inventory';
+  check='WIS-alias-and-flags';
   await wisataIdentity();
+  check='WIS-inventory-select';
   const wis=await wisataInventory();
+  check='WIS-inventory-compare';
   assert.deepEqual(wis,expectedInventory.WIS,'WIS isolated inventory changed from 4 Dec baseline');
   evidence.inventory.WIS='UNCHANGED';
   const reads=[
@@ -183,7 +200,9 @@ async function main(){
   ];
   for(const [key,readCursor] of reads){
    stage='cursor '+key;
+   check='cursor-'+key+'-select';
    const current=await readCursor();
+   check='cursor-'+key+'-compare';
    evidence.cursors[key]={current,baseline:expectedCursors[key],preserved:current===expectedCursors[key]};
    assert.equal(current,expectedCursors[key],'Inbox cursor drift: '+key);
   }
@@ -191,13 +210,14 @@ async function main(){
  }catch(error){
   evidence.result='BLOCKED_POSTDEPLOY_PRESERVATION';
   evidence.failedStage=stage;
+  evidence.failedCheck=check;
   evidence.errorType=error?.name??'Error';
   if(Number.isInteger(error?.httpStatus))evidence.httpStatus=error.httpStatus;
   process.exitCode=1;
  }finally{
   evidence.completedAt=new Date().toISOString();
   writeFileSync('pm030-phase11-preservation.json',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
-  console.log(JSON.stringify({result:evidence.result,failedStage:evidence.failedStage,inventory:evidence.inventory,cursors:evidence.cursors,versions:evidence.versions}));
+  console.log(JSON.stringify({result:evidence.result,failedStage:evidence.failedStage,failedCheck:evidence.failedCheck,inventory:evidence.inventory,cursors:evidence.cursors,versions:evidence.versions}));
  }
 }
 if(process.argv.includes('--self-test')){
