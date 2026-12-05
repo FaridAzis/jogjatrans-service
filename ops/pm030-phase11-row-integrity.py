@@ -15,6 +15,7 @@ ALLOWED={CANONICAL,AGG}
 EXPECTED={"STY":128,"TRN":56,"WIS":78}
 VALID_STATES={"awaiting_payment","reserved","released","expired","cancelled"}
 VALID_PAY={"unpaid","paid","failed","refunded","partially_refunded","not_applicable"}
+WIS_STAGE="not_started"
 REPORT={"scope":"PHASE11_CANONICAL_ROW_INTEGRITY_READ_ONLY","utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"providers":[],"authorization":"NO_LIVE_GET_OR_MUTATIONS","result":"PENDING"}
 def request_json(url,token,body=None):
     if not token: raise ValueError("missing protected read-only credential")
@@ -96,23 +97,31 @@ def worker(label,name):
     out["result"]="ROW_INTEGRITY_PASS_AUTH_STILL_BLOCKED" if out["journal"]["noSequenceGaps"] else "ROW_INTEGRITY_BLOCKED"
     return out
 def wisata():
+    global WIS_STAGE
     out={"provider":"WIS"}
     token=os.getenv("VERCEL_STAGING_TOKEN")
     root="https://api.vercel.com"
+    WIS_STAGE="vercel_alias"
     alias=request_json(root+"/v4/aliases/"+ALIAS+"?teamId="+TEAM,token)
     actual=alias.get("deploymentId") or alias.get("deployment",{}).get("id")
     assert isinstance(actual,str) and actual.startswith("dpl_")
     out["liveAliasDeployment"]=actual
+    WIS_STAGE="vercel_deployment"
     d=request_json(root+"/v13/deployments/"+actual+"?teamId="+TEAM,token)
     out["aliasTargetReady"]=d.get("readyState")=="READY"
     out["sourceCommit"]=d.get("meta",{}).get("githubCommitSha")
+    WIS_STAGE="vercel_env_metadata"
     metadata=request_json(root+"/v10/projects/"+PROJECT+"/env?decrypt=false&teamId="+TEAM,token)["envs"]
     livevars=[x for x in metadata if "production" in x.get("target",[])]
     nonsecret={x["key"]:x.get("value") for x in livevars if x["type"]=="plain" and x["key"] in ("BOOKING_EVENT_CANONICAL_ENABLED","WISATA_STAGING_ONLY")}
     out["projectLevelCanonicalFlag"]=nonsecret.get("BOOKING_EVENT_CANONICAL_ENABLED")
     out["stagingOnly"]=nonsecret.get("WISATA_STAGING_ONLY")=="true"
     out["frozenLiveEnvVerified"]=False
-    out["journal"]=inspect_rows("WIS",select_turso(CANONICAL),select_turso(AGG))
+    WIS_STAGE="turso_canonical_rows"
+    rows=select_turso(CANONICAL)
+    WIS_STAGE="turso_canonical_aggregate"
+    agg=select_turso(AGG)
+    out["journal"]=inspect_rows("WIS",rows,agg)
     out["result"]="ROW_INTEGRITY_PASS_FROZEN_ENV_UNVERIFIED" if out["journal"]["noSequenceGaps"] else "ROW_INTEGRITY_BLOCKED"
     return out
 def self_test():
@@ -128,7 +137,12 @@ if __name__=="__main__":
     if "--self-test" in sys.argv:self_test();sys.exit(0)
     for name,fn in (("STY",lambda:worker("STY","jogjastay-interop-02")),("TRN",lambda:worker("TRN","jogjatrans-interop-02")),("WIS",wisata)):
         try:REPORT["providers"].append(fn())
-        except Exception as exc:REPORT["providers"].append({"provider":name,"result":"BLOCKED_READ_ONLY_AUDIT","errorType":type(exc).__name__})
+        except Exception as exc:
+            blocked={"provider":name,"result":"BLOCKED_READ_ONLY_AUDIT","errorType":type(exc).__name__}
+            if name=="WIS":
+                blocked["failureStage"]=WIS_STAGE
+                if isinstance(exc,urllib.error.HTTPError):blocked["httpStatus"]=exc.code
+            REPORT["providers"].append(blocked)
     REPORT["result"]="ROW_INTEGRITY_SNAPSHOT_COMPLETE_WINDOW_A_STILL_NO_GO" if all("ROW_INTEGRITY_PASS" in p.get("result","") for p in REPORT["providers"]) else "BLOCKED_ROW_INTEGRITY"
     REPORT["limitations"]=["sha256 is a new baseline fingerprint, not a match against an archived prefix","no secret value or MATCH attestation","no WIS frozen env evidence","NO live authenticated GET","no booking, stock, transaction, sync cursor or database mutation"]
     Path("pm030-phase11-row-audit.json").write_text(json.dumps(REPORT,indent=2)+"\n")
