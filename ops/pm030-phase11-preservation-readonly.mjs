@@ -57,7 +57,7 @@ function inspectReaderWindow(config){
  let state;
  if(a===null&&b===null)state='NOT_CONFIGURED';
  else if(a===null||b===null)state='PARTIAL';
- else if(!/^\\d{10}$/.test(a)||!/^\\d{10}$/.test(b))state='MALFORMED';
+ else if(!/^\d{10}$/.test(a)||!/^\d{10}$/.test(b))state='MALFORMED';
  else if(Number(a)>=Number(b))state='INVALID_RANGE';
  else if(Math.floor(Date.now()/1000)>=Number(b))state='EXPIRED';
  else if(Math.floor(Date.now()/1000)<Number(a))state='FUTURE';
@@ -241,7 +241,7 @@ if(process.argv.includes('--self-test')){
  assert.equal(Object.keys(expectedCursors).length,6);
  assert.ok(Object.values(expectedCursors).every(v=>Number.isSafeInteger(v)&&v>1000000000000));
  assert.deepEqual(Object.keys(expectedInventory).sort(),['STY','TRN','WIS']);
- assert.ok([stayQuery,transQuery,wisataQuery,cursorSql].every(x=>/^SELECT\\b/i.test(x)&&!x.includes(';')),'Only fixed SELECT statements allowed');
+ assert.ok([stayQuery,transQuery,wisataQuery,cursorSql].every(x=>/^SELECT\b/i.test(x)&&!x.includes(';')),'Only fixed SELECT statements allowed');
  const mk=(a,b)=>[{name:'BOOKING_EVENT_ITINERARY_READER_START_AT',type:'plain_text',text:a},{name:'BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT',type:'plain_text',text:b}];
  assert.equal(inspectReaderWindow([]).state,'NOT_CONFIGURED');
  assert.equal(inspectReaderWindow(mk('1796405400','1796409000')).state,'EXPIRED');
