@@ -6,6 +6,15 @@ on:
       - .github/workflows/pm030-phase11-row-audit.yml
       - ops/pm030-phase11-row-integrity.py
   workflow_dispatch:
+    inputs:
+      provider:
+        description: 'Read-only audit scope (WIS avoids repeating STY/TRN)'
+        required: true
+        type: choice
+        default: WIS
+        options:
+          - WIS
+          - ALL
 permissions:
   contents: read
   actions: read
@@ -29,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: interop-staging
+    env:
+      PM030_AUDIT_PROVIDER: ${{ github.event_name == 'workflow_dispatch' && inputs.provider || 'ALL' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

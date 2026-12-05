@@ -135,7 +135,12 @@ def self_test():
     print("PASS local fixture-only row, cursor, digest, SQL whitelist selftest")
 if __name__=="__main__":
     if "--self-test" in sys.argv:self_test();sys.exit(0)
-    for name,fn in (("STY",lambda:worker("STY","jogjastay-interop-02")),("TRN",lambda:worker("TRN","jogjatrans-interop-02")),("WIS",wisata)):
+    target=os.getenv("PM030_AUDIT_PROVIDER","ALL").upper().strip()
+    assert target in ("ALL","WIS"),"Only ALL or WIS read-only audit modes are supported"
+    checks=(("STY",lambda:worker("STY","jogjastay-interop-02")),("TRN",lambda:worker("TRN","jogjatrans-interop-02")),("WIS",wisata))
+    if target=="WIS":checks=(("WIS",wisata),)
+    REPORT["selectedProviders"]=[name for name,_ in checks]
+    for name,fn in checks:
         try:REPORT["providers"].append(fn())
         except Exception as exc:
             blocked={"provider":name,"result":"BLOCKED_READ_ONLY_AUDIT","errorType":type(exc).__name__}
