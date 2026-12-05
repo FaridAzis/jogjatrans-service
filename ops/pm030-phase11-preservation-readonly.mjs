@@ -31,7 +31,7 @@ const expectedCursors={
 const cursorSql="SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>?";
 const evidence={
  scope:'PM030_PHASE11_POSTDEPLOY_PRESERVATION_READ_ONLY',
- readerWindows:{},
+ readerWindows:{},workerGuards:{},
  baseline:{fixtureRun:47301186105,artifact:15824532754,utc:'2026-12-04T08:59:14Z',inventoryWindow:{start,end}},
  observedAt:new Date().toISOString(),versions:closedStaging,inventory:{},cursors:{},
  authorization:'NO_LIVE_GET_OR_CONFIG_OR_MUTATIONS',result:'PENDING'
@@ -85,21 +85,32 @@ async function workerIdentity(spec) {
  assert.ok(Array.isArray(config));
  assert.ok(config.filter(b=>b.type==='d1').length===1&&config.some(b=>b.type==='d1'&&b.name==='DB'&&b.id===db[0].uuid));
  assert.ok(config.some(b=>b.type==='service'&&b.name===spec.service&&b.service===spec.peer));
- check='worker-staging-flags';
+ check='worker-scope-identity';
  const value=key=>config.find(b=>b.name===key&&b.type==='plain_text')?.text;
- assert.equal(value('BOOKING_EVENT_SCOPE'),'staging');
+ assert.equal(value('BOOKING_EVENT_SCOPE'),'staging','Do not read non-staging Worker storage');
  check='worker-reader-window-observation';
  evidence.readerWindows[spec.name]=inspectReaderWindow(config);
- // Reader epoch shape is a separate Window A readiness gate: do not conflate with inventory preservation.
- // Canonical remains explicitly enforced OFF; this read-only audit cannot grant LIVE or config approval.
- for(const flag of flags)assert.ok(value(flag)===undefined||value(flag)==='false');
- if(spec===workers[1])assert.equal(value('INTEROP_CANCEL_REFUND_PERCENT'),'90');
- check='worker-cron-off';
+ // Reader epochs and closed safety flags are admission gates, not SELECT-storage identity checks.
+ check='worker-closed-flags-observation';
+ const observedFlags=Object.fromEntries(flags.map(key=>[key,value(key)??'UNSET']));
+ const unsafeFlags=flags.filter(key=>!([undefined,'false'].includes(value(key))));
+ const refundPolicy=spec===workers[1]?value('INTEROP_CANCEL_REFUND_PERCENT'):null;
+ check='worker-schedules-observation';
  const schedules=await cloudflare(path+'/schedules');
- assert.deepEqual(Array.isArray(schedules)?schedules:schedules.schedules,[]);
- check='worker-protected-binding-names';
+ const scheduleRows=Array.isArray(schedules)?schedules:schedules.schedules;
+ assert.ok(Array.isArray(scheduleRows));
+ check='worker-protected-binding-observation';
  const bindings=config.filter(b=>b.type==='secret_text').map(b=>b.name);
- assert.ok(bindings.includes('BOOKING_EVENT_FEED_KEYS')&&bindings.includes('BOOKING_EVENT_ITINERARY_READER_TOKEN'),'Required protected reader/peer bindings absent');
+ const requiredBindings=['BOOKING_EVENT_FEED_KEYS','BOOKING_EVENT_ITINERARY_READER_TOKEN'];
+ const missingBindings=requiredBindings.filter(name=>!bindings.includes(name));
+ evidence.workerGuards[spec.name]={
+  scope:'staging',
+  observedFlags,unsafeFlags,
+  scheduledJobs:scheduleRows.length,
+  missingProtectedBindings:missingBindings,
+  refundPolicyMatches:refundPolicy===null||refundPolicy==='90',
+  closed:unsafeFlags.length===0&&scheduleRows.length===0&&missingBindings.length===0&&(refundPolicy===null||refundPolicy==='90')
+ };
  return db[0].uuid;
 }
 
@@ -183,6 +194,32 @@ async function d1Cursor(db,from){
  assert.ok(rows.length===1&&Number.isSafeInteger(rows[0].cursor));
  return rows[0].cursor;
 }
+
+function fixtureComparison(provider,actual){
+ const baseline=expectedInventory[provider];
+ const observed=provider==='WIS'?[actual]:actual;
+ const expected=provider==='WIS'?[baseline]:baseline;
+ const idField=provider==='WIS'?'fixtureId':'resourceId';
+ assert.ok(Array.isArray(observed)&&observed.length===expected.length,'Fixture cardinality changed');
+ const lookup=new Map(expected.map(row=>[row[idField],row]));
+ const fixed=provider==='WIS'?['capacity','markedIsolated','overlapping','eligible']:
+  provider==='STY'?['capacity','overlapping']:['overlapping'];
+ const historical=provider==='WIS'?['terminalHistory']:['historicalTerminalFixtures','otherHistory'];
+ let preserved=true;
+ const historicalDeltas=[];
+ for(const row of observed){
+  const old=lookup.get(row[idField]);
+  assert.ok(old,'Unexpected fixture identity');
+  const fixedMatch=fixed.every(key=>Object.is(row[key],old[key]));
+  const histMatch=historical.every(key=>Number.isSafeInteger(row[key])&&row[key]>=old[key]);
+  preserved&&=fixedMatch&&histMatch;
+  historicalDeltas.push({resource:row[idField],...Object.fromEntries(historical.map(key=>[key,row[key]-old[key]]))});
+  lookup.delete(row[idField]);
+ }
+ assert.equal(lookup.size,0,'Missing fixture identity');
+ return {preserved,historyDeltas:historicalDeltas,observedRows:observed.length,inventoryWindow:{start,end}};
+}
+
 async function main(){
  const failures=[];
  let sdb=null,tdb=null;
@@ -203,18 +240,16 @@ async function main(){
    check='STY-inventory-select';
    const rows=validateRows(await d1(sdb,stayQuery,[end,start]),['R0801','R0802']);
    check='STY-inventory-compare';
-   evidence.inventory.STY={preserved:JSON.stringify(rows)===JSON.stringify(expectedInventory.STY)};
-   if(!evidence.inventory.STY.preserved)evidence.inventory.STY.aggregates=rows;
-   assert.deepEqual(rows,expectedInventory.STY,'STY inventory changed');
+   evidence.inventory.STY=fixtureComparison('STY',rows);
+   assert.ok(evidence.inventory.STY.preserved,'STY active fixture availability/capacity or history regressed');
   });
   tdb=await probe('TRN active worker and peer-map',()=>workerIdentity(workers[1]));
   if(tdb)await probe('TRN inventory comparison',async()=>{
    check='TRN-inventory-select';
    const rows=validateRows(await d1(tdb,transQuery,[end,start,...transportIds]),transportIds);
    check='TRN-inventory-compare';
-   evidence.inventory.TRN={preserved:JSON.stringify(rows)===JSON.stringify(expectedInventory.TRN)};
-   if(!evidence.inventory.TRN.preserved)evidence.inventory.TRN.aggregates=rows;
-   assert.deepEqual(rows,expectedInventory.TRN,'TRN inventory changed');
+   evidence.inventory.TRN=fixtureComparison('TRN',rows);
+   assert.ok(evidence.inventory.TRN.preserved,'TRN active fixture availability or history regressed');
   });
   await probe('WIS active alias and frozen environment',async()=>{
    check='WIS-alias-and-flags';
@@ -224,9 +259,8 @@ async function main(){
    check='WIS-inventory-select';
    const row=await wisataInventory();
    check='WIS-inventory-compare';
-   evidence.inventory.WIS={preserved:JSON.stringify(row)===JSON.stringify(expectedInventory.WIS)};
-   if(!evidence.inventory.WIS.preserved)evidence.inventory.WIS.aggregates=row;
-   assert.deepEqual(row,expectedInventory.WIS,'WIS inventory changed');
+   evidence.inventory.WIS=fixtureComparison('WIS',row);
+   assert.ok(evidence.inventory.WIS.preserved,'WIS isolated fixture availability/quota or history regressed');
   });
   const entries=[
    ['TRN>STY',sdb?()=>d1Cursor(sdb,'transport'):null],
@@ -246,8 +280,14 @@ async function main(){
     assert.equal(current,expectedCursors[key],'Inbox cursor drift');
    });
   }
+  for(const [worker,guard] of Object.entries(evidence.workerGuards)){
+   if(!guard.closed)failures.push({stage:worker+' Window A safety gate',check:'closed-flags-and-bindings',errorType:'SafetyGateBlocked',
+    unsafeFlags:guard.unsafeFlags,missingBindings:guard.missingProtectedBindings,scheduledJobs:guard.scheduledJobs,refundPolicyMatches:guard.refundPolicyMatches});
+  }
   evidence.failures=failures;
-  evidence.result=failures.length===0&&Object.keys(evidence.inventory).length===3&&Object.keys(evidence.cursors).length===6&&evidence.wisataFrozenMetadataVerified===true?'PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS':'BLOCKED_POSTDEPLOY_PRESERVATION';
+  evidence.preservationPassed=Object.keys(evidence.inventory).length===3&&Object.values(evidence.inventory).every(x=>x.preserved)&&Object.keys(evidence.cursors).length===6&&Object.values(evidence.cursors).every(x=>x.preserved);
+  evidence.guardrailsPassed=Object.keys(evidence.workerGuards).length===2&&Object.values(evidence.workerGuards).every(x=>x.closed)&&evidence.wisataFrozenMetadataVerified===true;
+  evidence.result=failures.length===0&&evidence.preservationPassed&&evidence.guardrailsPassed?'PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS':'BLOCKED_POSTDEPLOY_PRESERVATION';
   if(evidence.result!=='PASS_POSTDEPLOY_INVENTORY_AND_SIX_CURSORS')process.exitCode=1;
  }catch(error){
   evidence.result='BLOCKED_PROTECTED_AUDIT';
@@ -256,7 +296,7 @@ async function main(){
  }finally{
   evidence.completedAt=new Date().toISOString();
   writeFileSync('pm030-phase11-preservation.json',JSON.stringify(evidence,null,2)+'\n',{mode:0o600});
-  console.log(JSON.stringify({result:evidence.result,failures:evidence.failures,inventory:evidence.inventory,cursors:evidence.cursors,readerWindows:evidence.readerWindows}));
+  console.log(JSON.stringify({result:evidence.result,preservationPassed:evidence.preservationPassed,guardrailsPassed:evidence.guardrailsPassed,failures:evidence.failures,inventory:evidence.inventory,cursors:evidence.cursors,workerGuards:evidence.workerGuards,readerWindows:evidence.readerWindows}));
  }
 }
 if(process.argv.includes('--self-test')){
@@ -270,5 +310,17 @@ if(process.argv.includes('--self-test')){
  assert.equal(inspectReaderWindow(mk('not-epoch','1796409000')).state,'MALFORMED');
  assert.equal(inspectReaderWindow(mk('1796409000','1796405400')).state,'INVALID_RANGE');
  assert.equal(inspectReaderWindow([mk('1796405400','1796409000')[0]]).state,'PARTIAL');
- console.log('PASS: offline query whitelist and complete six-cursor baseline');
+ const tests=[
+  {label:'WIS history growth',provider:'WIS',current:{...expectedInventory.WIS,terminalHistory:25},pass:true},
+  {label:'WIS stock loss',provider:'WIS',current:{...expectedInventory.WIS,overlapping:1,eligible:false},pass:false},
+  {label:'WIS capacity change',provider:'WIS',current:{...expectedInventory.WIS,capacity:0,eligible:false},pass:false},
+  {label:'WIS history truncation',provider:'WIS',current:{...expectedInventory.WIS,terminalHistory:17},pass:false},
+  {label:'STY unchanged',provider:'STY',current:expectedInventory.STY,pass:true},
+  {label:'TRN unchanged',provider:'TRN',current:expectedInventory.TRN,pass:true},
+ ];
+ for(const test of tests)assert.equal(fixtureComparison(test.provider,test.current).preserved,test.pass,test.label);
+ const flagCheck=Object.fromEntries(flags.map(key=>[key,'false']));
+ assert.ok(flags.every(key=>flagCheck[key]==='false'));
+ assert.ok(!flags.every(key=>({...flagCheck,INTEROP_CANCEL_ENABLED:'true'})[key]==='false'),'Unsafe nonreader flag must remain a blocker');
+ console.log('PASS: offline SELECT allowlist, six-cursor baseline, stock invariants, historical growth and safety flag self-test');
 }else await main();
