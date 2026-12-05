@@ -10,7 +10,7 @@ permissions:
   actions: read
 concurrency:
   group: pm030-phase11-preservation-readonly
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   offline-validator:
     runs-on: ubuntu-latest
