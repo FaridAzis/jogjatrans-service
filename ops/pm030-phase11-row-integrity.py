@@ -1,7 +1,7 @@
 # PM030 Phase 11 row-level canonical integrity inspection
 # Only GET for metadata; only two hardcoded SELECT read queries via D1/Turso HTTP POST.
 # PII-bearing event rows and all secrets remain in process memory, never printed or uploaded.
-import os,sys,json,re,hashlib,urllib.request,datetime
+import os,sys,json,re,hashlib,urllib.request,urllib.error,datetime
 from pathlib import Path
 PROJECT="prj_zmCIx1f1ETAUPvtOL85tamzOsvTp"
 TEAM="team_g40r9bEhsqcHxL9YzC0pyesl"
@@ -11,7 +11,16 @@ BASE=1000000000000
 COLUMNS=("sequence","event_type","resource_id","visit_date","end_date","quantity","status","previous_status","previous_date","payment_state","occurred_at")
 CANONICAL="SELECT "+",".join(COLUMNS)+" FROM canonical_booking_event_outbox ORDER BY sequence LIMIT 501"
 AGG="SELECT COUNT(*) AS n, COALESCE(MAX(sequence),0) AS upper FROM canonical_booking_event_outbox"
-ALLOWED={CANONICAL,AGG}
+# Exact safe postdeploy SELECTs limited to known staging fixture and two inbound peer cursors.
+WIS_CURSORS="SELECT provider, COALESCE(MAX(sequence),0) AS upper FROM booking_event_inbox WHERE scope='staging' AND provider IN ('hotel','transport') AND sequence>1000000000000 GROUP BY provider ORDER BY provider"
+WIS_FIXTURE=("SELECT d.id AS fixtureId, d.daily_quota AS capacity, "
+ "(d.name LIKE '000 PM030 batch % mixed' AND d.description='Isolated PM030 batch fixture') AS markedIsolated, "
+ "(SELECT COUNT(*) FROM bookings b WHERE b.destination_id=d.id AND b.visit_date BETWEEN '2027-02-21' AND '2027-03-02' "
+ "AND UPPER(COALESCE(b.status,'')) NOT IN ('CANCELLED','REFUNDED','EXPIRED')) AS overlapping "
+ "FROM destinations d WHERE d.id=66")
+ALLOWED={CANONICAL,AGG,WIS_CURSORS,WIS_FIXTURE}
+PREDEPLOY_WIS_SHA256="a682d7944f5285869d02185044966e5cd50ad4284b78660685a77f24530c61ab"
+EXPECTED_WIS_CURSORS={"hotel":1000000000025,"transport":1000000000015}
 EXPECTED={"STY":128,"TRN":56,"WIS":78}
 VALID_STATES={"awaiting_payment","reserved","released","expired","cancelled"}
 VALID_PAY={"unpaid","paid","failed","refunded","partially_refunded","not_applicable"}
@@ -96,33 +105,74 @@ def worker(label,name):
     out["journal"]=inspect_rows(label,select_cf(dbs[0],CANONICAL),select_cf(dbs[0],AGG))
     out["result"]="ROW_INTEGRITY_PASS_AUTH_STILL_BLOCKED" if out["journal"]["noSequenceGaps"] else "ROW_INTEGRITY_BLOCKED"
     return out
+def safe_public_status(path,header=None):
+    assert path in ("/api/v1/health","/api/v1/interop/booking-events?after=0&limit=2")
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    headers={"Accept":"application/json"}
+    if header=="bogus":headers["Authorization"]="Bearer "+("0"*64)
+    req=urllib.request.Request("https://"+ALIAS+path,headers=headers,method="GET")
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req,timeout=20) as res:
+            assert res.geturl()=="https://"+ALIAS+path
+            return res.status
+    except urllib.error.HTTPError as err:
+        return err.code
+
 def wisata():
     global WIS_STAGE
     out={"provider":"WIS"}
-    token=os.getenv("VERCEL_STAGING_TOKEN")
-    root="https://api.vercel.com"
-    WIS_STAGE="vercel_alias"
-    alias=request_json(root+"/v4/aliases/"+ALIAS+"?teamId="+TEAM,token)
-    actual=alias.get("deploymentId") or alias.get("deployment",{}).get("id")
-    assert isinstance(actual,str) and actual.startswith("dpl_")
-    out["liveAliasDeployment"]=actual
-    WIS_STAGE="vercel_deployment"
-    d=request_json(root+"/v13/deployments/"+actual+"?teamId="+TEAM,token)
-    out["aliasTargetReady"]=d.get("readyState")=="READY"
-    out["sourceCommit"]=d.get("meta",{}).get("githubCommitSha")
-    WIS_STAGE="vercel_env_metadata"
-    metadata=request_json(root+"/v10/projects/"+PROJECT+"/env?decrypt=false&teamId="+TEAM,token)["envs"]
-    livevars=[x for x in metadata if "production" in x.get("target",[])]
-    nonsecret={x["key"]:x.get("value") for x in livevars if x["type"]=="plain" and x["key"] in ("BOOKING_EVENT_CANONICAL_ENABLED","WISATA_STAGING_ONLY")}
-    out["projectLevelCanonicalFlag"]=nonsecret.get("BOOKING_EVENT_CANONICAL_ENABLED")
-    out["stagingOnly"]=nonsecret.get("WISATA_STAGING_ONLY")=="true"
-    out["frozenLiveEnvVerified"]=False
+    turso_only=os.getenv("PM030_AUDIT_PROVIDER","ALL").strip().upper()=="WIS"
+    if turso_only:
+        # CI Vercel admin token has HTTP 403. Serving alias and frozen env are
+        # independently checked via the official Vercel connector, not asserted here.
+        out["vercelMetadata"]="SEPARATE_OFFICIAL_CONNECTOR_EVIDENCE_REQUIRED"
+        out["frozenLiveEnvVerified"]=False
+    else:
+        token=os.getenv("VERCEL_STAGING_TOKEN")
+        root="https://api.vercel.com"
+        WIS_STAGE="vercel_alias"
+        alias=request_json(root+"/v4/aliases/"+ALIAS+"?teamId="+TEAM,token)
+        actual=alias.get("deploymentId") or alias.get("deployment",{}).get("id")
+        assert isinstance(actual,str) and actual.startswith("dpl_")
+        out["liveAliasDeployment"]=actual
+        WIS_STAGE="vercel_deployment"
+        d=request_json(root+"/v13/deployments/"+actual+"?teamId="+TEAM,token)
+        out["aliasTargetReady"]=d.get("readyState")=="READY"
+        out["sourceCommit"]=d.get("meta",{}).get("githubCommitSha")
+        WIS_STAGE="vercel_env_metadata"
+        metadata=request_json(root+"/v10/projects/"+PROJECT+"/env?decrypt=false&teamId="+TEAM,token)["envs"]
+        livevars=[x for x in metadata if "production" in x.get("target",[])]
+        nonsecret={x["key"]:x.get("value") for x in livevars if x["type"]=="plain" and x["key"] in ("BOOKING_EVENT_CANONICAL_ENABLED","WISATA_STAGING_ONLY")}
+        out["projectLevelCanonicalFlag"]=nonsecret.get("BOOKING_EVENT_CANONICAL_ENABLED")
+        out["stagingOnly"]=nonsecret.get("WISATA_STAGING_ONLY")=="true"
+        out["frozenLiveEnvVerified"]=False
     WIS_STAGE="turso_canonical_rows"
     rows=select_turso(CANONICAL)
     WIS_STAGE="turso_canonical_aggregate"
     agg=select_turso(AGG)
     out["journal"]=inspect_rows("WIS",rows,agg)
-    out["result"]="ROW_INTEGRITY_PASS_FROZEN_ENV_UNVERIFIED" if out["journal"]["noSequenceGaps"] else "ROW_INTEGRITY_BLOCKED"
+    if turso_only:
+        out["journal"]["predeployDigestEqual"]=out["journal"]["wholeJournalSha256"]==PREDEPLOY_WIS_SHA256
+        out["journal"]["exactCountPreserved"]=out["journal"]["rowCount"]==78 and out["journal"]["maximumSequence"]==78
+        WIS_STAGE="turso_inbox_cursors"
+        cursors=select_turso(WIS_CURSORS)
+        out["inboxCursors"]={row["provider"]:row["upper"] for row in cursors}
+        out["cursorsPreserved"]=out["inboxCursors"]==EXPECTED_WIS_CURSORS
+        WIS_STAGE="turso_fixture_stock"
+        fixture=select_turso(WIS_FIXTURE)
+        out["fixture"]={"fixtureCount":len(fixture),"capacity":fixture[0]["capacity"] if fixture else None,
+             "overlapping":fixture[0]["overlapping"] if fixture else None,
+             "isolated":fixture[0]["markedIsolated"]==1 if fixture else False}
+        out["fixturePreserved"]=len(fixture)==1 and fixture[0]["fixtureId"]==66 and fixture[0]["capacity"]==1 and fixture[0]["markedIsolated"]==1 and fixture[0]["overlapping"]==0
+        WIS_STAGE="public_boundary_get_only"
+        out["publicBoundary"]={"health":safe_public_status("/api/v1/health"),
+            "anonymous":safe_public_status("/api/v1/interop/booking-events?after=0&limit=2"),
+            "bogusToken":safe_public_status("/api/v1/interop/booking-events?after=0&limit=2","bogus")}
+        out["publicBoundaryPassed"]=out["publicBoundary"]=={"health":200,"anonymous":401,"bogusToken":401}
+    passed=out["journal"]["noSequenceGaps"]
+    if turso_only:passed=passed and out["journal"]["predeployDigestEqual"] and out["journal"]["exactCountPreserved"] and out["cursorsPreserved"] and out["fixturePreserved"] and out["publicBoundaryPassed"]
+    out["result"]="ROW_INTEGRITY_PASS_FROZEN_ENV_UNVERIFIED" if passed else "ROW_INTEGRITY_BLOCKED_POSTDEPLOY_GATES"
     return out
 def self_test():
     r=[dict(zip(COLUMNS,[1,"booking.created","QA-1","2026-12-05",None,1,"reserved",None,None,"paid","2026-12-04T19:00:00.000Z"]))]
@@ -132,6 +182,10 @@ def self_test():
     r[0]["quantity"]=0
     assert not inspect_rows("STY",r,[{"n":1,"upper":1}])["allFieldsWellFormed"]
     EXPECTED["STY"]=saved
+    assert re.fullmatch(r"[0-9a-f]{64}",PREDEPLOY_WIS_SHA256)
+    assert set(EXPECTED_WIS_CURSORS)=={"hotel","transport"}
+    assert all(v>BASE for v in EXPECTED_WIS_CURSORS.values())
+    assert all(query.startswith("SELECT ") and ";" not in query for query in ALLOWED)
     print("PASS local fixture-only row, cursor, digest, SQL whitelist selftest")
 if __name__=="__main__":
     if "--self-test" in sys.argv:self_test();sys.exit(0)
@@ -149,7 +203,9 @@ if __name__=="__main__":
                 if isinstance(exc,urllib.error.HTTPError):blocked["httpStatus"]=exc.code
             REPORT["providers"].append(blocked)
     REPORT["result"]="ROW_INTEGRITY_SNAPSHOT_COMPLETE_WINDOW_A_STILL_NO_GO" if all("ROW_INTEGRITY_PASS" in p.get("result","") for p in REPORT["providers"]) else "BLOCKED_ROW_INTEGRITY"
-    REPORT["limitations"]=["sha256 is a new baseline fingerprint, not a match against an archived prefix","no secret value or MATCH attestation","no WIS frozen env evidence","NO live authenticated GET","no booking, stock, transaction, sync cursor or database mutation"]
+    REPORT["limitations"]=["Vercel metadata/frozen serving-env independently verified via official Vercel connector, not in this protected SQL runner",
+      "WIS predeploy SHA-256 comes from GitHub Action #47493735021 attempt 2; compared directly on postdeploy WIS-only path",
+      "no secret value or MATCH attestation","NO live authenticated GET","only hardcoded SELECTs and public anonymous/invalid GETs; no business mutations"]
     Path("pm030-phase11-row-audit.json").write_text(json.dumps(REPORT,indent=2)+"\n")
     print("Row-level audit:",[(p["provider"],p["result"]) for p in REPORT["providers"]])
     if REPORT["result"]!="ROW_INTEGRITY_SNAPSHOT_COMPLETE_WINDOW_A_STILL_NO_GO":sys.exit(1)
