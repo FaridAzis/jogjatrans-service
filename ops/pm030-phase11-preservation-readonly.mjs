@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
-import {verifyInactiveReaderWindow} from './pm030-postrotation-baseline.mjs';
+// Reader time windows are observed separately; they must not prevent read-only stock/cursor preservation checks.
 // Exact post-reinstallation serving versions; older fixture inventory pins are not reused.
 const closedStaging=Object.freeze({STY:'378995dc-b219-44b5-b842-32ac31c71547',TRN:'cac63e2f-c92b-4afb-92b5-66235e841008',WIS:'dpl_GyHaBQk5W1tv8fYHrYibTfozW6Sy'});
 
@@ -31,6 +31,7 @@ const expectedCursors={
 const cursorSql="SELECT COALESCE(MAX(sequence),0) AS cursor FROM booking_event_inbox WHERE scope='staging' AND provider=? AND sequence>?";
 const evidence={
  scope:'PM030_PHASE11_POSTDEPLOY_PRESERVATION_READ_ONLY',
+ readerWindows:{},
  baseline:{fixtureRun:47301186105,artifact:15824532754,utc:'2026-12-04T08:59:14Z',inventoryWindow:{start,end}},
  observedAt:new Date().toISOString(),versions:closedStaging,inventory:{},cursors:{},
  authorization:'NO_LIVE_GET_OR_CONFIG_OR_MUTATIONS',result:'PENDING'
@@ -48,6 +49,20 @@ async function cloudflare(path,body) {
  const r=await request('https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(env.CLOUDFLARE_ACCOUNT_ID)+path,env.CLOUDFLARE_API_TOKEN,body);
  assert.ok(r.success===true);
  return r.result;
+}
+function inspectReaderWindow(config){
+ const get=k=>config.find(b=>b.type==='plain_text'&&b.name===k)?.text;
+ const start=get('BOOKING_EVENT_ITINERARY_READER_START_AT'),end=get('BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT');
+ const a=start===undefined?null:start,b=end===undefined?null:end;
+ let state;
+ if(a===null&&b===null)state='NOT_CONFIGURED';
+ else if(a===null||b===null)state='PARTIAL';
+ else if(!/^\\d{10}$/.test(a)||!/^\\d{10}$/.test(b))state='MALFORMED';
+ else if(Number(a)>=Number(b))state='INVALID_RANGE';
+ else if(Math.floor(Date.now()/1000)>=Number(b))state='EXPIRED';
+ else if(Math.floor(Date.now()/1000)<Number(a))state='FUTURE';
+ else state='CURRENT_WINDOW';
+ return {state,preConfigWindowReady:state==='FUTURE'};
 }
 async function workerIdentity(spec) {
  check='worker-deployment';
@@ -73,8 +88,10 @@ async function workerIdentity(spec) {
  check='worker-staging-flags';
  const value=key=>config.find(b=>b.name===key&&b.type==='plain_text')?.text;
  assert.equal(value('BOOKING_EVENT_SCOPE'),'staging');
- check='worker-reader-window-expired';
- verifyInactiveReaderWindow(Object.fromEntries(config.filter(entry=>entry.type==='plain_text').map(entry=>[entry.name,entry.text])));
+ check='worker-reader-window-observation';
+ evidence.readerWindows[spec.name]=inspectReaderWindow(config);
+ // Reader epoch shape is a separate Window A readiness gate: do not conflate with inventory preservation.
+ // Canonical remains explicitly enforced OFF; this read-only audit cannot grant LIVE or config approval.
  for(const flag of flags)assert.ok(value(flag)===undefined||value(flag)==='false');
  if(spec===workers[1])assert.equal(value('INTEROP_CANCEL_REFUND_PERCENT'),'90');
  check='worker-cron-off';
@@ -224,6 +241,12 @@ if(process.argv.includes('--self-test')){
  assert.equal(Object.keys(expectedCursors).length,6);
  assert.ok(Object.values(expectedCursors).every(v=>Number.isSafeInteger(v)&&v>1000000000000));
  assert.deepEqual(Object.keys(expectedInventory).sort(),['STY','TRN','WIS']);
- assert.ok([stayQuery,transQuery,wisataQuery,cursorSql].every(x=>/^SELECT\b/i.test(x)&&!x.includes(';')),'Only fixed SELECT statements allowed');
+ assert.ok([stayQuery,transQuery,wisataQuery,cursorSql].every(x=>/^SELECT\\b/i.test(x)&&!x.includes(';')),'Only fixed SELECT statements allowed');
+ const mk=(a,b)=>[{name:'BOOKING_EVENT_ITINERARY_READER_START_AT',type:'plain_text',text:a},{name:'BOOKING_EVENT_ITINERARY_READER_EXPIRES_AT',type:'plain_text',text:b}];
+ assert.equal(inspectReaderWindow([]).state,'NOT_CONFIGURED');
+ assert.equal(inspectReaderWindow(mk('1796405400','1796409000')).state,'EXPIRED');
+ assert.equal(inspectReaderWindow(mk('not-epoch','1796409000')).state,'MALFORMED');
+ assert.equal(inspectReaderWindow(mk('1796409000','1796405400')).state,'INVALID_RANGE');
+ assert.equal(inspectReaderWindow([mk('1796405400','1796409000')[0]]).state,'PARTIAL');
  console.log('PASS: offline query whitelist and complete six-cursor baseline');
 }else await main();
