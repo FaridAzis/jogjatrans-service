@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
 // Reader time windows are observed separately; they must not prevent read-only stock/cursor preservation checks.
 // Exact post-reinstallation serving versions; older fixture inventory pins are not reused.
-const closedStaging=Object.freeze({STY:'378995dc-b219-44b5-b842-32ac31c71547',TRN:'cac63e2f-c92b-4afb-92b5-66235e841008',WIS:'dpl_GyHaBQk5W1tv8fYHrYibTfozW6Sy'});
+const closedStaging=Object.freeze({STY:'b8671e98-de2d-4891-a756-fff4341cd3a8',TRN:'75ccba6a-f278-4e3b-9b8a-a8290423eb21',WIS:'dpl_2YRQXAbg7J2orfGvAWjTvXVgT7wX'});
 
 const workers=[
  {name:'jogjastay-interop-02',version:closedStaging.STY,sha:'5cd4353bd4e95522d01a4eaf3cedab68a3a0399a',service:'TRANSPORT_SERVICE',peer:'jogjatrans-interop-02'},
@@ -163,7 +163,15 @@ async function wisataIdentity(){
  for(const key of protectedKeys)assert.ok(envs.some(x=>x.key===key&&x.target?.includes('production')&&x.type!=='plain'),'Required protected WIS binding absent');
  const mustPrecedeDeploy=['BOOKING_EVENT_CANONICAL_ENABLED','BOOKING_EVENT_SYNC_ENABLED','CATALOG_EVENT_SYNC_ENABLED','ADDON_ENABLED','BASKET_CANCEL_ENABLED','BASKET_RECOVERY_ENABLED','INTEROP_CORRELATION_ENABLED','INTEROP_CANCEL_ENABLED'];
  for(const key of mustPrecedeDeploy){const v=envs.find(x=>x.key===key&&x.target?.includes('production'));
-  assert.ok(v&&Number.isSafeInteger(v.updatedAt)&&v.updatedAt<=d.createdAt,'WIS flag modified after serving deployment: '+key);
+  assert.ok(v&&Number.isSafeInteger(v.updatedAt),'WIS guard missing update timestamp: '+key);
+  if(key==='BOOKING_EVENT_CANONICAL_ENABLED'){
+   // Documented 5 Dec Window A safe-stop reactivated the pre-existing OFF baseline alias,
+   // then explicitly reset project canonical to false after that baseline was created.
+   // Verify this ordering and the closed guard instead of claiming env predates the rollback baseline.
+   assert.equal(v.value,'false','Canonical must remain OFF following Window A safe-stop');
+   assert.ok(v.updatedAt>=d.createdAt&&v.updatedAt<=Date.now(),'Safe-stop canonical reset must follow OFF baseline creation');
+   evidence.wisataSafeStopObserved=true;
+  }else assert.ok(v.updatedAt<=d.createdAt,'WIS other guard changed after frozen baseline: '+key);
  }
  evidence.wisataFrozenMetadataVerified=true;
 }
