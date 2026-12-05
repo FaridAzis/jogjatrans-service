@@ -1,9 +1,10 @@
-name: PM030 Phase 11 postdeploy inventory and six cursors (READ ONLY)
+name: PM030 Window A post-checker STY TRN safe-stop and CLOSED preservation audit
 on:
   push:
     branches: [ops/stage-contract-02-final]
     paths:
       - ops/pm030-phase11-preservation-readonly.mjs
+      - ops/pm030-phase11-safe-stop.mjs
       - ops/pm030-phase11-preservation-target.json
       - .github/workflows/pm030-phase11-preservation-readonly.yml
 permissions:
@@ -11,7 +12,7 @@ permissions:
   actions: read
 concurrency:
   group: pm030-phase11-preservation-readonly
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   offline-validator:
     runs-on: ubuntu-latest
@@ -23,6 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: node --check ops/pm030-phase11-safe-stop.mjs && node ops/pm030-phase11-safe-stop.mjs --self-test
       - run: node --check ops/pm030-phase11-preservation-readonly.mjs && node ops/pm030-phase11-preservation-readonly.mjs --self-test
   protected-readonly:
     needs: offline-validator
@@ -49,6 +51,14 @@ jobs:
           const approvals=await r.json();
           assert.ok(approvals.some(x=>x.state==='approved'&&x.user?.login==='FaridAzis'&&x.environments?.some(y=>y.name==='interop-staging')));
           JS
+      - name: After Trip main checker success, promote exact verified CLOSED versions at 100% and deny reader
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TRIP_EVENT_STAY_TOKEN: ${{ secrets.TRIP_EVENT_STAY_TOKEN }}
+          TRIP_EVENT_TRANS_TOKEN: ${{ secrets.TRIP_EVENT_TRANS_TOKEN }}
+        run: node ops/pm030-phase11-safe-stop.mjs
       - name: Validate pinned staging mode, journal, stock, cursors and scoped reader
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -63,6 +73,8 @@ jobs:
         if: always()
         with:
           name: pm030-phase11-postdeploy-preservation
-          path: pm030-phase11-preservation.json
+          path: |
+            pm030-phase11-preservation.json
+            pm030-phase11-safe-stop.json
           retention-days: 7
           if-no-files-found: warn

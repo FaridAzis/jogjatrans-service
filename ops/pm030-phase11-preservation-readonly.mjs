@@ -189,12 +189,12 @@ async function wisataIdentity(){
  for(const key of mustPrecedeDeploy){const v=envs.find(x=>x.key===key&&x.target?.includes('production'));
   assert.ok(v&&Number.isSafeInteger(v.updatedAt),'WIS guard missing update timestamp: '+key);
   if(!onMode&&key==='BOOKING_EVENT_CANONICAL_ENABLED'){
-   // Documented 5 Dec Window A safe-stop reactivated the pre-existing OFF baseline alias,
-   // then explicitly reset project canonical to false after that baseline was created.
-   // Verify this ordering and the closed guard instead of claiming env predates the rollback baseline.
+   // Safe-stop may be a new closed deployment created after the flag was set
+   // to false OR a rollback alias to an existing OFF deployment.
    assert.equal(v.value,'false','Canonical must remain OFF following Window A safe-stop');
-   assert.ok(v.updatedAt>=d.createdAt&&v.updatedAt<=Date.now(),'Safe-stop canonical reset must follow OFF baseline creation');
+   assert.ok(v.updatedAt<=Date.now(),'Safe-stop canonical timestamp must not be in the future');
    evidence.wisataSafeStopObserved=true;
+   evidence.wisataClosedDeploymentAfterFlag=v.updatedAt<=d.createdAt;
   }else assert.ok(v.updatedAt<=d.createdAt,'WIS other guard changed after frozen baseline: '+key);
  }
  evidence.wisataFrozenMetadataVerified=true;
